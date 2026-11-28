@@ -364,6 +364,13 @@ def _parse_logging_format_errors(schema: type[BaseModel], reply) -> BaseModel:
         raise
 
 
+def is_gemini_flash(model: Optional[BaseChatModel]) -> bool:
+    return (
+        isinstance(model, ChatGoogleGenerativeAI)
+        and "flash" in model.model.lower()
+    )
+
+
 def resilient_json_output(
     schema: type[BaseModel], model: Optional[BaseChatModel] = None
 ) -> Runnable:
@@ -371,15 +378,15 @@ def resilient_json_output(
     mime type only, with no response schema, and the reply is parsed here.
 
     Schema-constrained decoding makes Gemini Flash models sometimes put
-    control characters where accented letters belong (PZB-1243). The
-    caller's prompt must spell out the keys: see `json_reply_instruction`.
+    control characters where accented letters belong (PZB-1243).
+    The JSON instruction is added to the request (see json_output_instruction).
     Other models keep `with_structured_output`.
     """
 
     instruction = json_output_instruction(schema)
 
     def build(m: BaseChatModel) -> Runnable:
-        if not isinstance(m, ChatGoogleGenerativeAI):
+        if not is_gemini_flash(m):
             return m.with_structured_output(schema)
         return (
             RunnableLambda(lambda value: _with_instruction(value, instruction))

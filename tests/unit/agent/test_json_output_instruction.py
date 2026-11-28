@@ -80,3 +80,37 @@ async def test_a_non_gemini_model_keeps_structured_output():
 
     assert result == _Pick(choice="Paraná")
     assert model.calls == 1
+
+
+# --- Only Gemini Flash models are asked this way ---------------------------
+# The corruption has only been seen on Flash (gemini-3-flash-preview). Other
+# Gemini models keep schema-constrained decoding.
+
+
+async def _request_from(model_name: str) -> dict:
+    model = RequestSpyGemini.create(model_name)
+    with pytest.raises(StopBeforeNetwork):
+        await llms.resilient_json_output(_Pick, model).ainvoke("Pará?")
+    (request,) = model.requests
+    return request
+
+
+@pytest.mark.parametrize(
+    "model_name", ["gemini-3-flash-preview", "gemini-3.5-flash-lite"]
+)
+@pytest.mark.asyncio
+async def test_flash_models_get_json_by_mime_type(model_name):
+    request = await _request_from(model_name)
+
+    config = request["config"]
+    assert config.response_mime_type == "application/json"
+    assert config.response_json_schema is None
+    assert _user_text(request).endswith(json_output_instruction(_Pick))
+
+
+@pytest.mark.asyncio
+async def test_a_pro_model_keeps_schema_constrained_decoding():
+    request = await _request_from("gemini-3.1-pro-preview")
+
+    assert request["config"].response_json_schema is not None
+    assert _user_text(request) == "Pará?"
