@@ -77,10 +77,17 @@ async def test_a_reply_round_trips_through_the_text_stage():
 
 
 @pytest.mark.asyncio
-async def test_system_prompt_spells_out_the_json_keys_and_language():
+async def test_the_request_spells_out_the_json_keys_once():
+    request = await _captured_request()
+    text = _system_prompt(request) + _user_text(request)
+
+    assert text.count(json_reply_instruction(InsightText)) == 1
+
+
+@pytest.mark.asyncio
+async def test_system_prompt_names_the_language():
     system = _system_prompt(await _captured_request(language="pt"))
 
-    assert json_reply_instruction(InsightText) in system
     assert "Português" in system
 
 

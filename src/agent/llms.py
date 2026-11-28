@@ -1,3 +1,4 @@
+import json
 import re
 import types
 import typing
@@ -7,6 +8,8 @@ from dotenv import load_dotenv
 from google.genai.errors import ServerError
 from langchain_anthropic import ChatAnthropic
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import HumanMessage, convert_to_messages
+from langchain_core.prompt_values import PromptValue
 from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import BaseModel, ValidationError
@@ -373,11 +376,53 @@ def resilient_json_output(
     Other models keep `with_structured_output`.
     """
 
+    instruction = json_output_instruction(schema)
+
     def build(m: BaseChatModel) -> Runnable:
         if not isinstance(m, ChatGoogleGenerativeAI):
             return m.with_structured_output(schema)
-        return m.bind(response_mime_type="application/json") | RunnableLambda(
-            lambda reply: _parse_logging_format_errors(schema, reply)
+        return (
+            RunnableLambda(lambda value: _with_instruction(value, instruction))
+            | m.bind(response_mime_type="application/json")
+            | RunnableLambda(
+                lambda reply: _parse_logging_format_errors(schema, reply)
+            )
         )
 
     return _resilient_output(schema, model, build)
+
+
+def _with_instruction(value, instruction: str) -> list:
+    """The messages of `value` with `instruction` after the last user
+    message's text, or as a new user message if the last one isn't a user's.
+    """
+    if isinstance(value, PromptValue):
+        messages = value.to_messages()
+    elif isinstance(value, str):
+        messages = [HumanMessage(content=value)]
+    else:
+        messages = convert_to_messages(value)
+    last = messages[-1] if messages else None
+    if isinstance(last, HumanMessage) and isinstance(last.content, str):
+        messages[-1] = last.model_copy(
+            update={"content": f"{last.content}\n\n{instruction}"}
+        )
+    else:
+        messages.append(HumanMessage(content=instruction))
+    return messages
+
+
+def json_output_instruction(schema: type[BaseModel]) -> str:
+    """The prompt line that asks for a JSON reply fitting `schema`.
+
+    Flat schemas get their keys listed (`json_reply_instruction`). Others get
+    the JSON Schema itself.
+    """
+    try:
+        return json_reply_instruction(schema)
+    except TypeError:
+        return (
+            "Reply with a single JSON object and nothing else, matching this "
+            "JSON Schema. Do not wrap it in code fences.\n"
+            + json.dumps(schema.model_json_schema(), ensure_ascii=False)
+        )
