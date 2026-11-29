@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from src.agent.datasets.config import DATASETS
 from src.agent.i18n import t
 from src.agent.language import DEFAULT_LANGUAGE, language_name
-from src.agent.llms import resilient_structured_output
+from src.agent.llms import resilient_json_output
 from src.agent.subagents.analyst.charts import InsightChart
 from src.api.services.analysis_templates.models import AnalysisTemplate
 from src.shared.logging_config import get_logger
@@ -185,7 +185,7 @@ async def generate_section_text(
         ),
     }
     try:
-        chain = _PROMPT | resilient_structured_output(SectionText, model)
+        chain = _PROMPT | resilient_json_output(SectionText, model)
         result: SectionText = await chain.ainvoke(inputs)
         title = (result.title or "").strip().rstrip(".").strip()
         description = (result.description or "").strip()

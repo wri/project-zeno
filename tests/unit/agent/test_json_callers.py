@@ -10,8 +10,11 @@ only when a decision call fails, so its tests call the LLM path directly. The
 decision model returns option keys, not text, so it is not affected.
 """
 
+from types import SimpleNamespace
+
 import pandas as pd
 import pytest
+from fastapi import HTTPException
 
 from src.agent import llms
 from src.agent.llms import json_output_instruction
@@ -20,8 +23,23 @@ from src.agent.subagents.analyst.display_reviser import (
     InsightDisplayReviser,
     RevisedInsight,
 )
+from src.agent.subagents.pick_aoi import tool as pick_aoi
+from src.agent.subagents.pick_aoi.tool import Geocoder, PlaceQuery
 from src.agent.subagents.pick_dataset import tool as pick_dataset
 from src.agent.subagents.pick_dataset.schema import DatasetSelectionResponse
+from src.api.routers.custom_areas import custom_area_name
+from src.api.schemas import (
+    CustomAreaNameRequest,
+    CustomAreaNameResponse,
+    ThreadNameOutput,
+)
+from src.api.services.analysis_templates.registry import get_template
+from src.api.services.analysis_templates.text import (
+    SectionText,
+    generate_section_text,
+)
+from src.api.services.chat import generate_thread_name
+from src.shared.decisions import DecisionError
 from tests.unit.agent.fake_gemini import (
     RequestSpyGemini,
     ScriptedGemini,
@@ -151,3 +169,190 @@ async def test_display_reviser_reply_round_trips_with_accents():
     assert result.follow_up_suggestions == ["Comparar com o Maranhão"]
     assert result.charts[0].title == "Perda anual no Pará"
     assert result.charts[0].chart_type == "line"
+
+
+# --- pick_aoi: place extraction --------------------------------------------
+# The most sensitive caller: a corrupted place name means the area lookup
+# fails, or finds the wrong place.
+
+
+@pytest.mark.asyncio
+async def test_place_extraction_asks_for_json_by_mime_type(small_model):
+    model = small_model(RequestSpyGemini.create())
+
+    with pytest.raises(StopBeforeNetwork):
+        await Geocoder().extract(QUERY, None)
+
+    (request,) = model.requests
+    _assert_json_by_mime_type(request, PlaceQuery)
+
+
+@pytest.mark.asyncio
+async def test_place_extraction_reply_round_trips_with_accents(small_model):
+    small_model(
+        ScriptedGemini.create(
+            '{"places": [{"place": "Pará", "canonical": "Pará",'
+            ' "alternatives": ["Para"], "area_type": null}],'
+            ' "subregion": null, "admin_term": null,'
+            ' "named_concession": false}'
+        )
+    )
+
+    result = await Geocoder().extract(QUERY, None)
+
+    assert [p.place for p in result.places] == ["Pará"]
+    assert result.places[0].canonical == "Pará"
+
+
+# --- pick_aoi: AOI selection (the fallback when the decision model fails) ---
+
+AOI_CANDIDATES = pd.DataFrame(
+    [
+        {
+            "source": "gadm",
+            "src_id": "BRA.14_1",
+            "name": "Pará, Brasil",
+            "subtype": "state-province",
+        },
+        {
+            "source": "gadm",
+            "src_id": "BRA.15_1",
+            "name": "Paraíba, Brasil",
+            "subtype": "state-province",
+        },
+    ]
+)
+
+
+@pytest.fixture
+def decision_fails(monkeypatch):
+    async def fail(*args, **kwargs):
+        raise DecisionError("test: decision model unavailable")
+
+    monkeypatch.setattr(pick_aoi, "_decide_aoi", fail)
+
+
+@pytest.mark.asyncio
+async def test_aoi_selection_asks_for_json_by_mime_type(
+    small_model, decision_fails
+):
+    model = small_model(RequestSpyGemini.create())
+
+    with pytest.raises(StopBeforeNetwork):
+        await pick_aoi.select_best_aoi(QUERY, AOI_CANDIDATES)
+
+    (request,) = model.requests
+    _assert_json_by_mime_type(request, pick_aoi.AOIId)
+
+
+@pytest.mark.asyncio
+async def test_aoi_selection_reply_round_trips(small_model, decision_fails):
+    small_model(ScriptedGemini.create('{"src_id": "BRA.14_1"}'))
+
+    result = await pick_aoi.select_best_aoi(QUERY, AOI_CANDIDATES)
+
+    assert (result.src_id, result.name) == ("BRA.14_1", "Pará, Brasil")
+
+
+# --- Analysis template section text ----------------------------------------
+# generate_section_text never raises: a failed call gives empty text and the
+# fallback text is used, so these check the request, not an exception.
+
+
+async def _section_text(model):
+    return await generate_section_text(
+        get_template("nrt-monitoring"),
+        aoi_name="Pará",
+        start_date="2026-09-09",
+        end_date="2026-09-23",
+        widget_summaries=["chart: Integrated alerts"],
+        charts=[],
+        language="pt",
+        model=model,
+    )
+
+
+@pytest.mark.asyncio
+async def test_section_text_asks_for_json_by_mime_type():
+    model = RequestSpyGemini.create()
+
+    await _section_text(model)
+
+    (request,) = model.requests
+    _assert_json_by_mime_type(request, SectionText)
+
+
+@pytest.mark.asyncio
+async def test_section_text_reply_round_trips_with_accents():
+    model = ScriptedGemini.create(
+        '{"title": "Alertas no Pará",'
+        ' "description": "Os alertas no Pará caíram em setembro."}'
+    )
+
+    title, description = await _section_text(model)
+
+    assert title == "Alertas no Pará"
+    assert description == "Os alertas no Pará caíram em setembro."
+
+
+# --- Thread naming ---------------------------------------------------------
+# generate_thread_name never raises either: a failed call names the thread
+# "Unnamed Thread".
+
+
+@pytest.mark.asyncio
+async def test_thread_naming_asks_for_json_by_mime_type(small_model):
+    model = small_model(RequestSpyGemini.create())
+
+    await generate_thread_name(QUERY)
+
+    (request,) = model.requests
+    _assert_json_by_mime_type(request, ThreadNameOutput)
+
+
+@pytest.mark.asyncio
+async def test_thread_naming_reply_round_trips_with_accents(small_model):
+    small_model(ScriptedGemini.create('{"name": "Desmatamento no Pará"}'))
+
+    assert await generate_thread_name(QUERY) == "Desmatamento no Pará"
+
+
+# --- Custom area naming ----------------------------------------------------
+
+FEATURES = CustomAreaNameRequest(
+    features=[
+        {
+            "type": "Feature",
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [
+                    [[-52, -3], [-51, -3], [-51, -2], [-52, -2], [-52, -3]]
+                ],
+            },
+            "properties": {},
+        }
+    ]
+)
+USER = SimpleNamespace(id="user-1")
+
+
+@pytest.mark.asyncio
+async def test_custom_area_naming_asks_for_json_by_mime_type(small_model):
+    model = small_model(RequestSpyGemini.create())
+
+    with pytest.raises(HTTPException):
+        await custom_area_name(FEATURES, USER)
+
+    (request,) = model.requests
+    _assert_json_by_mime_type(request, CustomAreaNameResponse)
+
+
+@pytest.mark.asyncio
+async def test_custom_area_naming_reply_round_trips_with_accents(
+    small_model,
+):
+    small_model(ScriptedGemini.create('{"name": "Baixo Rio Xingú"}'))
+
+    assert await custom_area_name(FEATURES, USER) == {
+        "name": "Baixo Rio Xingú"
+    }
