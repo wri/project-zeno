@@ -50,6 +50,17 @@ def test_only_parallel_safe_calls_are_unchanged():
     assert _after(calls) is None
 
 
+def test_alerts_lookups_run_together():
+    """Listing the dashboards and describing the dataset in one step saves
+    a model turn; neither writes state."""
+    calls = [
+        _call("list_monitored_dashboards", "a"),
+        _call("describe_dataset", "b"),
+        _call("get_dashboard", "c"),
+    ]
+    assert _after(calls) is None
+
+
 def _writer(name):
     @tool(name)
     def _tool(tool_call_id: Annotated[str, InjectedToolCallId]) -> Command:

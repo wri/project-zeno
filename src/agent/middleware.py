@@ -171,7 +171,16 @@ class SessionContextMiddleware(AgentMiddleware):
 # Tools that write no state key without a reducer. They can run in the same
 # step as any other tool.
 PARALLEL_SAFE_TOOLS = frozenset(
-    {"read_skill", "inspect_view_context", "search_blogs"}
+    {
+        "read_skill",
+        "inspect_view_context",
+        "search_blogs",
+        "list_monitored_dashboards",
+        "get_dashboard",
+        "describe_dataset",
+        "run_analysis",
+        "get_analysis",
+    }
 )
 
 
