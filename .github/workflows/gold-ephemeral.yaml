@@ -181,6 +181,7 @@ jobs:
             --env ephemeral \
             --api-base-url "$API_BASE_URL" \
             --trials "$TRIALS" \
+            --ff monitoring \
             "${id_args[@]}" \
             --workers "$WORKERS" \
             --build "$SHA" \
