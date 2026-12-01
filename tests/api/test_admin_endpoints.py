@@ -13,8 +13,15 @@ from sqlalchemy import select
 
 from src.api.app import app
 from src.api.data_models import UserOrm, UserType
+from src.api.repositories.dashboard_area_repository import (
+    get_dashboard_area_repository,
+)
 from src.api.repositories.subscription_repository import (
     get_subscription_repository,
+)
+from src.api.services.dashboard_areas import (
+    DashboardArea,
+    DashboardAreaRepository,
 )
 from src.api.services.subscription import (
     AoiType,
@@ -858,9 +865,9 @@ async def test_export_users_response_headers(
 
     cd = response.headers.get("content-disposition", "")
     assert "attachment" in cd
-    assert re.search(
-        r'filename="gnw-users-\d{4}-\d{2}-\d{2}\.csv"', cd
-    ), f"Unexpected Content-Disposition: {cd!r}"
+    assert re.search(r'filename="gnw-users-\d{4}-\d{2}-\d{2}\.csv"', cd), (
+        f"Unexpected Content-Disposition: {cd!r}"
+    )
 
 
 @pytest.mark.asyncio
@@ -1203,3 +1210,71 @@ async def test_list_subscriptions_returns_active_subscriptions(
             "dataset": "integrated_alerts",
         }
     ]
+
+
+# --- GET /api/admin/dashboards ---------------------------------------------
+
+DASHBOARD_AREA = DashboardArea(
+    dashboard_id=UUID("00000000-0000-0000-0000-000000000003"),
+    aoi_type=AoiType.PROTECTED_AREA,
+    aoi_id="351784",
+)
+
+
+class FakeDashboardAreaRepository(DashboardAreaRepository):
+    def __init__(self):
+        self.eligibility = []
+
+    async def list_areas(
+        self, eligible_for_subscription: bool
+    ) -> list[DashboardArea]:
+        self.eligibility.append(eligible_for_subscription)
+        return [DASHBOARD_AREA]
+
+
+@pytest.fixture
+def fake_dashboard_area_repository():
+    repository = FakeDashboardAreaRepository()
+    app.dependency_overrides[get_dashboard_area_repository] = (
+        lambda: repository
+    )
+    yield repository
+    app.dependency_overrides.pop(get_dashboard_area_repository, None)
+
+
+@pytest.mark.asyncio
+async def test_list_dashboards_requires_superuser(
+    client, auth_override, fake_dashboard_area_repository
+):
+    admin = await _seed_user(
+        "admin-dashboards", "admin_dashboards@example.com", UserType.ADMIN
+    )
+    auth_override(admin.id)
+
+    response = await client.get(
+        "/api/admin/dashboards?eligible_for_subscription=true",
+        headers={"Authorization": "Bearer test-token"},
+    )
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_list_dashboards_returns_the_areas_of_eligible_dashboards(
+    client, auth_override, superuser_factory, fake_dashboard_area_repository
+):
+    superuser = await superuser_factory("dashboards_super@example.com")
+    auth_override(superuser.id)
+
+    response = await client.get(
+        "/api/admin/dashboards?eligible_for_subscription=true",
+        headers={"Authorization": "Bearer test-token"},
+    )
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "dashboard_id": "00000000-0000-0000-0000-000000000003",
+            "aoi_type": "protected_area",
+            "aoi_id": "351784",
+        }
+    ]
+    assert fake_dashboard_area_repository.eligibility == [True]
