@@ -109,11 +109,8 @@ async def show_imagery(
     max_cloud_cover: Optional[int] = None,
     tool_call_id: Annotated[Optional[str], InjectedToolCallId] = None,
 ) -> Command:
-    """Show Sentinel-2 imagery of the AOI in state on the map.
-
-    The model sees the description in TOOL_DESCRIPTIONS. The browser
-    searches and draws the scenes after this call, so the result carries no
-    scene count; the frontend reports it in the view context.
+    """Show Sentinel-2 imagery of the AOI in state on the map. The model
+    sees the description in TOOL_DESCRIPTIONS.
     """
     logger.info("show_imagery tool called")
     request = await build_request(
