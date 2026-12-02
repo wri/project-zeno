@@ -676,6 +676,12 @@ _BUILDERS: dict[str, Callable[..., Awaitable[BuiltWidget]]] = {
 }
 
 
+def _error_text(error: BaseException) -> str:
+    """The error's message, or its repr when the message is empty, as for
+    ``httpx.ReadTimeout()``, so a log line always names the cause."""
+    return str(error) or repr(error)
+
+
 async def _run_builder(spec, context: BuildContext):
     """A built widget with the spec's size, or the exception that stopped
     it."""
@@ -686,7 +692,10 @@ async def _run_builder(spec, context: BuildContext):
             "analysis_template_widget_failed",
             kind=spec.kind,
             required=spec.required,
-            error=str(error),
+            error=_error_text(error),
+            # A TemplateError is an expected failure with its own message;
+            # anything else is a bug, and its traceback is the cause.
+            exc_info=None if isinstance(error, TemplateError) else error,
         )
         return error
     if spec.size is not None:
@@ -753,12 +762,23 @@ async def apply_template(
         if isinstance(outcome, BuiltWidget):
             built.append(outcome)
             continue
+        expected = isinstance(outcome, TemplateError)
         message = (
-            str(outcome)
-            if isinstance(outcome, TemplateError)
-            else f"The {spec.kind} widget failed."
+            str(outcome) if expected else f"The {spec.kind} widget failed."
         )
         if spec.required:
+            # The route answers 502 and the chat tool an error message, but
+            # neither logs the cause, and _run_builder logs it only as a
+            # warning (PZB-1600). An unexpected exception gets its traceback.
+            logger.error(
+                "analysis_template_required_widget_failed",
+                template=template.name,
+                dashboard_id=str(dashboard.id),
+                aoi=f"{aoi['source']}/{aoi['src_id']}",
+                kind=spec.kind,
+                error=_error_text(outcome),
+                exc_info=None if expected else outcome,
+            )
             raise WidgetFailedError(message) from outcome
         warnings.append(message)
 
