@@ -359,6 +359,80 @@ async def test_upload_rejects_unsupported_extension(auth_override, client):
     assert res.status_code == 415
 
 
+class _InfoLogger:
+    """Collect each info line as (event, fields). Every other call does nothing.
+
+    The router's logger is swapped rather than using structlog's
+    capture_logs, which misses a logger cached on its first use.
+    """
+
+    def __init__(self):
+        self.lines = []
+
+    def info(self, event, **fields):
+        self.lines.append((event, fields))
+
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: None
+
+
+def _log_line(fmt, file_bytes, outcome, areas=0, errors=0):
+    return {
+        "format": fmt,
+        "file_bytes": file_bytes,
+        "areas": areas,
+        "outcome": outcome,
+        "errors": errors,
+    }
+
+
+@pytest.mark.asyncio
+async def test_every_upload_logs_one_line(auth_override, client, monkeypatch):
+    from src.api.routers import custom_areas
+
+    log = _InfoLogger()
+    monkeypatch.setattr(custom_areas, "logger", log)
+    auth_override("test-user-wri")
+    good = _csv([("A", _SQUARE), ("B", _SQUARE)])
+    bad = _csv([("", _SQUARE), ("C", "POINT (1 2)")])
+    huge = b"a" * (MAX_UPLOAD_BYTES + 1)
+
+    await _upload(client, good)
+    await _upload(client, bad)
+    await _upload(client, good, "areas.txt")
+    await _upload(client, huge)
+
+    uploads = [fields for event, fields in log.lines if event == "area_upload"]
+    assert uploads == [
+        _log_line(".csv", len(good), "created", areas=2),
+        _log_line(".csv", len(bad), "rejected", errors=2),
+        _log_line(".txt", len(good), "rejected", errors=1),
+        _log_line(".csv", len(huge), "rejected", errors=1),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_save_is_logged(auth_override, client, monkeypatch):
+    """A database failure is still a 500, but it is not lost from the log."""
+    from src.api.routers import custom_areas
+
+    async def broken_mirror(*args, **kwargs):
+        raise RuntimeError("database went away")
+
+    log = _InfoLogger()
+    monkeypatch.setattr(custom_areas, "logger", log)
+    monkeypatch.setattr(custom_areas, "upsert_custom_aoi", broken_mirror)
+    auth_override("test-user-wri")
+    content = _csv([("A", _SQUARE)])
+
+    res = await _upload(client, content)
+    assert res.status_code == 500
+
+    uploads = [fields for event, fields in log.lines if event == "area_upload"]
+    assert uploads == [_log_line(".csv", len(content), "failed", errors=1)]
+    assert await _counts() == (0, 0)
+
+
 @pytest.mark.asyncio
 async def test_upload_rejects_oversize_file(auth_override, client):
     auth_override("test-user-wri")

@@ -4,6 +4,13 @@ An upload creates one custom area per feature, so this module's output is a
 list of ``ParsedFeature``: a name, one GeoJSON geometry string ready for the
 ``custom_areas.geometries`` list, and the remaining attributes as properties.
 
+Parsing has two stages. A reader per format (``read_csv``,
+``read_shapefile_zip``, ``read_geojson``) only decodes the file into
+``RawFeature``s: a WGS84 geometry, the attributes, and the feature's position.
+Every rule (names, geometry checks, the feature cap, error wording) lives in
+one shared step, ``validate_features``, so a rule changes in one place for
+every format, and a new format needs only a reader.
+
 Validation is all-or-nothing. Every invalid row is collected into one
 ``UploadValidationError``, indexed by data-row number, and nothing is created.
 """
@@ -11,6 +18,7 @@ Validation is all-or-nothing. Every invalid row is collected into one
 import csv
 import datetime
 import io
+import itertools
 import json
 import os
 import tempfile
@@ -21,6 +29,7 @@ from typing import Optional, Sequence
 import shapely.wkt
 from shapely.errors import ShapelyError
 from shapely.geometry import mapping, shape
+from shapely.geometry.base import BaseGeometry
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_FEATURES = 500
@@ -54,6 +63,19 @@ _REPROJECTION_TOLERANCE = 1e-6
 
 
 @dataclass(frozen=True)
+class RawFeature:
+    """One feature as a reader found it, before any rule is applied."""
+
+    index: int  # 1-based position in the file, used in error messages.
+    properties: dict  # Every attribute, the name among them.
+    geometry: Optional[BaseGeometry] = None  # WGS84; None if missing.
+    # Why the reader could not build the geometry; the name is still checked.
+    geometry_error: Optional[str] = None
+    # Why the reader could not read the feature at all; nothing else is checked.
+    read_error: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class ParsedFeature:
     name: str
     geometry: str  # GeoJSON string of one Polygon or MultiPolygon.
@@ -80,16 +102,6 @@ def _require_column(fieldnames: Sequence[str], wanted: str) -> str:
     return matches[0]
 
 
-def _validate_geometry(wkt_value: str):
-    """Parse WKT into a non-empty areal WGS84 geometry, or raise ValueError."""
-    try:
-        geom = shapely.wkt.loads(wkt_value)
-    except (ShapelyError, ValueError, TypeError) as exc:
-        raise ValueError(f"invalid WKT ({exc})")
-    _check_geometry(geom)
-    return geom
-
-
 def _check_geometry(geom, tolerance: float = 0.0) -> None:
     """Require a non-empty areal WGS84 geometry, or raise ValueError.
 
@@ -114,13 +126,79 @@ def _check_geometry(geom, tolerance: float = 0.0) -> None:
         )
 
 
-def parse_csv(data: bytes) -> list[ParsedFeature]:
-    """Parse a CSV upload.
+def _feature_name_key(properties: dict) -> Optional[str]:
+    """Return the one property key matching ``name`` case-insensitively."""
+    matches = [k for k in properties if k.strip().lower() == "name"]
+    if len(matches) > 1:
+        raise ValueError("duplicate property: name")
+    return matches[0] if matches else None
 
-    Required columns (case-insensitive): ``name``, and ``geom`` holding WKT
-    ``POLYGON``/``MULTIPOLYGON`` in WGS84 lon/lat. Every other column goes into
-    the feature's properties as a string. Row numbers in errors count data rows
-    from 1, excluding the header.
+
+def validate_features(
+    features: Sequence[RawFeature], *, label: str, tolerance: float = 0.0
+) -> list[ParsedFeature]:
+    """Apply every upload rule to *features*, the one step all formats share.
+
+    *label* names a feature in errors (``"row"`` for CSV, ``"feature"``
+    otherwise), and *tolerance* widens the coordinate bounds for geometries a
+    reader reprojected. Only the first ``MAX_FEATURES`` are checked; past that
+    the file is refused, keeping the errors already found. Raises
+    ``UploadValidationError`` with every problem, or returns one
+    ``ParsedFeature`` per feature.
+    """
+    parsed: list[ParsedFeature] = []
+    errors: list[str] = []
+    for feature in features[:MAX_FEATURES]:
+        prefix = f"{label} {feature.index}"
+        if feature.read_error:
+            errors.append(f"{prefix}: {feature.read_error}")
+            continue
+        try:
+            name_key = _feature_name_key(feature.properties)
+        except ValueError as exc:
+            errors.append(f"{prefix}: {exc}")
+            continue
+        name_value = feature.properties.get(name_key) if name_key else None
+        name = str(name_value).strip() if name_value is not None else ""
+        if not name:
+            errors.append(f"{prefix}: name is empty")
+
+        geom = feature.geometry
+        try:
+            if feature.geometry_error:
+                raise ValueError(feature.geometry_error)
+            if geom is None:
+                raise ValueError("geometry is missing")
+            _check_geometry(geom, tolerance=tolerance)
+        except ValueError as exc:
+            errors.append(f"{prefix}: {exc}")
+            continue
+
+        if errors:
+            continue
+        properties = {
+            k: v for k, v in feature.properties.items() if k != name_key
+        }
+        parsed.append(
+            ParsedFeature(
+                name=name,
+                geometry=json.dumps(mapping(geom)),
+                properties=properties or None,
+            )
+        )
+
+    if len(features) > MAX_FEATURES:
+        errors.append(f"too many {label}s; the limit is {MAX_FEATURES}")
+    if errors:
+        raise UploadValidationError(errors)
+    return parsed
+
+
+def read_csv(data: bytes) -> list[RawFeature]:
+    """Read a CSV upload: one feature per data row, numbered from 1.
+
+    Required columns (case-insensitive): ``name``, and ``geom`` holding WKT in
+    WGS84 lon/lat. Every column but ``geom`` is kept, as a string.
     """
     try:
         text = data.decode("utf-8-sig")
@@ -130,53 +208,49 @@ def parse_csv(data: bytes) -> list[ParsedFeature]:
     reader = csv.DictReader(io.StringIO(text))
     if not reader.fieldnames:
         raise UploadValidationError(["file is empty"])
-    name_col = _require_column(reader.fieldnames, "name")
+    _require_column(reader.fieldnames, "name")
     geom_col = _require_column(reader.fieldnames, "geom")
 
-    features: list[ParsedFeature] = []
-    errors: list[str] = []
+    features: list[RawFeature] = []
     index = 0
     try:
-        for index, row in enumerate(reader, start=1):
-            if index > MAX_FEATURES:
-                errors.append(f"too many rows; the limit is {MAX_FEATURES}")
-                break
-            name = (row.get(name_col) or "").strip()
-            if not name:
-                errors.append(f"row {index}: name is empty")
-            geom = None
+        # One row past the cap is enough for validate_features to refuse the
+        # file, so the rest is never parsed.
+        rows = itertools.islice(reader, MAX_FEATURES + 1)
+        for index, row in enumerate(rows, start=1):
+            # A row with more fields than the header puts them under None.
+            properties = {
+                k: v for k, v in row.items() if k is not None and k != geom_col
+            }
             wkt_value = (row.get(geom_col) or "").strip()
+            geom, geometry_error = None, None
             if not wkt_value:
-                errors.append(f"row {index}: geom is empty")
+                geometry_error = "geom is empty"
             else:
                 try:
-                    geom = _validate_geometry(wkt_value)
-                except ValueError as exc:
-                    errors.append(f"row {index}: {exc}")
-            if errors or geom is None:
-                continue
-            properties = {
-                k: v
-                for k, v in row.items()
-                if k is not None and k not in (name_col, geom_col)
-            }
+                    geom = shapely.wkt.loads(wkt_value)
+                except (ShapelyError, ValueError, TypeError) as exc:
+                    geometry_error = f"invalid WKT ({exc})"
             features.append(
-                ParsedFeature(
-                    name=name,
-                    geometry=json.dumps(mapping(geom)),
-                    properties=properties or None,
-                )
+                RawFeature(index, properties, geom, geometry_error)
             )
     except csv.Error as exc:
         # csv.Error is not a ValueError, so an unhandled one would escape the
         # router's UploadValidationError handler as a 500.
-        errors.append(f"row {index + 1}: could not read the row ({exc})")
+        features.append(
+            RawFeature(
+                index + 1, {}, read_error=f"could not read the row ({exc})"
+            )
+        )
 
-    if errors:
-        raise UploadValidationError(errors)
     if not features:
         raise UploadValidationError(["file has no data rows"])
     return features
+
+
+def parse_csv(data: bytes) -> list[ParsedFeature]:
+    """Parse a CSV upload. Errors count data rows from 1, after the header."""
+    return validate_features(read_csv(data), label="row")
 
 
 def _to_jsonable(value):
@@ -218,13 +292,12 @@ def _check_uncompressed_size(data: bytes) -> None:
         )
 
 
-def parse_shapefile_zip(data: bytes) -> list[ParsedFeature]:
-    """Parse a zipped-shapefile upload.
+def read_shapefile_zip(data: bytes) -> list[RawFeature]:
+    """Read a zipped-shapefile upload: one feature per shape, numbered from 1.
 
     Required attribute (case-insensitive): ``name``. The zip must include the
-    ``.prj``; geometries are reprojected to WGS84 and must be ``Polygon`` or
-    ``MultiPolygon``. Every other attribute goes into the feature's
-    properties, coerced to JSON. Row numbers in errors count features from 1.
+    ``.prj``; geometries are reprojected to WGS84. Every attribute is kept,
+    coerced to JSON.
     """
     import geopandas  # Deferred: keeps the API import path light.
 
@@ -249,10 +322,8 @@ def parse_shapefile_zip(data: bytes) -> list[ParsedFeature]:
         )
     if len(gdf) == 0:
         raise UploadValidationError(["shapefile has no features"])
-    if len(gdf) > MAX_FEATURES:
-        raise UploadValidationError(
-            [f"too many features; the limit is {MAX_FEATURES}"]
-        )
+    # One feature past the cap is enough for validate_features to refuse it.
+    gdf = gdf.head(MAX_FEATURES + 1)
     try:
         gdf = gdf.to_crs(4326)
     except Exception as exc:
@@ -261,61 +332,36 @@ def parse_shapefile_zip(data: bytes) -> list[ParsedFeature]:
         raise UploadValidationError(
             [f"could not reproject the shapefile to WGS84: {exc}"]
         )
-    name_col = _require_column(
-        [c for c in gdf.columns if c != "geometry"], "name"
+    _require_column([c for c in gdf.columns if c != "geometry"], "name")
+
+    return [
+        RawFeature(
+            index,
+            {
+                col: _to_jsonable(row[col])
+                for col in gdf.columns
+                if col != "geometry"
+            },
+            row.geometry,
+        )
+        for index, (_, row) in enumerate(gdf.iterrows(), start=1)
+    ]
+
+
+def parse_shapefile_zip(data: bytes) -> list[ParsedFeature]:
+    """Parse a zipped-shapefile upload. Errors count features from 1."""
+    return validate_features(
+        read_shapefile_zip(data),
+        label="feature",
+        tolerance=_REPROJECTION_TOLERANCE,
     )
 
-    features: list[ParsedFeature] = []
-    errors: list[str] = []
-    for index, (_, row) in enumerate(gdf.iterrows(), start=1):
-        name_value = _to_jsonable(row[name_col])
-        name = str(name_value).strip() if name_value is not None else ""
-        if not name:
-            errors.append(f"feature {index}: name is empty")
-        geom = row.geometry
-        try:
-            if geom is None:
-                raise ValueError("geometry is missing")
-            _check_geometry(geom, tolerance=_REPROJECTION_TOLERANCE)
-        except ValueError as exc:
-            errors.append(f"feature {index}: {exc}")
-            continue
-        if errors:
-            continue
-        properties = {
-            col: _to_jsonable(row[col])
-            for col in gdf.columns
-            if col not in (name_col, "geometry")
-        }
-        features.append(
-            ParsedFeature(
-                name=name,
-                geometry=json.dumps(mapping(geom)),
-                properties=properties or None,
-            )
-        )
 
-    if errors:
-        raise UploadValidationError(errors)
-    return features
-
-
-def _feature_name_key(properties: dict) -> Optional[str]:
-    """Return the one property key matching ``name`` case-insensitively."""
-    matches = [k for k in properties if k.strip().lower() == "name"]
-    if len(matches) > 1:
-        raise ValueError("duplicate property: name")
-    return matches[0] if matches else None
-
-
-def parse_geojson(data: bytes) -> list[ParsedFeature]:
-    """Parse a GeoJSON upload.
+def read_geojson(data: bytes) -> list[RawFeature]:
+    """Read a GeoJSON upload: one feature per ``Feature``, numbered from 1.
 
     The file is a ``FeatureCollection`` or a single ``Feature`` in WGS84
-    lon/lat. Each feature needs a ``name`` property (case-insensitive) and a
-    ``Polygon`` or ``MultiPolygon`` geometry. Every other property goes into
-    the feature's properties unchanged. Row numbers in errors count features
-    from 1.
+    lon/lat. Every property is kept unchanged.
     """
     try:
         document = json.loads(data.decode("utf-8-sig"))
@@ -356,61 +402,35 @@ def parse_geojson(data: bytes) -> list[ParsedFeature]:
 
     if not raw_features:
         raise UploadValidationError(["file has no features"])
-    if len(raw_features) > MAX_FEATURES:
-        raise UploadValidationError(
-            [f"too many features; the limit is {MAX_FEATURES}"]
-        )
-
-    features: list[ParsedFeature] = []
-    errors: list[str] = []
-    for index, raw in enumerate(raw_features, start=1):
+    features: list[RawFeature] = []
+    # One feature past the cap is enough for validate_features to refuse it.
+    for index, raw in enumerate(raw_features[: MAX_FEATURES + 1], start=1):
         if not isinstance(raw, dict) or raw.get("type") != "Feature":
-            errors.append(f"feature {index}: not a GeoJSON Feature")
+            features.append(
+                RawFeature(index, {}, read_error="not a GeoJSON Feature")
+            )
             continue
         properties = raw.get("properties") or {}
         if not isinstance(properties, dict):
-            errors.append(f"feature {index}: properties must be an object")
+            features.append(
+                RawFeature(
+                    index, {}, read_error="properties must be an object"
+                )
+            )
             continue
-
-        try:
-            name_key = _feature_name_key(properties)
-        except ValueError as exc:
-            errors.append(f"feature {index}: {exc}")
-            continue
-        name_value = properties.get(name_key) if name_key else None
-        name = str(name_value).strip() if name_value is not None else ""
-        if not name:
-            errors.append(f"feature {index}: name is empty")
-
-        geom = None
+        geom, geometry_error = None, None
         raw_geometry = raw.get("geometry")
-        if raw_geometry is None:
-            errors.append(f"feature {index}: geometry is missing")
-        else:
+        if raw_geometry is not None:
             try:
                 geom = shape(raw_geometry)
             except Exception as exc:
                 # shapely raises a spread of types for malformed input
                 # (KeyError, IndexError, TypeError, GEOSException, ...).
-                errors.append(f"feature {index}: invalid geometry ({exc})")
-            else:
-                try:
-                    _check_geometry(geom)
-                except ValueError as exc:
-                    errors.append(f"feature {index}: {exc}")
-                    geom = None
-
-        if errors or geom is None:
-            continue
-        rest = {k: v for k, v in properties.items() if k != name_key}
-        features.append(
-            ParsedFeature(
-                name=name,
-                geometry=json.dumps(mapping(geom)),
-                properties=rest or None,
-            )
-        )
-
-    if errors:
-        raise UploadValidationError(errors)
+                geometry_error = f"invalid geometry ({exc})"
+        features.append(RawFeature(index, properties, geom, geometry_error))
     return features
+
+
+def parse_geojson(data: bytes) -> list[ParsedFeature]:
+    """Parse a GeoJSON upload. Errors count features from 1."""
+    return validate_features(read_geojson(data), label="feature")

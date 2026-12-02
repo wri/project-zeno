@@ -7,6 +7,7 @@ the CRUD. ``src/api/services/aoi_sync.py`` holds that mirror.
 """
 
 import json
+from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi import (
@@ -189,6 +190,17 @@ async def upload_custom_areas(
     is ``docs/area-uploads.md``.
     """
     filename = (file.filename or "").lower()
+
+    def log_upload(outcome: str, *, areas: int = 0, errors: int = 0) -> None:
+        logger.info(
+            "area_upload",
+            format=Path(filename).suffix or None,
+            file_bytes=file.size,
+            areas=areas,
+            outcome=outcome,
+            errors=errors,
+        )
+
     if filename.endswith(".csv"):
         parser = parse_csv
     elif filename.endswith(".zip"):
@@ -196,6 +208,7 @@ async def upload_custom_areas(
     elif filename.endswith((".geojson", ".json")):
         parser = parse_geojson
     else:
+        log_upload("rejected", errors=1)
         raise HTTPException(
             status_code=415,
             detail=(
@@ -217,17 +230,20 @@ async def upload_custom_areas(
     # multipart overhead, so allow slack; the chunked read below is the exact cap.
     declared = request.headers.get("content-length", "")
     if declared.isdigit() and int(declared) > MAX_UPLOAD_BYTES + 4096:
+        log_upload("rejected", errors=1)
         raise too_large
 
     data = bytearray()
     while chunk := await file.read(1024 * 1024):
         data.extend(chunk)
         if len(data) > MAX_UPLOAD_BYTES:
+            log_upload("rejected", errors=1)
             raise too_large
 
     try:
         features = await run_in_threadpool(parser, bytes(data))
     except UploadValidationError as exc:
+        log_upload("rejected", errors=len(exc.errors))
         raise HTTPException(status_code=422, detail={"errors": exc.errors})
 
     batch_id = uuid4()
@@ -242,15 +258,21 @@ async def upload_custom_areas(
         for feature in features
     ]
     session.add_all(areas)
-    # Flush so that the mirror can read the rows, and their generated ids, in
-    # this same transaction. The rows and their aois projection then commit
-    # together.
-    await session.flush()
-    await upsert_custom_aoi(session, area_ids=[area.id for area in areas])
-    await session.commit()
+    try:
+        # Flush so that the mirror can read the rows, and their generated ids,
+        # in this same transaction. The rows and their aois projection then
+        # commit together.
+        await session.flush()
+        await upsert_custom_aoi(session, area_ids=[area.id for area in areas])
+        await session.commit()
+    except Exception:
+        # The request still fails as a 500; this keeps the upload in the log.
+        log_upload("failed", errors=1)
+        raise
     background_tasks.add_task(
         analytics_service.save, [custom_aoi_payload(area) for area in areas]
     )
+    log_upload("created", areas=len(areas))
 
     return CustomAreaUploadResponse(
         upload_batch_id=batch_id,
