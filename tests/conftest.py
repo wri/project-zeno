@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
+import structlog
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import NullPool, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
@@ -153,9 +154,9 @@ async def rebuild_search_tokens() -> None:
         await session.commit()
 
 
-async def override_get_session_from_pool_dependency() -> (
-    AsyncGenerator[AsyncSession, None]
-):
+async def override_get_session_from_pool_dependency() -> AsyncGenerator[
+    AsyncSession, None
+]:
     async with async_session_maker() as session:
         yield session
 
@@ -261,6 +262,29 @@ def custom_aoi_analytics():
     )
     yield service
     app.dependency_overrides.pop(get_custom_aoi_analytics_service, None)
+
+
+@pytest.fixture
+def captured_logs():
+    """The structlog records the test emits, as dicts with ``event``,
+    ``log_level`` and the logged fields. Bound contextvars are not merged in:
+    call ``structlog.contextvars.get_contextvars()`` for those.
+
+    ``capture_logs`` sees module loggers even after they were cached; see
+    tests/unit/shared/test_log_capture.py.
+    """
+    with structlog.testing.capture_logs() as records:
+        yield records
+
+
+def logged(records, level, event=None):
+    """The ``captured_logs`` records of ``level``, and of ``event`` when
+    given, in the order they were logged."""
+    return [
+        r
+        for r in records
+        if r["log_level"] == level and event in (None, r["event"])
+    ]
 
 
 @pytest.fixture(autouse=True, scope="function")
