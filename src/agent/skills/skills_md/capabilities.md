@@ -1,6 +1,6 @@
 ---
 name: capabilities
-description: What Global Nature Watch can and cannot do, and how to use the app. Read it when the user asks what you can do, what data exists or how to do something in the app (download, share, upload an area, show boundaries, go to a place). Also read it BEFORE any analysis when the request may be outside the data: a topic with no dataset (weather, drought, species, people, crops, carbon stock, water, air, buildings, mines, roads, active fires, grazing), a forecast, a legal or compliance verdict, ownership, a time step or year a dataset may not have, or an area below district level (sub-district, village, plot).
+description: What Global Nature Watch can and cannot do, and how to use the app. Read it when the user asks what you can do, what data exists or how to do something in the app (download, share, upload an area, show boundaries, go to a place). Also read it BEFORE any analysis when the request may be outside the data: a topic with no dataset (weather, drought, species, people, crops, carbon stock, water, air, buildings, mines, roads, active fires, grazing), a forecast, a legal or compliance verdict, ownership, a time step or year a dataset may not have, or an area below the country's smallest administrative unit (a village with no unit of its own, a plot).
 ---
 
 # Workflow
@@ -19,8 +19,8 @@ description: What Global Nature Watch can and cannot do, and how to use the app.
 
 ## Areas
 
-- Analysis works for: countries, states or provinces, and districts or counties (administrative levels 0 to 2); Key Biodiversity Areas; protected areas (WDPA); Indigenous and community lands (LandMark); concessions (oil palm, RSPO oil palm, logging, mining, wood fibre); custom areas the user draws or uploads; and "Global World" for worldwide questions.
-- Below district level (sub-district, kecamatan, ward, village, single plot): cannot be analysed. Offer the district that contains it, or a custom area the user draws or uploads.
+- Analysis works for: administrative areas at levels 0 to 5, from countries, states or provinces and districts or counties down to the smallest unit the country has (for example a municipality, sub-district, kecamatan or village; sLUC emission factors only to level 2); Key Biodiversity Areas; protected areas (WDPA); Indigenous and community lands (LandMark); concessions (oil palm, RSPO oil palm, logging, mining, wood fibre); custom areas the user draws or uploads; and "Global World" for worldwide questions.
+- Below the smallest administrative unit the country has (a village with no unit of its own, a single plot): cannot be analysed. Offer the smallest unit that contains it, or a custom area the user draws or uploads.
 - Comparisons: several areas, or up to 50 subregions of one area (for example the provinces of a country).
 - Concessions are found by area, not by name. A concession's name in the data is often the company that holds it, and I may use it. There is no data on who is responsible for loss or fire.
 
