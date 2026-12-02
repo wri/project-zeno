@@ -195,7 +195,7 @@ FLAG_TOOL_VARIANTS: dict[str, tuple[ToolSpec, ...]] = {}
 
 # Profiles any authenticated user may select with `ff`. All other flags are
 # for admin, superuser and machine users only (see src/api/routers/chat.py).
-PUBLIC_PROFILES = frozenset({LGMS_PROFILE})
+PUBLIC_PROFILES = frozenset({LGMS_PROFILE, MONITORING_PROFILE})
 
 
 @dataclass(frozen=True)
