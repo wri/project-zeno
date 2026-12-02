@@ -38,7 +38,8 @@ ADMIN_SUBTYPES = (
     "locality",
     "neighbourhood",
 )
-# The analytics API takes GADM admin levels 0 to 2 only.
+# The GADM admin levels, 0 to 2, that every analytics endpoint takes and has
+# precomputed results for. The API computes levels 3 to 5 on the fly.
 ANALYTICS_ADMIN_SUBTYPES = ADMIN_SUBTYPES[:3]
 # The AOI subtypes the analytics API knows by name, and its type for each.
 NAMED_AOI_TYPES = {
@@ -164,10 +165,10 @@ INTEGRATED_ALERTS_LAND_FILTERS = ("natural_lands", "natural_forests")
 
 # AOI subtypes that the handler sends as their geometry (a feature collection).
 GEOMETRY_SUBTYPES = ("custom-area", *CONCESSION_SUBTYPES)
-# Every AOI subtype the analytics API takes: admin levels 0 to 2, the named
+# Every AOI subtype the analytics API takes: admin levels 0 to 5, the named
 # area types and the geometries. Some datasets support fewer (see below).
 ANALYTICS_AOI_SUBTYPES = (
-    *ANALYTICS_ADMIN_SUBTYPES,
+    *ADMIN_SUBTYPES,
     *NAMED_AOI_TYPES,
     *GEOMETRY_SUBTYPES,
 )
@@ -746,23 +747,6 @@ class AnalyticsHandler(DataSourceHandler):
                 data_points_count=0,
                 analytics_api_url=None,
             )
-        if (
-            aois[0]["subtype"] in ADMIN_SUBTYPES
-            and aois[0]["subtype"] not in ANALYTICS_ADMIN_SUBTYPES
-        ):
-            msg = (
-                f"Can not pull data for aoi {aois[0].get('name', '')}. "
-                f"The GFW Analytics API does not support the "
-                f"{aois[0]['subtype']} level; it takes country, "
-                "state-province and district-county areas."
-            )
-            return DataPullResult(
-                success=False,
-                data=None,
-                message=msg,
-                data_points_count=0,
-                analytics_api_url=None,
-            )
         # Custom areas and concessions go to the API as geometries, which
         # some datasets and context layers do not support.
         if any(aoi["subtype"] in GEOMETRY_SUBTYPES for aoi in aois) and (
@@ -797,7 +781,11 @@ class AnalyticsHandler(DataSourceHandler):
                 for ds in DATASETS
                 if ds["dataset_id"] == dataset.get("dataset_id")
             ]
-            dataset = dataset_full[0] | dataset
+            # The catalog's `parameters` lists every value a parameter
+            # allows, not a choice. Only the selection may set them, so a
+            # selection without them gets the default canopy cover, not the
+            # highest allowed value.
+            dataset = {**dataset_full[0], "parameters": None} | dataset
 
             # Get the appropriate endpoint URL
             if (
@@ -901,6 +889,7 @@ class AnalyticsHandler(DataSourceHandler):
                         message=f"Successfully pulled {dataset.get('dataset_name')} data from GFW Analytics for {aoi_names}. {message_detail}.",
                         data_points_count=data_points_count,
                         analytics_api_url=analytics_url,
+                        canopy_cover=payload.get("canopy_cover"),
                     )
             elif result["status"] in ["success", "saved"]:
                 (
@@ -915,6 +904,7 @@ class AnalyticsHandler(DataSourceHandler):
                     message=f"Successfully pulled {dataset.get('dataset_name')} data from GFW Analytics for {aoi_names}. {message_detail}.",
                     data_points_count=data_points_count,
                     analytics_api_url=analytics_url,
+                    canopy_cover=payload.get("canopy_cover"),
                 )
             else:
                 error_msg = f"Failed to pull {dataset.get('dataset_name')} data from GFW Analytics for {aoi_names} - URL: {endpoint_url}, payload: {payload}, response: {response.text}"
