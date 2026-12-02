@@ -24,6 +24,7 @@ import os
 import tempfile
 import zipfile
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional, Sequence
 
 import shapely.wkt
@@ -43,6 +44,12 @@ MAX_UNCOMPRESSED_BYTES = 20 * MAX_UPLOAD_BYTES
 csv.field_size_limit(MAX_UPLOAD_BYTES)
 
 _AREAL_TYPES = ("Polygon", "MultiPolygon")
+
+MAX_NAME_LENGTH = 100
+# Every area's properties hold this key, written by GNW, not by the user: where
+# the area came from. A user attribute of the same name moves to _gnw_user.
+GNW_PROPERTY = "_gnw"
+
 
 # RFC 7946 GeoJSON is always WGS84 lon/lat and has no ``crs`` member. The
 # obsolete 2008 spec allowed one; accept it only when it names WGS84, so a
@@ -79,7 +86,7 @@ class RawFeature:
 class ParsedFeature:
     name: str
     geometry: str  # GeoJSON string of one Polygon or MultiPolygon.
-    properties: Optional[dict]
+    properties: dict  # The file's attributes, plus GNW_PROPERTY.
 
 
 class UploadValidationError(ValueError):
@@ -134,17 +141,41 @@ def _feature_name_key(properties: dict) -> Optional[str]:
     return matches[0] if matches else None
 
 
+def _fallback_name(filename: str, index: int) -> str:
+    """Name an unnamed feature after its file and position: ``plots 3``.
+
+    A file name that is blank once its extension is gone gives ``area 3``.
+    """
+    stem = Path(filename).stem.strip() or "area"
+    suffix = f" {index}"
+    # Cut the file name, not the position, so names stay distinct.
+    return stem[: MAX_NAME_LENGTH - len(suffix)].rstrip() + suffix
+
+
+def _free_key(properties: dict, key: str) -> str:
+    """Return *key*, or the first of ``key_2``, ``key_3``... not in use."""
+    candidate, n = key, 1
+    while candidate in properties:
+        n += 1
+        candidate = f"{key}_{n}"
+    return candidate
+
+
 def validate_features(
-    features: Sequence[RawFeature], *, label: str, tolerance: float = 0.0
+    features: Sequence[RawFeature],
+    *,
+    label: str,
+    filename: str,
+    tolerance: float = 0.0,
 ) -> list[ParsedFeature]:
     """Apply every upload rule to *features*, the one step all formats share.
 
     *label* names a feature in errors (``"row"`` for CSV, ``"feature"``
-    otherwise), and *tolerance* widens the coordinate bounds for geometries a
-    reader reprojected. Only the first ``MAX_FEATURES`` are checked; past that
-    the file is refused, keeping the errors already found. Raises
-    ``UploadValidationError`` with every problem, or returns one
-    ``ParsedFeature`` per feature.
+    otherwise), *filename* names features that have no name, and *tolerance*
+    widens the coordinate bounds for geometries a reader reprojected. Only the
+    first ``MAX_FEATURES`` are checked; past that the file is refused, keeping
+    the errors already found. Raises ``UploadValidationError`` with every
+    problem, or returns one ``ParsedFeature`` per feature.
     """
     parsed: list[ParsedFeature] = []
     errors: list[str] = []
@@ -160,8 +191,11 @@ def validate_features(
             continue
         name_value = feature.properties.get(name_key) if name_key else None
         name = str(name_value).strip() if name_value is not None else ""
-        if not name:
-            errors.append(f"{prefix}: name is empty")
+        name = (
+            name[:MAX_NAME_LENGTH].rstrip()
+            if name
+            else _fallback_name(filename, feature.index)
+        )
 
         geom = feature.geometry
         try:
@@ -169,6 +203,9 @@ def validate_features(
                 raise ValueError(feature.geometry_error)
             if geom is None:
                 raise ValueError("geometry is missing")
+            # Taken before any check or repair, so it records what the file
+            # held, not what is stored.
+            source_geometry_type = geom.geom_type
             _check_geometry(geom, tolerance=tolerance)
         except ValueError as exc:
             errors.append(f"{prefix}: {exc}")
@@ -179,11 +216,20 @@ def validate_features(
         properties = {
             k: v for k, v in feature.properties.items() if k != name_key
         }
+        if GNW_PROPERTY in properties:
+            properties[_free_key(properties, f"{GNW_PROPERTY}_user")] = (
+                properties.pop(GNW_PROPERTY)
+            )
+        properties[GNW_PROPERTY] = {
+            "filename": filename,
+            "feature_index": feature.index,
+            "source_geometry_type": source_geometry_type,
+        }
         parsed.append(
             ParsedFeature(
                 name=name,
                 geometry=json.dumps(mapping(geom)),
-                properties=properties or None,
+                properties=properties,
             )
         )
 
@@ -197,8 +243,9 @@ def validate_features(
 def read_csv(data: bytes) -> list[RawFeature]:
     """Read a CSV upload: one feature per data row, numbered from 1.
 
-    Required columns (case-insensitive): ``name``, and ``geom`` holding WKT in
-    WGS84 lon/lat. Every column but ``geom`` is kept, as a string.
+    Required column (case-insensitive): ``geom``, holding WKT in WGS84
+    lon/lat. A ``name`` column is optional. Every column but ``geom`` is kept,
+    as a string.
     """
     try:
         text = data.decode("utf-8-sig")
@@ -208,7 +255,6 @@ def read_csv(data: bytes) -> list[RawFeature]:
     reader = csv.DictReader(io.StringIO(text))
     if not reader.fieldnames:
         raise UploadValidationError(["file is empty"])
-    _require_column(reader.fieldnames, "name")
     geom_col = _require_column(reader.fieldnames, "geom")
 
     features: list[RawFeature] = []
@@ -248,9 +294,9 @@ def read_csv(data: bytes) -> list[RawFeature]:
     return features
 
 
-def parse_csv(data: bytes) -> list[ParsedFeature]:
+def parse_csv(data: bytes, filename: str) -> list[ParsedFeature]:
     """Parse a CSV upload. Errors count data rows from 1, after the header."""
-    return validate_features(read_csv(data), label="row")
+    return validate_features(read_csv(data), label="row", filename=filename)
 
 
 def _to_jsonable(value):
@@ -295,9 +341,8 @@ def _check_uncompressed_size(data: bytes) -> None:
 def read_shapefile_zip(data: bytes) -> list[RawFeature]:
     """Read a zipped-shapefile upload: one feature per shape, numbered from 1.
 
-    Required attribute (case-insensitive): ``name``. The zip must include the
-    ``.prj``; geometries are reprojected to WGS84. Every attribute is kept,
-    coerced to JSON.
+    The zip must include the ``.prj``; geometries are reprojected to WGS84. A
+    ``name`` attribute is optional. Every attribute is kept, coerced to JSON.
     """
     import geopandas  # Deferred: keeps the API import path light.
 
@@ -332,7 +377,6 @@ def read_shapefile_zip(data: bytes) -> list[RawFeature]:
         raise UploadValidationError(
             [f"could not reproject the shapefile to WGS84: {exc}"]
         )
-    _require_column([c for c in gdf.columns if c != "geometry"], "name")
 
     return [
         RawFeature(
@@ -348,11 +392,12 @@ def read_shapefile_zip(data: bytes) -> list[RawFeature]:
     ]
 
 
-def parse_shapefile_zip(data: bytes) -> list[ParsedFeature]:
+def parse_shapefile_zip(data: bytes, filename: str) -> list[ParsedFeature]:
     """Parse a zipped-shapefile upload. Errors count features from 1."""
     return validate_features(
         read_shapefile_zip(data),
         label="feature",
+        filename=filename,
         tolerance=_REPROJECTION_TOLERANCE,
     )
 
@@ -431,6 +476,8 @@ def read_geojson(data: bytes) -> list[RawFeature]:
     return features
 
 
-def parse_geojson(data: bytes) -> list[ParsedFeature]:
+def parse_geojson(data: bytes, filename: str) -> list[ParsedFeature]:
     """Parse a GeoJSON upload. Errors count features from 1."""
-    return validate_features(read_geojson(data), label="feature")
+    return validate_features(
+        read_geojson(data), label="feature", filename=filename
+    )

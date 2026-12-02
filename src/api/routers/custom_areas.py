@@ -164,18 +164,24 @@ async def upload_custom_areas(
     Accepts, as the multipart field ``file``, one of (any other extension
     is a 415):
 
-    - A ``.csv`` file (UTF-8) with required columns (case-insensitive)
-      ``name`` and ``geom`` holding WKT ``POLYGON`` or ``MULTIPOLYGON`` in
+    - A ``.csv`` file (UTF-8) with a required ``geom`` column
+      (case-insensitive) holding WKT ``POLYGON`` or ``MULTIPOLYGON`` in
       WGS84 lon/lat degrees.
-    - A zipped shapefile (``.zip``) with a required ``name`` attribute
-      (case-insensitive). The ``.prj`` must be included; geometries are
-      reprojected to WGS84 and must be ``Polygon`` or ``MultiPolygon``.
+    - A zipped shapefile (``.zip``). The ``.prj`` must be included;
+      geometries are reprojected to WGS84 and must be ``Polygon`` or
+      ``MultiPolygon``.
     - A GeoJSON file (``.geojson`` or ``.json``): a ``FeatureCollection`` or
-      one ``Feature`` in WGS84 lon/lat, each feature with a ``name`` property
-      (case-insensitive) and a ``Polygon`` or ``MultiPolygon`` geometry.
+      one ``Feature`` in WGS84 lon/lat, each feature with a ``Polygon`` or
+      ``MultiPolygon`` geometry.
 
-    Every other column, attribute or property is stored in the area's
-    ``properties``.
+    Each area takes its name from a ``name`` column, attribute or property
+    (case-insensitive), trimmed and cut to 100 characters. A feature with no
+    name, or a blank one, is named after the file and its position
+    (``plots 3``); one with both ``name`` and ``NAME`` is an error. Every
+    other column, attribute or property is stored in the area's
+    ``properties``, with a reserved ``_gnw`` object recording the file name,
+    the feature's position and its geometry type (a user ``_gnw`` attribute
+    is kept as ``_gnw_user``).
     Limits: 10 MB (413) and 500 features (422). Validation is all-or-nothing:
     any invalid row fails the whole upload with a 422 whose ``detail.errors``
     lists every problem, indexed by row where the problem belongs to one
@@ -241,7 +247,9 @@ async def upload_custom_areas(
             raise too_large
 
     try:
-        features = await run_in_threadpool(parser, bytes(data))
+        features = await run_in_threadpool(
+            parser, bytes(data), Path(file.filename or "").name
+        )
     except UploadValidationError as exc:
         log_upload("rejected", errors=len(exc.errors))
         raise HTTPException(status_code=422, detail={"errors": exc.errors})

@@ -11,6 +11,7 @@ from shapely.geometry import Point, box
 
 from src.api.services.area_upload import (
     MAX_FEATURES,
+    MAX_NAME_LENGTH,
     RawFeature,
     UploadValidationError,
     read_csv,
@@ -18,89 +19,155 @@ from src.api.services.area_upload import (
     validate_features,
 )
 
+SQUARE = box(0, 0, 1, 1)
+
+
+def _validate(features, label="feature", filename="plots.csv", **kwargs):
+    return validate_features(
+        features, label=label, filename=filename, **kwargs
+    )
+
 
 def _errors(features, **kwargs):
     with pytest.raises(UploadValidationError) as excinfo:
-        validate_features(features, label="feature", **kwargs)
+        _validate(features, **kwargs)
     return excinfo.value.errors
 
 
-def test_valid_feature_becomes_a_parsed_feature():
-    [parsed] = validate_features(
+def _user_properties(parsed):
+    return {k: v for k, v in parsed.properties.items() if k != "_gnw"}
+
+
+# --- Names (PZB-1617) ------------------------------------------------------
+
+
+@pytest.mark.parametrize("properties", [{}, {"name": ""}, {"NAME": "   "}])
+def test_missing_or_blank_name_falls_back_to_file_and_position(properties):
+    [parsed] = _validate([RawFeature(3, properties, SQUARE)])
+    assert parsed.name == "plots 3"
+
+
+def test_fallback_uses_the_feature_position_not_the_list_position():
+    """Position in the file, so the name matches the row the user sees."""
+    parsed = _validate(
+        [RawFeature(7, {}, SQUARE), RawFeature(12, {}, SQUARE)],
+        filename="Field Survey.geojson",
+    )
+    assert [p.name for p in parsed] == ["Field Survey 7", "Field Survey 12"]
+
+
+def test_long_name_is_trimmed_and_cut_to_the_limit():
+    long_name = "  " + "x" * (MAX_NAME_LENGTH + 50) + "  "
+    [parsed] = _validate([RawFeature(1, {"name": long_name}, SQUARE)])
+    assert parsed.name == "x" * MAX_NAME_LENGTH
+
+
+def test_long_file_name_is_cut_before_the_position():
+    """The position survives the cut, so fallback names stay distinct."""
+    filename = "f" * (MAX_NAME_LENGTH + 20) + ".csv"
+    [parsed] = _validate([RawFeature(321, {}, SQUARE)], filename=filename)
+    assert len(parsed.name) == MAX_NAME_LENGTH
+    assert parsed.name.endswith(" 321")
+
+
+@pytest.mark.parametrize("filename", [" .csv", ""])
+def test_a_blank_file_name_falls_back_to_area(filename):
+    [parsed] = _validate([RawFeature(2, {}, SQUARE)], filename=filename)
+    assert parsed.name == "area 2"
+
+
+def test_non_string_name_is_kept_as_text():
+    [parsed] = _validate([RawFeature(1, {"name": 42}, SQUARE)])
+    assert parsed.name == "42"
+
+
+def test_name_and_NAME_together_are_an_error_for_that_feature():
+    errors = _errors(
         [
-            RawFeature(
-                1, {"Name": " North ", "region": "Kivu"}, box(0, 0, 1, 1)
-            )
-        ],
-        label="feature",
+            RawFeature(1, {"name": "A"}, SQUARE),
+            RawFeature(2, {"name": "A", "NAME": "B"}, SQUARE),
+        ]
     )
-    assert parsed.name == "North"
-    # The name attribute is not repeated in the properties.
-    assert parsed.properties == {"region": "Kivu"}
-    assert json.loads(parsed.geometry)["type"] == "Polygon"
+    assert errors == ["feature 2: duplicate property: name"]
 
 
-def test_feature_with_only_a_name_has_no_properties():
-    [parsed] = validate_features(
-        [RawFeature(1, {"name": "A"}, box(0, 0, 1, 1))], label="feature"
+# --- Attributes and _gnw (PZB-1617) ----------------------------------------
+
+
+def test_every_attribute_is_kept_with_its_type():
+    attributes = {"code": 7, "tags": ["a"], "meta": {"k": None}, "ok": True}
+    [parsed] = _validate([RawFeature(1, {"name": "A", **attributes}, SQUARE)])
+    assert _user_properties(parsed) == attributes
+
+
+def test_gnw_records_the_file_position_and_geometry_type():
+    multi = SQUARE.union(box(2, 0, 3, 1))
+    [parsed] = _validate([RawFeature(4, {}, multi)], filename="plots.csv")
+    assert parsed.properties["_gnw"] == {
+        "filename": "plots.csv",
+        "feature_index": 4,
+        "source_geometry_type": "MultiPolygon",
+    }
+
+
+def test_a_user_gnw_attribute_is_kept_as_gnw_user():
+    user_value = {"mine": True}
+    [parsed] = _validate([RawFeature(1, {"_gnw": user_value}, SQUARE)])
+    assert parsed.properties["_gnw_user"] == user_value
+    assert parsed.properties["_gnw"]["feature_index"] == 1
+
+
+def test_gnw_user_is_never_overwritten():
+    """An existing _gnw_user keeps its value; the moved _gnw takes the next."""
+    [parsed] = _validate(
+        [RawFeature(1, {"_gnw": "theirs", "_gnw_user": "also"}, SQUARE)]
     )
-    assert parsed.properties is None
+    assert parsed.properties["_gnw_user"] == "also"
+    assert parsed.properties["_gnw_user_2"] == "theirs"
+
+
+# --- Errors, labels and the cap (PZB-1615) ---------------------------------
 
 
 def test_every_problem_is_reported_with_the_label_and_position():
     errors = _errors(
         [
-            RawFeature(1, {"name": "Ok"}, box(0, 0, 1, 1)),
-            RawFeature(2, {}, box(0, 0, 1, 1)),
-            RawFeature(3, {"name": "Dot"}, Point(1, 2)),
-            RawFeature(4, {"name": "None"}, None),
-            RawFeature(5, {"name": "Far"}, box(500000, 0, 500001, 1)),
-            RawFeature(6, {"name": "Bad"}, geometry_error="invalid WKT (x)"),
-            RawFeature(7, {"name": "A", "NAME": "B"}, box(0, 0, 1, 1)),
-            RawFeature(8, {}, read_error="not a GeoJSON Feature"),
+            RawFeature(1, {"name": "Ok"}, SQUARE),
+            RawFeature(2, {"name": "Dot"}, Point(1, 2)),
+            RawFeature(3, {"name": "None"}, None),
+            RawFeature(4, {"name": "Far"}, box(500000, 0, 500001, 1)),
+            RawFeature(5, {"name": "Bad"}, geometry_error="invalid WKT (x)"),
+            RawFeature(6, {}, read_error="not a GeoJSON Feature"),
         ]
     )
     assert errors == [
-        "feature 2: name is empty",
-        "feature 3: geometry must be a Polygon or MultiPolygon, got Point",
-        "feature 4: geometry is missing",
-        "feature 5: coordinates out of range; geom must be WGS84 lon/lat "
+        "feature 2: geometry must be a Polygon or MultiPolygon, got Point",
+        "feature 3: geometry is missing",
+        "feature 4: coordinates out of range; geom must be WGS84 lon/lat "
         "degrees",
-        "feature 6: invalid WKT (x)",
-        "feature 7: duplicate property: name",
-        "feature 8: not a GeoJSON Feature",
+        "feature 5: invalid WKT (x)",
+        "feature 6: not a GeoJSON Feature",
     ]
 
 
-def test_name_and_geometry_errors_on_one_feature_are_both_reported():
-    errors = _errors([RawFeature(1, {}, geometry_error="geom is empty")])
-    assert errors == ["feature 1: name is empty", "feature 1: geom is empty"]
-
-
 def test_a_read_error_skips_the_other_checks():
-    """A feature the reader could not read has no name to check."""
+    """A feature the reader could not read has nothing else to check."""
     errors = _errors(
         [RawFeature(1, {}, read_error="could not read the row (x)")]
     )
     assert errors == ["feature 1: could not read the row (x)"]
 
 
-def test_the_label_names_the_feature():
-    with pytest.raises(UploadValidationError) as excinfo:
-        validate_features([RawFeature(3, {}, box(0, 0, 1, 1))], label="row")
-    assert excinfo.value.errors == ["row 3: name is empty"]
-
-
 def test_tolerance_admits_reprojection_drift_only_when_asked():
     nudged = box(179.9, 10, 180 + 5e-7, 11)
     feature = RawFeature(1, {"name": "Edge"}, nudged)
-    assert validate_features([feature], label="feature", tolerance=1e-6)
+    assert _validate([feature], tolerance=1e-6)
     assert "coordinates out of range" in _errors([feature])[0]
 
 
 def test_the_cap_keeps_the_errors_already_found():
     features = [RawFeature(1, {"name": "Bad"}, Point(0, 0))] + [
-        RawFeature(i, {"name": f"Area {i}"}, box(0, 0, 1, 1))
+        RawFeature(i, {"name": f"Area {i}"}, SQUARE)
         for i in range(2, MAX_FEATURES + 2)
     ]
     errors = _errors(features)
@@ -110,24 +177,23 @@ def test_the_cap_keeps_the_errors_already_found():
 
 def test_exactly_the_cap_is_accepted():
     features = [
-        RawFeature(i, {"name": f"Area {i}"}, box(0, 0, 1, 1))
+        RawFeature(i, {"name": f"Area {i}"}, SQUARE)
         for i in range(1, MAX_FEATURES + 1)
     ]
-    assert len(validate_features(features, label="feature")) == MAX_FEATURES
+    assert len(_validate(features)) == MAX_FEATURES
 
 
 def test_readers_stop_one_feature_past_the_cap():
     """The rest of an oversized file is never parsed, only refused."""
-    square = box(0, 0, 1, 1)
     count = MAX_FEATURES + 100
-    rows = "".join(f'Area {i},"{square.wkt}"\n' for i in range(count))
+    rows = "".join(f'Area {i},"{SQUARE.wkt}"\n' for i in range(count))
     collection = {
         "type": "FeatureCollection",
         "features": [
             {
                 "type": "Feature",
                 "properties": {"name": f"Area {i}"},
-                "geometry": square.__geo_interface__,
+                "geometry": SQUARE.__geo_interface__,
             }
             for i in range(count)
         ],
