@@ -10,7 +10,7 @@ import pytest
 from botocore.exceptions import ClientError
 from cogeo_mosaic.errors import MosaicNotFoundError
 from cogeo_mosaic.mosaic import MosaicJSON
-from shapely.geometry import Point, shape
+from shapely.geometry import Point, Polygon, box, mapping, shape
 
 import src.api.services.mosaic as mosaic_service
 from src.api.services.mosaic import (
@@ -178,6 +178,38 @@ def test_check_aoi_area_accepts_regional():
 def test_check_aoi_area_rejects_continental():
     with pytest.raises(AoiTooLargeError):
         check_aoi_area(CONTINENTAL_POLYGON)
+
+
+def test_check_aoi_area_does_not_depend_on_which_way_rings_run():
+    """A hole wound like its outline is still subtracted."""
+    square = box(0, 0, 1, 1)
+    hole = box(0.25, 0.25, 0.75, 0.75)  # A quarter of the square.
+    holed = Polygon(square.exterior.coords, [hole.exterior.coords])
+    assert check_aoi_area(mapping(holed)) == pytest.approx(
+        0.75 * check_aoi_area(mapping(square)), rel=1e-3
+    )
+
+
+@pytest.mark.asyncio
+async def test_load_geometry_repairs_overlapping_self_crossing_aois():
+    """Their union used to raise; unrepaired, they also measured near 0."""
+    bow_ties = [
+        Polygon([(0, 0), (3, 3), (3, 0), (0, 3), (0, 0)]),
+        Polygon([(1, 0), (4, 3), (4, 0), (1, 3), (1, 0)]),
+    ]
+    recipe = MosaicRecipe(
+        aois=(("gadm", "A"), ("gadm", "B")), target_date=date(2025, 6, 15)
+    )
+    with patch(
+        "src.api.services.mosaic.get_geometry_data",
+        new_callable=AsyncMock,
+        side_effect=[{"geometry": mapping(b)} for b in bow_ties],
+    ):
+        geometry = await mosaic_service._load_geometry(recipe)
+
+    assert shape(geometry).is_valid
+    with pytest.raises(AoiTooLargeError):  # About 60,000 km².
+        check_aoi_area(geometry)
 
 
 @pytest.mark.asyncio

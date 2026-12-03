@@ -33,7 +33,7 @@ from cogeo_mosaic.errors import MosaicNotFoundError
 from cogeo_mosaic.mosaic import MosaicJSON
 from fastapi.concurrency import run_in_threadpool
 from pyproj import Geod
-from shapely import union_all
+from shapely import make_valid, orient_polygons, union_all
 from shapely.geometry import mapping, shape
 
 from src.shared.config import SharedSettings
@@ -273,19 +273,37 @@ def check_aoi_area(geometry: dict) -> float:
 
     Raises AoiTooLargeError above MAX_AOI_AREA_KM2.
     """
-    area_km2 = abs(_geod.geometry_area_perimeter(shape(geometry))[0]) / 1e6
+    # pyproj's area is signed by ring direction, so a hole wound like its
+    # outline adds instead of subtracting. Orient the rings first. The
+    # geometry must be valid (a bow tie measures near 0): _load_geometry
+    # repairs every AOI.
+    area_m2, _ = _geod.geometry_area_perimeter(
+        orient_polygons(shape(geometry))
+    )
+    area_km2 = abs(area_m2) / 1e6
     if area_km2 > MAX_AOI_AREA_KM2:
         raise AoiTooLargeError(area_km2)
     return area_km2
 
 
 async def _load_geometry(recipe: MosaicRecipe) -> dict:
-    """Union the geometries of the recipe's AOIs into one GeoJSON geometry."""
+    """Union the geometries of the recipe's AOIs into one GeoJSON geometry.
+
+    Each AOI is repaired first: GEOS cannot union overlapping invalid shapes
+    (it raises a TopologyException), and an invalid one would also measure
+    too small in check_aoi_area.
+    """
     shapes = []
     for source, src_id in recipe.aois:
         data = await get_geometry_data(source, src_id, user_id=recipe.user_id)
         if data and data.get("geometry"):
-            shapes.append(shape(data["geometry"]))
+            shapes.append(
+                make_valid(
+                    shape(data["geometry"]),
+                    method="structure",
+                    keep_collapsed=False,
+                )
+            )
     if not shapes:
         raise MosaicNotFoundError("AOI geometry not found")
     return mapping(union_all(shapes))
