@@ -762,14 +762,17 @@ async def apply_template(
         if isinstance(outcome, BuiltWidget):
             built.append(outcome)
             continue
-        expected = isinstance(outcome, TemplateError)
+        is_template_error = isinstance(outcome, TemplateError)
         message = (
-            str(outcome) if expected else f"The {spec.kind} widget failed."
+            str(outcome)
+            if is_template_error
+            else f"The {spec.kind} widget failed."
         )
         if spec.required:
-            # The route answers 502 and the chat tool an error message, but
-            # neither logs the cause, and _run_builder logs it only as a
-            # warning (PZB-1600). An unexpected exception gets its traceback.
+            # A required widget failed, so the section fails. Its callers
+            # (the dashboard route and the chat tool) only report `message`,
+            # so log the cause here. Only an exception that isn't a
+            # TemplateError gets a traceback, because it implies a bug.
             logger.error(
                 "analysis_template_required_widget_failed",
                 template=template.name,
@@ -777,7 +780,7 @@ async def apply_template(
                 aoi=f"{aoi['source']}/{aoi['src_id']}",
                 kind=spec.kind,
                 error=_error_text(outcome),
-                exc_info=None if expected else outcome,
+                exc_info=None if is_template_error else outcome,
             )
             raise WidgetFailedError(message) from outcome
         warnings.append(message)
