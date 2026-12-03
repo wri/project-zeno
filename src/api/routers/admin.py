@@ -11,12 +11,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.auth.dependencies import _orm_to_user_model, require_superuser
 from src.api.data_models import UserOrm, UserType
+from src.api.repositories.dashboard_area_repository import (
+    get_dashboard_area_repository,
+)
 from src.api.repositories.subscription_repository import (
     get_subscription_repository,
 )
 from src.api.schemas import (
     UserModel,
     UserTypeUpdateRequest,
+)
+from src.api.services.dashboard_areas import (
+    DashboardArea,
+    DashboardAreaRepository,
 )
 from src.api.services.subscription import (
     Subscription,
@@ -169,3 +176,16 @@ async def list_subscriptions(
 ):
     """All active dashboard subscriptions to AOI datasets. Superuser-only."""
     return await repository.list_active()
+
+
+@router.get("/api/admin/dashboards", response_model=list[DashboardArea])
+async def list_dashboards(
+    eligible_for_subscription: bool,
+    _superuser: UserModel = Depends(require_superuser),
+    repository: DashboardAreaRepository = Depends(
+        get_dashboard_area_repository
+    ),
+):
+    """List every user's dashboard areas with this eligibility for
+    subscription. Superuser-only."""
+    return await repository.list_areas(eligible_for_subscription)
