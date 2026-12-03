@@ -407,6 +407,162 @@ async def test_unexpected_error_in_required_widget_writes_nothing():
     mocks.write.assert_not_awaited()
 
 
+class _RecordingLogger:
+    """Collect each log call as (level, event, fields).
+
+    The module logger is swapped rather than using
+    ``structlog.testing.capture_logs``, because ``cache_logger_on_first_use``
+    binds the logger on its first call and capture then misses the record
+    (see tests/api/test_aoi_lookup.py).
+    """
+
+    def __init__(self):
+        self.records = []
+
+    def __getattr__(self, level):
+        def log(event, **fields):
+            self.records.append((level, event, fields))
+
+        return log
+
+    def at(self, level):
+        return [(e, f) for lv, e, f in self.records if lv == level]
+
+
+@pytest.fixture
+def logs(monkeypatch):
+    recorder = _RecordingLogger()
+    monkeypatch.setattr(builder, "logger", recorder)
+    return recorder
+
+
+@pytest.mark.asyncio
+async def test_required_failure_is_logged_as_an_error(logs):
+    mocks, stack = _patches(pull=_pull(success=False, message="API down"))
+
+    with pytest.raises(WidgetFailedError):
+        await _apply(stack)
+
+    assert [e for e, _ in logs.at("error")] == [
+        "analysis_template_required_widget_failed"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_required_failure_log_names_the_cause_and_the_build(logs):
+    dashboard = _dashboard()
+    mocks, stack = _patches(pull=_pull(success=False, message="API down"))
+
+    with pytest.raises(WidgetFailedError):
+        await _apply(stack, dashboard=dashboard)
+
+    ((_, fields),) = logs.at("error")
+    assert fields["template"] == "nrt-monitoring"
+    assert fields["dashboard_id"] == str(dashboard.id)
+    assert fields["aoi"] == "gadm/BRA.16_1"
+    assert fields["kind"] == "chart"
+    assert "API down" in fields["error"]
+
+
+@pytest.mark.asyncio
+async def test_an_exception_without_a_message_still_names_its_type(logs):
+    # httpx.ReadTimeout() and friends stringify to "".
+    mocks, stack = _patches()
+    mocks.pull.side_effect = TimeoutError()
+
+    with pytest.raises(WidgetFailedError):
+        await _apply(stack)
+
+    ((_, fields),) = logs.at("error")
+    assert "TimeoutError" in fields["error"]
+
+
+@pytest.mark.asyncio
+async def test_an_unexpected_exception_is_logged_with_its_traceback(logs):
+    mocks, stack = _patches()
+    error = RuntimeError("boom")
+    mocks.pull.side_effect = error
+
+    with pytest.raises(WidgetFailedError):
+        await _apply(stack)
+
+    ((_, fields),) = logs.at("error")
+    assert fields["exc_info"] is error
+
+
+@pytest.mark.asyncio
+async def test_an_expected_template_error_is_logged_without_a_traceback(
+    logs,
+):
+    mocks, stack = _patches(pull=_pull(success=False, message="API down"))
+
+    with pytest.raises(WidgetFailedError):
+        await _apply(stack)
+
+    ((_, fields),) = logs.at("error")
+    assert fields.get("exc_info") is None
+
+
+@pytest.mark.asyncio
+async def test_an_optional_failure_is_not_logged_as_an_error(logs):
+    no_imagery = ImageryProviderResult(
+        status="error", message="No cloud-free imagery in the period."
+    )
+    mocks, stack = _patches(imagery=no_imagery)
+
+    await _apply(stack)
+
+    assert logs.at("error") == []
+
+
+@pytest.mark.asyncio
+async def test_an_unexpected_widget_exception_warns_with_its_traceback(logs):
+    mocks, stack = _patches()
+    error = RuntimeError("boom")
+    mocks.imagery.side_effect = error
+
+    await _apply(stack)
+
+    ((_, fields),) = [
+        (e, f)
+        for e, f in logs.at("warning")
+        if e == "analysis_template_widget_failed"
+    ]
+    assert fields["exc_info"] is error
+
+
+@pytest.mark.asyncio
+async def test_an_expected_widget_failure_warns_without_a_traceback(logs):
+    no_imagery = ImageryProviderResult(
+        status="error", message="No cloud-free imagery in the period."
+    )
+    mocks, stack = _patches(imagery=no_imagery)
+
+    await _apply(stack)
+
+    ((_, fields),) = [
+        (e, f)
+        for e, f in logs.at("warning")
+        if e == "analysis_template_widget_failed"
+    ]
+    assert fields.get("exc_info") is None
+
+
+@pytest.mark.asyncio
+async def test_a_widget_warning_names_an_exception_without_a_message(logs):
+    mocks, stack = _patches()
+    mocks.imagery.side_effect = TimeoutError()
+
+    await _apply(stack)
+
+    ((_, fields),) = [
+        (e, f)
+        for e, f in logs.at("warning")
+        if e == "analysis_template_widget_failed"
+    ]
+    assert "TimeoutError" in fields["error"]
+
+
 @pytest.mark.asyncio
 async def test_optional_failure_gives_a_warning_and_drops_the_widget():
     no_imagery = ImageryProviderResult(
