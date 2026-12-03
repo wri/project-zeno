@@ -16,6 +16,7 @@ from src.agent.agent_config import (
     DEFAULT_PROFILE,
     EXPERIMENTAL_PROFILE,
     LGMS_PROFILE,
+    MONITORING_PROFILE,
     default_registry,
 )
 
@@ -130,6 +131,24 @@ def test_lgms_profile_manifest():
     assert default_registry.resolve(LGMS_PROFILE).describe() == expected
 
 
+def test_monitoring_profile_manifest():
+    # The default surface plus the user's dashboards and the analytics
+    # API's tools to run alerts analyses for them.
+    expected = (
+        DEFAULT_MANIFEST.replace(
+            "profile: default\nextends: base\n",
+            "profile: monitoring\nextends: default\n",
+            1,
+        ).replace(
+            "  - send_nudge",
+            "  - send_nudge\n  - list_monitored_dashboards\n  - get_dashboard",
+        )
+        + "\nserver tools:\n  - describe_dataset\n  - run_analysis"
+        + "\n  - get_analysis"
+    )
+    assert default_registry.resolve(MONITORING_PROFILE).describe() == expected
+
+
 def test_every_production_profile_has_a_manifest_snapshot():
     """A new profile registered without a snapshot here would ship with an
     unreviewed surface."""
@@ -138,6 +157,7 @@ def test_every_production_profile_has_a_manifest_snapshot():
         DEFAULT_PROFILE,
         EXPERIMENTAL_PROFILE,
         LGMS_PROFILE,
+        MONITORING_PROFILE,
     }
     registered = {config.name for config in default_registry.configs()}
     assert registered == snapshotted
