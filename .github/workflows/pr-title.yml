@@ -1,16 +1,20 @@
-# PR title check (PDSA-1). The PR title links the work to Jira; it is not a commit message.
+# PR title check (PDSA-1, adapted in PDSA-1b). The PR title links the work to Jira; it is not a commit message.
 # Commit messages (and the squash subject the merger writes) follow the repo's own convention.
 #
 # Passes:  "PZB-1234: Summary"   "PZB-1234, PZB-1240: Summary"   "NO-TICKET: Summary"
 # Skipped (counts as passing): bots, and PRs whose base is not the repo's default branch
 #   (so release promotions develop→main and stacked PRs into feature branches are not checked).
+# PDSA-1b: a NO-TICKET PR over 150 changed lines gets a WARNING (the check still passes).
+#   Lines = additions + deletions, leaving out lockfiles and snapshot files (same rule as the Study's Z1).
+#   NO-TICKET is for small fixes, ops and tuning; feature work gets a ticket.
 name: PR title
 
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize, ready_for_review]
 
-permissions: {}
+permissions:
+  pull-requests: read
 
 jobs:
   pr-title:
@@ -19,7 +23,7 @@ jobs:
       github.event.pull_request.user.type != 'Bot' &&
       github.event.pull_request.base.ref == github.event.repository.default_branch
     runs-on: ubuntu-latest
-    timeout-minutes: 1
+    timeout-minutes: 2
     steps:
       - name: Title starts with a PZB key or NO-TICKET
         env:
@@ -36,3 +40,22 @@ jobs:
           echo "::error title=PR title needs a Jira key::Start the PR title with the PZB ticket key, e.g. 'PZB-1234: Handle empty AOI results'. Several tickets: 'PZB-1234, PZB-1240: …'. No ticket: 'NO-TICKET: …'. Edit the title and this check re-runs."
           printf 'Title was: %s\n' "$TITLE"
           exit 1
+
+      - name: Warn when a NO-TICKET PR is large
+        if: startsWith(github.event.pull_request.title, 'NO-TICKET:')
+        continue-on-error: true  # an API hiccup must never fail the required check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          LIMIT: "150"
+        run: |
+          LINES=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
+            --jq '.[] | select(.filename | test("(^|/)(package-lock\\.json|pnpm-lock\\.yaml|yarn\\.lock|uv\\.lock|poetry\\.lock)$|\\.snap$|snapshot[^/]*\\.json$"; "i") | not) | .additions + .deletions' \
+            | awk '{s+=$1} END {print s+0}')
+          echo "NO-TICKET PR changes $LINES lines (lockfiles and snapshots left out); warning above $LIMIT."
+          if [ "$LINES" -gt "$LIMIT" ]; then
+            MSG="This NO-TICKET PR changes $LINES lines (over $LIMIT). NO-TICKET is for small fixes, ops and tuning; if this is feature work, create a PZB ticket and put its key in the title. The check still passes."
+            echo "::warning title=Large NO-TICKET PR::$MSG"
+            printf '### ⚠️ Large NO-TICKET PR\n\n%s\n' "$MSG" >> "$GITHUB_STEP_SUMMARY"
+          fi
