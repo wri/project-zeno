@@ -29,7 +29,7 @@ import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 import shapely
 import shapely.wkt
@@ -52,6 +52,8 @@ csv.field_size_limit(MAX_UPLOAD_BYTES)
 _AREAL_TYPES = ("Polygon", "MultiPolygon")
 
 MAX_NAME_LENGTH = 100
+# How a feature with no name is named, as the requirements endpoint shows it.
+NAME_FALLBACK = "<file name> <n>"
 # The most one area may cover, measured on the WGS84 ellipsoid: 1,000,000 ha.
 # There is no minimum.
 MAX_AREA_KM2 = 10_000
@@ -555,3 +557,47 @@ def parse_geojson(data: bytes, filename: str) -> list[ParsedFeature]:
     return validate_features(
         read_geojson(data), label="feature", filename=filename
     )
+
+
+@dataclass(frozen=True)
+class UploadFormat:
+    """One accepted file format: how the API describes it, and its parser.
+
+    ``parse`` runs the format's reader, then ``validate_features``.
+    """
+
+    label: str
+    extensions: tuple[str, ...]  # Lowercase, with the dot.
+    note: str  # Where names come from and which coordinates are accepted.
+    parse: Callable[[bytes, str], list[ParsedFeature]]
+
+
+# Every accepted format. The upload picks its parser here, and the
+# requirements endpoint lists this same table, so the two cannot drift apart.
+# Keep the notes parallel: what the file holds, where names come from, and
+# which coordinates are accepted.
+FORMATS = (
+    UploadFormat(
+        "CSV",
+        (".csv",),
+        "UTF-8, with WKT shapes in a geom column. Names come from an "
+        "optional name column. Coordinates must be WGS84 lon/lat.",
+        parse_csv,
+    ),
+    UploadFormat(
+        "Zipped shapefile",
+        (".zip",),
+        "A .zip holding the shapefile and its .prj. Names come from an "
+        "optional name attribute. Any coordinate system is reprojected to "
+        "WGS84.",
+        parse_shapefile_zip,
+    ),
+    UploadFormat(
+        "GeoJSON",
+        (".geojson", ".json"),
+        "A FeatureCollection or a single Feature. Names come from an "
+        "optional name property. Coordinates must be WGS84 lon/lat.",
+        parse_geojson,
+    ),
+)
+FORMAT_BY_EXTENSION = {ext: f for f in FORMATS for ext in f.extensions}

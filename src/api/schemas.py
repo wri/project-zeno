@@ -498,6 +498,25 @@ class UploadedAreaSummary(BaseModel):
     area_km2: float  # Geodesic area of the stored shape.
 
 
+class UploadFormatInfo(BaseModel):
+    label: str
+    extensions: List[str]  # Lowercase, with the dot: [".geojson", ".json"].
+    note: str  # Where names come from and which coordinates are accepted.
+
+
+class UploadRequirements(BaseModel):
+    """The rules the upload enforces, for the frontend to show."""
+
+    formats: List[UploadFormatInfo]
+    max_file_bytes: int
+    max_uncompressed_bytes: int  # For a zipped shapefile, once unzipped.
+    max_areas: int
+    max_area_km2: float
+    min_area_km2: Optional[float]  # null: there is no minimum.
+    buffer: None  # null until buffering arrives (PZB-1620).
+    name_fallback: str  # How a feature with no name is named.
+
+
 class CustomAreaUploadResponse(BaseModel):
     """The result of a file upload. Refetch the list endpoint for full rows."""
 

@@ -14,7 +14,13 @@ import pytest
 from shapely.geometry import shape
 from sqlalchemy import text
 
-from src.api.services.area_upload import MAX_FEATURES, MAX_UPLOAD_BYTES
+from src.api.services.area_upload import (
+    MAX_AREA_KM2,
+    MAX_FEATURES,
+    MAX_UNCOMPRESSED_BYTES,
+    MAX_UPLOAD_BYTES,
+    _fallback_name,
+)
 from tests.conftest import async_session_maker
 
 AUTH = {"Authorization": "Bearer abc123"}
@@ -421,6 +427,11 @@ async def test_upload_rejects_unsupported_extension(auth_override, client):
     auth_override("test-user-wri")
     res = await _upload(client, _csv([("Area", _SQUARE)]), "areas.txt")
     assert res.status_code == 415
+    # Built from the formats table, naming each format, not just its suffix.
+    assert res.json()["detail"] == (
+        "unsupported file type; upload a CSV (.csv), Zipped shapefile (.zip) "
+        "or GeoJSON (.geojson, .json) file"
+    )
 
 
 class _InfoLogger:
@@ -1173,3 +1184,55 @@ def test_geojson_feature_cap():
     assert excinfo.value.errors == [
         f"too many features; the limit is {MAX_FEATURES}"
     ]
+
+
+# --- Requirements (PZB-1624) ----------------------------------------------
+
+_REQUIREMENTS = "/api/custom_areas/upload/requirements"
+
+
+@pytest.mark.asyncio
+async def test_requirements_need_no_sign_in_and_are_cached(client):
+    res = await client.get(_REQUIREMENTS)
+    assert res.status_code == 200, res.text
+    assert res.headers["cache-control"] == "public, max-age=3600"
+
+
+@pytest.mark.asyncio
+async def test_requirements_are_the_limits_the_upload_enforces(client):
+    body = (await client.get(_REQUIREMENTS)).json()
+    assert body["max_file_bytes"] == MAX_UPLOAD_BYTES
+    assert body["max_uncompressed_bytes"] == MAX_UNCOMPRESSED_BYTES
+    assert body["max_areas"] == MAX_FEATURES
+    assert body["max_area_km2"] == MAX_AREA_KM2
+    assert body["min_area_km2"] is None
+    assert body["buffer"] is None  # Until PZB-1620.
+    assert [f["label"] for f in body["formats"]] == [
+        "CSV",
+        "Zipped shapefile",
+        "GeoJSON",
+    ]
+    fallback = body["name_fallback"].replace("<file name>", "plots")
+    assert fallback.replace("<n>", "3") == _fallback_name("plots.csv", 3)
+
+
+@pytest.mark.asyncio
+async def test_every_advertised_format_uploads(auth_override, client):
+    """A format listed but not accepted fails here, and so does a new one
+    added without a sample below."""
+    import geopandas as gpd
+
+    auth_override("test-user-wri")
+    shapefile = gpd.GeoDataFrame(
+        {"name": ["A"], "geometry": [_square(30, 10)]}, crs="EPSG:4326"
+    )
+    samples = {
+        ".csv": _csv([("A", _SQUARE)]),
+        ".zip": _shapefile_zip(shapefile),
+        ".geojson": _geojson(_feature({"name": "A"}, _polygon(5, 5))),
+        ".json": _geojson(_feature({"name": "A"}, _polygon(5, 5))),
+    }
+    formats = (await client.get(_REQUIREMENTS)).json()["formats"]
+    for extension in (e for f in formats for e in f["extensions"]):
+        res = await _upload(client, samples[extension], f"areas{extension}")
+        assert res.status_code == 200, (extension, res.text)

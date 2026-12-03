@@ -36,15 +36,20 @@ from src.api.schemas import (
     CustomAreaNameResponse,
     CustomAreaUploadResponse,
     UploadedAreaSummary,
+    UploadFormatInfo,
+    UploadRequirements,
     UserModel,
 )
 from src.api.services.aoi_sync import upsert_custom_aoi
 from src.api.services.area_upload import (
+    FORMAT_BY_EXTENSION,
+    FORMATS,
+    MAX_AREA_KM2,
+    MAX_FEATURES,
+    MAX_UNCOMPRESSED_BYTES,
     MAX_UPLOAD_BYTES,
+    NAME_FALLBACK,
     UploadValidationError,
-    parse_csv,
-    parse_geojson,
-    parse_shapefile_zip,
 )
 from src.api.services.custom_aoi_analytics import (
     CustomAoiAnalyticsService,
@@ -162,7 +167,8 @@ async def upload_custom_areas(
     """Create custom areas from an uploaded file, one per feature.
 
     Accepts, as the multipart field ``file``, one of (any other extension
-    is a 415):
+    is a 415; ``GET /api/custom_areas/upload/requirements`` lists the
+    formats and limits for the frontend):
 
     - A ``.csv`` file (UTF-8) with a required ``geom`` column
       (case-insensitive) holding WKT ``POLYGON`` or ``MULTIPOLYGON`` in
@@ -217,19 +223,15 @@ async def upload_custom_areas(
             errors=errors,
         )
 
-    if filename.endswith(".csv"):
-        parser = parse_csv
-    elif filename.endswith(".zip"):
-        parser = parse_shapefile_zip
-    elif filename.endswith((".geojson", ".json")):
-        parser = parse_geojson
-    else:
+    upload_format = FORMAT_BY_EXTENSION.get(Path(filename).suffix)
+    if upload_format is None:
         log_upload("rejected", errors=1)
+        names = [f"{f.label} ({', '.join(f.extensions)})" for f in FORMATS]
         raise HTTPException(
             status_code=415,
             detail=(
-                "unsupported file type; upload a .csv file, a zipped "
-                "shapefile (.zip) or a GeoJSON file (.geojson)"
+                "unsupported file type; upload a "
+                f"{', '.join(names[:-1])} or {names[-1]} file"
             ),
         )
 
@@ -258,7 +260,7 @@ async def upload_custom_areas(
 
     try:
         features = await run_in_threadpool(
-            parser, bytes(data), Path(file.filename or "").name
+            upload_format.parse, bytes(data), Path(file.filename or "").name
         )
     except UploadValidationError as exc:
         log_upload("rejected", errors=len(exc.errors))
@@ -307,6 +309,33 @@ async def upload_custom_areas(
             )
             for area, feature in zip(areas, features, strict=True)
         ],
+    )
+
+
+@router.get(
+    "/api/custom_areas/upload/requirements", response_model=UploadRequirements
+)
+async def upload_requirements(response: Response) -> UploadRequirements:
+    """The rules ``POST /api/custom_areas/upload`` enforces. No sign-in.
+
+    Every value comes from the constants the upload itself checks, so the
+    frontend can show the rules without copying them.
+    """
+    response.headers["Cache-Control"] = "public, max-age=3600"
+    return UploadRequirements(
+        formats=[
+            UploadFormatInfo(
+                label=f.label, extensions=list(f.extensions), note=f.note
+            )
+            for f in FORMATS
+        ],
+        max_file_bytes=MAX_UPLOAD_BYTES,
+        max_uncompressed_bytes=MAX_UNCOMPRESSED_BYTES,
+        max_areas=MAX_FEATURES,
+        max_area_km2=MAX_AREA_KM2,
+        min_area_km2=None,
+        buffer=None,
+        name_fallback=NAME_FALLBACK,
     )
 
 
