@@ -43,7 +43,7 @@ jobs:
 
       - name: Warn when a NO-TICKET PR is large
         if: startsWith(github.event.pull_request.title, 'NO-TICKET:')
-        continue-on-error: true  # an API hiccup must never fail the required check
+        continue-on-error: true # an API hiccup must never fail the required check
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
