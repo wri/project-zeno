@@ -641,10 +641,10 @@ async def _select_with_decisions(
         row = rows[dataset.choice]
         options = _option_questions(row)
         option_answers = await decide(state, options) if options else {}
-        reason = (
-            f"Best match for the request among the {len(rows)} datasets, "
-            f"with probability {dataset.probability:.2f}."
-        )
+        # The agent reads this reason. It tells what the dataset measures,
+        # not how it was picked: the decision model, its probabilities and
+        # the candidate count are internal.
+        reason = _first_sentence(row.get("description")) or row["dataset_name"]
         return DatasetSelectionResponse(
             selected_dataset=_option_from_answers(row, option_answers, reason),
             suggested_datasets=None,
