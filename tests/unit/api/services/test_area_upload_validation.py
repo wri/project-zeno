@@ -7,7 +7,7 @@ the rules belong to the shared step and not to any one reader.
 import json
 
 import pytest
-from shapely.geometry import Point, box
+from shapely.geometry import Point, Polygon, box, shape
 
 from src.api.services.area_upload import (
     MAX_FEATURES,
@@ -107,6 +107,7 @@ def test_gnw_records_the_file_position_and_geometry_type():
         "filename": "plots.csv",
         "feature_index": 4,
         "source_geometry_type": "MultiPolygon",
+        "repaired": False,
     }
 
 
@@ -124,6 +125,70 @@ def test_gnw_user_is_never_overwritten():
     )
     assert parsed.properties["_gnw_user"] == "also"
     assert parsed.properties["_gnw_user_2"] == "theirs"
+
+
+# --- Repair (PZB-1619) ----------------------------------------------------
+
+
+def test_a_bow_tie_is_repaired_into_its_two_triangles():
+    bow_tie = Polygon([(0, 0), (1, 1), (1, 0), (0, 1), (0, 0)])
+    [parsed] = _validate([RawFeature(1, {}, bow_tie)])
+    stored = shape(json.loads(parsed.geometry))
+    assert stored.is_valid
+    assert stored.geom_type == "MultiPolygon"
+    assert stored.area == pytest.approx(0.5)
+    assert parsed.repaired is True
+    assert parsed.properties["_gnw"]["repaired"] is True
+    # The type the file held, not the repaired one.
+    assert parsed.properties["_gnw"]["source_geometry_type"] == "Polygon"
+
+
+@pytest.mark.parametrize(
+    "points",
+    [
+        [(0, 0), (1, 1), (2, 2), (0, 0)],  # All on one line.
+        # Python's JSON reader accepts NaN, which must never be stored.
+        [(0, 0), (float("nan"), 0), (1, 1), (0, 0)],
+    ],
+)
+def test_a_shape_with_no_area_left_after_repair_is_an_error(points):
+    assert _errors([RawFeature(2, {}, Polygon(points))]) == [
+        "feature 2: geometry is invalid and could not be repaired"
+    ]
+
+
+def test_a_3d_shape_is_stored_in_2d_and_not_marked_repaired():
+    cube_face = Polygon([(0, 0, 5), (1, 0, 5), (1, 1, 5), (0, 0, 5)])
+    [parsed] = _validate([RawFeature(1, {}, cube_face)])
+    assert not shape(json.loads(parsed.geometry)).has_z
+    assert parsed.repaired is False
+
+
+_CLOSED = [[0, 0], [4, 0], [4, 4], [0, 0]]
+_OPEN = [[1, 1], [2, 1], [2, 2]]
+
+
+@pytest.mark.parametrize(
+    "geometry",
+    [
+        {"type": "Polygon", "coordinates": [_OPEN]},
+        # An open hole, behind a closed outer ring.
+        {"type": "Polygon", "coordinates": [_CLOSED, _OPEN]},
+        # An open ring in the second part of a MultiPolygon.
+        {"type": "MultiPolygon", "coordinates": [[_CLOSED], [_OPEN]]},
+    ],
+)
+def test_an_unclosed_geojson_ring_names_the_problem(geometry):
+    """shape() would close these silently, so the file's coordinates count."""
+    feature = {"type": "Feature", "properties": {}, "geometry": geometry}
+    [raw] = read_geojson(json.dumps(feature).encode())
+    assert raw.geometry is None
+    assert raw.geometry_error == "boundary is not closed"
+
+
+def test_an_unclosed_wkt_ring_names_the_problem():
+    [feature] = read_csv(b'geom\n"POLYGON ((0 0, 1 0, 1 1, 0 1))"\n')
+    assert feature.geometry_error == "boundary is not closed"
 
 
 # --- Errors, labels and the cap (PZB-1615) ---------------------------------

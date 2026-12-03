@@ -58,6 +58,8 @@ dependencies = [
     "model2vec>=0.8.2",
     "cogeo-mosaic==8.2.0",
     "langid==1.1.6",
+    # Floor: area uploads use make_valid(method="structure"), new in 2.1.
+    "shapely>=2.1",
 ]
 
 [dependency-groups]

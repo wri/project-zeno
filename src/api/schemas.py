@@ -494,6 +494,7 @@ class CustomAreaCreate(BaseModel):
 class UploadedAreaSummary(BaseModel):
     id: UUID
     name: str
+    repaired: bool  # The file's shape was invalid; the stored one is fixed.
 
 
 class CustomAreaUploadResponse(BaseModel):

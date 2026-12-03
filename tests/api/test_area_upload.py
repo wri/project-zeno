@@ -11,6 +11,7 @@ import json
 import math
 
 import pytest
+from shapely.geometry import shape
 from sqlalchemy import text
 
 from src.api.services.area_upload import MAX_FEATURES, MAX_UPLOAD_BYTES
@@ -108,12 +109,14 @@ async def test_upload_creates_areas_and_mirrors(
             "filename": "areas.csv",
             "feature_index": 1,
             "source_geometry_type": "Polygon",
+            "repaired": False,
         },
     }
     assert by_name["Upland South"]["properties"]["_gnw"] == {
         "filename": "areas.csv",
         "feature_index": 2,
         "source_geometry_type": "MultiPolygon",
+        "repaired": False,
     }
     assert by_name["Upland North"]["geometries"][0]["type"] == "Polygon"
     assert by_name["Upland South"]["geometries"][0]["type"] == "MultiPolygon"
@@ -436,11 +439,12 @@ class _InfoLogger:
         return lambda *args, **kwargs: None
 
 
-def _log_line(fmt, file_bytes, outcome, areas=0, errors=0):
+def _log_line(fmt, file_bytes, outcome, areas=0, repaired=0, errors=0):
     return {
         "format": fmt,
         "file_bytes": file_bytes,
         "areas": areas,
+        "repaired": repaired,
         "outcome": outcome,
         "errors": errors,
     }
@@ -453,7 +457,8 @@ async def test_every_upload_logs_one_line(auth_override, client, monkeypatch):
     log = _InfoLogger()
     monkeypatch.setattr(custom_areas, "logger", log)
     auth_override("test-user-wri")
-    good = _csv([("A", _SQUARE), ("B", _SQUARE)])
+    bow_tie = "POLYGON ((30 10, 31 11, 31 10, 30 11, 30 10))"
+    good = _csv([("A", _SQUARE), ("B", bow_tie)])
     bad = _csv([("C", "POINT (1 2)"), ("D", "POINT (3 4)")])
     huge = b"a" * (MAX_UPLOAD_BYTES + 1)
 
@@ -464,7 +469,7 @@ async def test_every_upload_logs_one_line(auth_override, client, monkeypatch):
 
     uploads = [fields for event, fields in log.lines if event == "area_upload"]
     assert uploads == [
-        _log_line(".csv", len(good), "created", areas=2),
+        _log_line(".csv", len(good), "created", areas=2, repaired=1),
         _log_line(".csv", len(bad), "rejected", errors=2),
         _log_line(".txt", len(good), "rejected", errors=1),
         _log_line(".csv", len(huge), "rejected", errors=1),
@@ -968,6 +973,46 @@ async def test_geojson_upload_creates_areas_and_mirrors(auth_override, client):
         body["upload_batch_id"]
     }
     assert await _counts() == (2, 2)
+
+
+@pytest.mark.asyncio
+async def test_geojson_invalid_shape_is_stored_repaired(auth_override, client):
+    auth_override("test-user-wri")
+    bow_tie = {
+        "type": "Polygon",
+        "coordinates": [[[30, 10], [31, 11], [31, 10], [30, 11], [30, 10]]],
+    }
+    content = _geojson(
+        _feature({"name": "Bow tie"}, bow_tie),
+        _feature({"name": "Square"}, _polygon(5, 5)),
+    )
+
+    res = await _upload_geojson(client, content)
+    assert res.status_code == 200, res.text
+    assert [a["repaired"] for a in res.json()["areas"]] == [True, False]
+
+    res = await client.get("/api/custom_areas", headers=AUTH)
+    stored = {a["name"]: a for a in res.json()}["Bow tie"]
+    # Analysis reads these stored geometries, so it gets the repaired shape.
+    geometry = shape(stored["geometries"][0])
+    assert geometry.is_valid
+    assert geometry.geom_type == "MultiPolygon"
+    assert stored["properties"]["_gnw"]["repaired"] is True
+    assert stored["properties"]["_gnw"]["source_geometry_type"] == "Polygon"
+
+
+@pytest.mark.asyncio
+async def test_geojson_unclosed_ring_is_refused(auth_override, client):
+    auth_override("test-user-wri")
+    unclosed = {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1]]]}
+    content = _geojson(_feature({"name": "Open"}, unclosed))
+
+    res = await _upload_geojson(client, content)
+    assert res.status_code == 422
+    assert res.json()["detail"]["errors"] == [
+        "feature 1: boundary is not closed"
+    ]
+    assert await _counts() == (0, 0)
 
 
 @pytest.mark.asyncio

@@ -180,8 +180,13 @@ async def upload_custom_areas(
     (``plots 3``); one with both ``name`` and ``NAME`` is an error. Every
     other column, attribute or property is stored in the area's
     ``properties``, with a reserved ``_gnw`` object recording the file name,
-    the feature's position and its geometry type (a user ``_gnw`` attribute
-    is kept as ``_gnw_user``).
+    the feature's position, its geometry type and whether it was repaired
+    (a user ``_gnw`` attribute is kept as ``_gnw_user``).
+
+    Geometries are stored in 2D. An invalid shape (a self-crossing bow tie,
+    say) is repaired, and the repaired shape is stored and used for analysis;
+    the response marks it ``repaired: true``. A shape with nothing left after
+    repair, or a ring whose last point is not its first, is an error.
     Limits: 10 MB (413) and 500 features (422). Validation is all-or-nothing:
     any invalid row fails the whole upload with a 422 whose ``detail.errors``
     lists every problem, indexed by row where the problem belongs to one
@@ -197,12 +202,15 @@ async def upload_custom_areas(
     """
     filename = (file.filename or "").lower()
 
-    def log_upload(outcome: str, *, areas: int = 0, errors: int = 0) -> None:
+    def log_upload(
+        outcome: str, *, areas: int = 0, repaired: int = 0, errors: int = 0
+    ) -> None:
         logger.info(
             "area_upload",
             format=Path(filename).suffix or None,
             file_bytes=file.size,
             areas=areas,
+            repaired=repaired,
             outcome=outcome,
             errors=errors,
         )
@@ -280,12 +288,19 @@ async def upload_custom_areas(
     background_tasks.add_task(
         analytics_service.save, [custom_aoi_payload(area) for area in areas]
     )
-    log_upload("created", areas=len(areas))
+    log_upload(
+        "created",
+        areas=len(areas),
+        repaired=sum(feature.repaired for feature in features),
+    )
 
     return CustomAreaUploadResponse(
         upload_batch_id=batch_id,
         areas=[
-            UploadedAreaSummary(id=area.id, name=area.name) for area in areas
+            UploadedAreaSummary(
+                id=area.id, name=area.name, repaired=feature.repaired
+            )
+            for area, feature in zip(areas, features, strict=True)
         ],
     )
 

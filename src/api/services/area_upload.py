@@ -11,6 +11,9 @@ Every rule (names, geometry checks, the feature cap, error wording) lives in
 one shared step, ``validate_features``, so a rule changes in one place for
 every format, and a new format needs only a reader.
 
+An invalid shape (a bow tie, say) is repaired, not refused, and the repaired
+shape is what is stored and analysed.
+
 Validation is all-or-nothing. Every invalid row is collected into one
 ``UploadValidationError``, indexed by data-row number, and nothing is created.
 """
@@ -27,6 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Sequence
 
+import shapely
 import shapely.wkt
 from shapely.errors import ShapelyError
 from shapely.geometry import mapping, shape
@@ -46,6 +50,8 @@ csv.field_size_limit(MAX_UPLOAD_BYTES)
 _AREAL_TYPES = ("Polygon", "MultiPolygon")
 
 MAX_NAME_LENGTH = 100
+# Both readers that can see an open ring report it in the same words.
+_UNCLOSED = "boundary is not closed"
 # Every area's properties hold this key, written by GNW, not by the user: where
 # the area came from. A user attribute of the same name moves to _gnw_user.
 GNW_PROPERTY = "_gnw"
@@ -87,6 +93,7 @@ class ParsedFeature:
     name: str
     geometry: str  # GeoJSON string of one Polygon or MultiPolygon.
     properties: dict  # The file's attributes, plus GNW_PROPERTY.
+    repaired: bool  # True if the file's shape was invalid and was fixed.
 
 
 class UploadValidationError(ValueError):
@@ -131,6 +138,25 @@ def _check_geometry(geom, tolerance: float = 0.0) -> None:
         raise ValueError(
             "coordinates out of range; geom must be WGS84 lon/lat degrees"
         )
+
+
+def _repair(geom: BaseGeometry) -> tuple[BaseGeometry, bool]:
+    """Return *geom* in 2D and valid, and whether it had to be fixed.
+
+    An invalid polygon is rebuilt from its area, dropping parts that collapse
+    to lines or points; one that is all collapse comes back empty, which is an
+    error. Non-areal shapes are left for ``_check_geometry`` to refuse.
+    """
+    geom = shapely.force_2d(geom)
+    if geom.geom_type not in _AREAL_TYPES or geom.is_valid:
+        return geom, False
+    # "structure" keeps only polygons and fills an area the outline covers
+    # twice. It differs on purpose from the default ST_MakeValid in
+    # CUSTOM_AREA_GEOM_SQL, which only ever sees shapes already valid here.
+    geom = shapely.make_valid(geom, method="structure", keep_collapsed=False)
+    if geom.is_empty:
+        raise ValueError("geometry is invalid and could not be repaired")
+    return geom, True
 
 
 def _feature_name_key(properties: dict) -> Optional[str]:
@@ -206,6 +232,7 @@ def validate_features(
             # Taken before any check or repair, so it records what the file
             # held, not what is stored.
             source_geometry_type = geom.geom_type
+            geom, repaired = _repair(geom)
             _check_geometry(geom, tolerance=tolerance)
         except ValueError as exc:
             errors.append(f"{prefix}: {exc}")
@@ -224,12 +251,14 @@ def validate_features(
             "filename": filename,
             "feature_index": feature.index,
             "source_geometry_type": source_geometry_type,
+            "repaired": repaired,
         }
         parsed.append(
             ParsedFeature(
                 name=name,
                 geometry=json.dumps(mapping(geom)),
                 properties=properties,
+                repaired=repaired,
             )
         )
 
@@ -276,7 +305,11 @@ def read_csv(data: bytes) -> list[RawFeature]:
                 try:
                     geom = shapely.wkt.loads(wkt_value)
                 except (ShapelyError, ValueError, TypeError) as exc:
-                    geometry_error = f"invalid WKT ({exc})"
+                    geometry_error = (
+                        _UNCLOSED
+                        if "closed linestring" in str(exc)
+                        else f"invalid WKT ({exc})"
+                    )
             features.append(
                 RawFeature(index, properties, geom, geometry_error)
             )
@@ -402,6 +435,17 @@ def parse_shapefile_zip(data: bytes, filename: str) -> list[ParsedFeature]:
     )
 
 
+def _rings_closed(geometry: dict) -> bool:
+    """True unless a GeoJSON polygon ring's last point differs from its first.
+
+    Empty rings and non-polygon types pass; later checks refuse them.
+    """
+    coordinates = geometry.get("coordinates") or []
+    polygons = {"Polygon": [coordinates], "MultiPolygon": coordinates}
+    rings = itertools.chain.from_iterable(polygons.get(geometry["type"], []))
+    return all(not ring or ring[0] == ring[-1] for ring in rings)
+
+
 def read_geojson(data: bytes) -> list[RawFeature]:
     """Read a GeoJSON upload: one feature per ``Feature``, numbered from 1.
 
@@ -472,6 +516,10 @@ def read_geojson(data: bytes) -> list[RawFeature]:
                 # shapely raises a spread of types for malformed input
                 # (KeyError, IndexError, TypeError, GEOSException, ...).
                 geometry_error = f"invalid geometry ({exc})"
+            # shape() closes an open ring without a word, so check the file's
+            # own coordinates; they are well formed if shape() read them.
+            if geom is not None and not _rings_closed(raw_geometry):
+                geom, geometry_error = None, _UNCLOSED
         features.append(RawFeature(index, properties, geom, geometry_error))
     return features
 
