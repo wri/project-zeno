@@ -23,6 +23,7 @@ import datetime
 import io
 import itertools
 import json
+import math
 import os
 import tempfile
 import zipfile
@@ -32,6 +33,7 @@ from typing import Optional, Sequence
 
 import shapely
 import shapely.wkt
+from pyproj import Geod
 from shapely.errors import ShapelyError
 from shapely.geometry import mapping, shape
 from shapely.geometry.base import BaseGeometry
@@ -50,6 +52,11 @@ csv.field_size_limit(MAX_UPLOAD_BYTES)
 _AREAL_TYPES = ("Polygon", "MultiPolygon")
 
 MAX_NAME_LENGTH = 100
+# The most one area may cover, measured on the WGS84 ellipsoid: 1,000,000 ha.
+# There is no minimum.
+MAX_AREA_KM2 = 10_000
+# Not deferred like geopandas: mosaic.py already loads pyproj at API start.
+_GEOD = Geod(ellps="WGS84")
 # Both readers that can see an open ring report it in the same words.
 _UNCLOSED = "boundary is not closed"
 # Every area's properties hold this key, written by GNW, not by the user: where
@@ -94,6 +101,7 @@ class ParsedFeature:
     geometry: str  # GeoJSON string of one Polygon or MultiPolygon.
     properties: dict  # The file's attributes, plus GNW_PROPERTY.
     repaired: bool  # True if the file's shape was invalid and was fixed.
+    area_km2: float  # Geodesic area of the stored shape.
 
 
 class UploadValidationError(ValueError):
@@ -157,6 +165,16 @@ def _repair(geom: BaseGeometry) -> tuple[BaseGeometry, bool]:
     if geom.is_empty:
         raise ValueError("geometry is invalid and could not be repaired")
     return geom, True
+
+
+def _area_km2(geom: BaseGeometry) -> float:
+    """Return the geodesic area of a valid polygonal *geom*, in km².
+
+    pyproj adds a hole that winds the same way as its outer ring, and lets
+    parts wound opposite ways cancel out, so the rings are oriented first.
+    """
+    area_m2, _ = _GEOD.geometry_area_perimeter(shapely.orient_polygons(geom))
+    return abs(area_m2) / 1e6
 
 
 def _feature_name_key(properties: dict) -> Optional[str]:
@@ -234,6 +252,13 @@ def validate_features(
             source_geometry_type = geom.geom_type
             geom, repaired = _repair(geom)
             _check_geometry(geom, tolerance=tolerance)
+            area_km2 = _area_km2(geom)
+            if area_km2 > MAX_AREA_KM2:
+                # Rounded up, so an area just over never reads as the limit.
+                raise ValueError(
+                    f"area is {math.ceil(area_km2 * 100):,} ha; the limit is "
+                    f"{MAX_AREA_KM2 * 100:,} ha ({MAX_AREA_KM2:,} km²)"
+                )
         except ValueError as exc:
             errors.append(f"{prefix}: {exc}")
             continue
@@ -259,6 +284,7 @@ def validate_features(
                 geometry=json.dumps(mapping(geom)),
                 properties=properties,
                 repaired=repaired,
+                area_km2=area_km2,
             )
         )
 

@@ -495,6 +495,7 @@ class UploadedAreaSummary(BaseModel):
     id: UUID
     name: str
     repaired: bool  # The file's shape was invalid; the stored one is fixed.
+    area_km2: float  # Geodesic area of the stored shape.
 
 
 class CustomAreaUploadResponse(BaseModel):

@@ -187,7 +187,9 @@ async def upload_custom_areas(
     say) is repaired, and the repaired shape is stored and used for analysis;
     the response marks it ``repaired: true``. A shape with nothing left after
     repair, or a ring whose last point is not its first, is an error.
-    Limits: 10 MB (413) and 500 features (422). Validation is all-or-nothing:
+    Limits: 10 MB (413), 500 features (422), and 1,000,000 ha (10,000 km²)
+    per area after repair, measured on the WGS84 ellipsoid (422); the
+    response gives each area's ``area_km2``. Validation is all-or-nothing:
     any invalid row fails the whole upload with a 422 whose ``detail.errors``
     lists every problem, indexed by row where the problem belongs to one
     (``"row 3: geom is empty"``), and nothing is created.
@@ -298,7 +300,10 @@ async def upload_custom_areas(
         upload_batch_id=batch_id,
         areas=[
             UploadedAreaSummary(
-                id=area.id, name=area.name, repaired=feature.repaired
+                id=area.id,
+                name=area.name,
+                repaired=feature.repaired,
+                area_km2=feature.area_km2,
             )
             for area, feature in zip(areas, features, strict=True)
         ],

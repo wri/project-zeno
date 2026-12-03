@@ -17,6 +17,7 @@ dependencies = [
     "geojson-pydantic==2.0.0",
     "fiona==1.10.1",
     "geopandas==1.1.4",
+    "pyproj==3.7.2",
     "langgraph==1.1.3",
     # Pin: prebuilt 1.0.10 imports ServerInfo, removed from langgraph 1.1.3's
     # runtime (the dep is unbounded, so a re-lock can otherwise break imports).
@@ -58,7 +59,7 @@ dependencies = [
     "model2vec>=0.8.2",
     "cogeo-mosaic==8.2.0",
     "langid==1.1.6",
-    # Floor: area uploads use make_valid(method="structure"), new in 2.1.
+    # Floor: make_valid(method="structure") and orient_polygons are new in 2.1.
     "shapely>=2.1",
 ]
 

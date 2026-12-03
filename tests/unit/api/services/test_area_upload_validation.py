@@ -7,7 +7,8 @@ the rules belong to the shared step and not to any one reader.
 import json
 
 import pytest
-from shapely.geometry import Point, Polygon, box, shape
+import shapely
+from shapely.geometry import MultiPolygon, Point, Polygon, box, shape
 
 from src.api.services.area_upload import (
     MAX_FEATURES,
@@ -19,7 +20,8 @@ from src.api.services.area_upload import (
     validate_features,
 )
 
-SQUARE = box(0, 0, 1, 1)
+# A 0.1° square (about 120 km²), well under MAX_AREA_KM2.
+SQUARE = box(0, 0, 0.1, 0.1)
 
 
 def _validate(features, label="feature", filename="plots.csv", **kwargs):
@@ -101,7 +103,7 @@ def test_every_attribute_is_kept_with_its_type():
 
 
 def test_gnw_records_the_file_position_and_geometry_type():
-    multi = SQUARE.union(box(2, 0, 3, 1))
+    multi = SQUARE.union(box(2, 0, 2.1, 0.1))
     [parsed] = _validate([RawFeature(4, {}, multi)], filename="plots.csv")
     assert parsed.properties["_gnw"] == {
         "filename": "plots.csv",
@@ -189,6 +191,42 @@ def test_an_unclosed_geojson_ring_names_the_problem(geometry):
 def test_an_unclosed_wkt_ring_names_the_problem():
     [feature] = read_csv(b'geom\n"POLYGON ((0 0, 1 0, 1 1, 0 1))"\n')
     assert feature.geometry_error == "boundary is not closed"
+
+
+# --- Area ceiling (PZB-1618) -----------------------------------------------
+
+
+def test_an_area_under_the_limit_is_kept_with_its_area():
+    [parsed] = _validate([RawFeature(1, {}, box(0, 0, 0.9, 0.9))])
+    assert parsed.area_km2 == pytest.approx(9_970, rel=1e-3)
+
+
+def test_an_area_over_the_limit_is_an_error_in_hectares():
+    errors = _errors([RawFeature(2, {}, box(0, 0, 0.91, 0.91))])
+    assert errors == [
+        "feature 2: area is 1,019,295 ha; "
+        "the limit is 1,000,000 ha (10,000 km²)"
+    ]
+
+
+def test_there_is_no_minimum_area():
+    side = 8.98e-05  # About 10 m at the equator: a 0.01 ha plot.
+    [parsed] = _validate([RawFeature(1, {}, box(0, 0, side, side))])
+    assert parsed.area_km2 == pytest.approx(0.0001, rel=0.01)
+
+
+def test_the_area_does_not_depend_on_which_way_rings_run():
+    """pyproj alone adds such a hole and cancels such parts out."""
+    [square] = _validate([RawFeature(1, {}, SQUARE)])
+    # The hole, a quarter of the square, runs the same way as the outside.
+    hole = box(0.025, 0.025, 0.075, 0.075)
+    holed = Polygon(SQUARE.exterior.coords, [hole.exterior.coords])
+    # Two equal squares whose rings run opposite ways.
+    mixed = MultiPolygon([SQUARE, shapely.reverse(box(2, 0, 2.1, 0.1))])
+
+    parsed = _validate([RawFeature(2, {}, holed), RawFeature(3, {}, mixed)])
+    assert parsed[0].area_km2 == pytest.approx(0.75 * square.area_km2, 1e-3)
+    assert parsed[1].area_km2 == pytest.approx(2 * square.area_km2, 1e-3)
 
 
 # --- Errors, labels and the cap (PZB-1615) ---------------------------------

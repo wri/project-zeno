@@ -19,8 +19,9 @@ from tests.conftest import async_session_maker
 
 AUTH = {"Authorization": "Bearer abc123"}
 
-_SQUARE = "POLYGON ((30 10, 30 11, 31 11, 31 10, 30 10))"
-_MULTI = "MULTIPOLYGON (((5 5, 5 6, 6 6, 6 5, 5 5)))"
+# Sample shapes are 0.1° squares (about 120 km²), well under MAX_AREA_KM2.
+_SQUARE = "POLYGON ((30 10, 30 10.1, 30.1 10.1, 30.1 10, 30 10))"
+_MULTI = "MULTIPOLYGON (((5 5, 5 5.1, 5.1 5.1, 5.1 5, 5 5)))"
 
 
 def _dense_ring_wkt(vertices=8000):
@@ -548,9 +549,9 @@ def _square(minx, miny):
     return Polygon(
         [
             (minx, miny),
-            (minx, miny + 1),
-            (minx + 1, miny + 1),
-            (minx + 1, miny),
+            (minx, miny + 0.1),
+            (minx + 0.1, miny + 0.1),
+            (minx + 0.1, miny),
         ]
     )
 
@@ -905,9 +906,9 @@ def _polygon(minx, miny):
         "coordinates": [
             [
                 [minx, miny],
-                [minx, miny + 1],
-                [minx + 1, miny + 1],
-                [minx + 1, miny],
+                [minx, miny + 0.1],
+                [minx + 0.1, miny + 0.1],
+                [minx + 0.1, miny],
                 [minx, miny],
             ]
         ],
@@ -1013,6 +1014,53 @@ async def test_geojson_unclosed_ring_is_refused(auth_override, client):
         "feature 1: boundary is not closed"
     ]
     assert await _counts() == (0, 0)
+
+
+@pytest.mark.asyncio
+async def test_an_area_over_the_limit_fails_the_upload(auth_override, client):
+    auth_override("test-user-wri")
+    one_degree = {
+        "type": "Polygon",
+        "coordinates": [[[0, 0], [0, 1], [1, 1], [1, 0], [0, 0]]],
+    }
+    content = _geojson(
+        _feature({"name": "Small"}, _polygon(5, 5)),
+        _feature({"name": "Big"}, one_degree),
+    )
+
+    res = await _upload_geojson(client, content)
+    assert res.status_code == 422
+    assert res.json()["detail"]["errors"] == [
+        "feature 2: area is 1,230,878 ha; "
+        "the limit is 1,000,000 ha (10,000 km²)"
+    ]
+    assert await _counts() == (0, 0)
+
+
+@pytest.mark.asyncio
+async def test_the_response_area_matches_the_search_mirror(
+    auth_override, client
+):
+    """The upload measures area as PostGIS does for ``aois.area_km2``."""
+    auth_override("test-user-wri")
+    res = await _upload(client, _csv([("A", _SQUARE), ("B", _MULTI)]))
+    assert res.status_code == 200, res.text
+
+    async with async_session_maker() as session:
+        mirrored = dict(
+            (
+                await session.execute(
+                    text(
+                        "SELECT name, area_km2 FROM aois "
+                        "WHERE source = 'custom'"
+                    )
+                )
+            ).all()
+        )
+    for area in res.json()["areas"]:
+        assert area["area_km2"] == pytest.approx(
+            mirrored[area["name"]], rel=1e-6
+        )
 
 
 @pytest.mark.asyncio
