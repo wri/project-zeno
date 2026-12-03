@@ -41,3 +41,21 @@ async def test_profiles_without_server_tools_never_reach_the_server():
 
     assert await AnalyticsServerTools(server.load).named(()) == []
     assert server.loads == 0
+
+
+class UnreachableThenUpServer(Server):
+    async def load(self):
+        self.loads += 1
+        if self.loads == 1:
+            raise ConnectionError("analytics API unreachable")
+        return [search_areas, run_analysis]
+
+
+async def test_an_unreachable_server_binds_no_tools_and_is_asked_again():
+    server = UnreachableThenUpServer()
+    tools = AnalyticsServerTools(server.load)
+
+    assert await tools.named(("run_analysis",)) == []
+    assert [t.name for t in await tools.named(("run_analysis",))] == [
+        "run_analysis"
+    ]

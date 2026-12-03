@@ -2,6 +2,10 @@ from typing import Awaitable, Callable, Iterable, Optional
 
 from langchain_core.tools import BaseTool
 
+from src.shared.logging_config import get_logger
+
+logger = get_logger(__name__)
+
 LoadTools = Callable[[], Awaitable[list[BaseTool]]]
 
 
@@ -9,7 +13,8 @@ class AnalyticsServerTools:
     """Tools of the analytics API's MCP server, bound with the server's own
     names, descriptions and arguments. The server is asked for its tools
     once, the first time a profile needs one, since they only change when it
-    is deployed."""
+    is deployed. While the server cannot be reached, the profile gets none of
+    its tools, and the server is asked again on the next request."""
 
     def __init__(self, load_tools: LoadTools):
         self.load_tools = load_tools
@@ -20,5 +25,9 @@ class AnalyticsServerTools:
         if not wanted:
             return []
         if self.tools is None:
-            self.tools = await self.load_tools()
+            try:
+                self.tools = await self.load_tools()
+            except Exception as error:
+                logger.warning("analytics_mcp_unavailable", error=str(error))
+                return []
         return [tool for tool in self.tools if tool.name in wanted]

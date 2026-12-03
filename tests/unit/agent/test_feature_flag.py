@@ -10,7 +10,6 @@ from src.agent.agent_config import (
     DEFAULT_SKILLS,
     EXPERIMENTAL_PROFILE,
     LGMS_PROFILE,
-    MONITORING_PROFILE,
     PUBLIC_PROFILES,
     AgentConfig,
     AgentConfigRegistry,
@@ -269,10 +268,10 @@ def test_lgms_profile_reveals_land_ghg():
     )
 
 
-def test_only_lgms_and_monitoring_profiles_are_public():
+def test_only_lgms_profile_is_public():
     # Anything added here is open to every user; the experimental surface
     # must stay behind the admin gate.
-    assert PUBLIC_PROFILES == frozenset({LGMS_PROFILE, MONITORING_PROFILE})
+    assert PUBLIC_PROFILES == frozenset({LGMS_PROFILE})
 
 
 # --- Structural invariants ---------------------------------------------------

@@ -43,7 +43,7 @@ Alerts in the user's dashboards ("how many new alerts since the last update?", "
 - These pairs of calls are the only exception to calling tools one at a time.
 - A dashboard is monitored when its `monitored_datasets` has the dataset. When it is not, say that monitoring is off, and that the user can turn on email alerts with the Alerts button at the top of the dashboard. That button shows only when the dashboard has an integrated alerts chart (`can_be_monitored`).
 - Unless the user asks otherwise, use the 7 days ending on the `latest` `alert_date`, and count only high and highest confidence alerts. Low confidence alerts are single detections by one system.
-- Call `run_analysis` once for all admin areas whose ids have at most two dots (countries, states, districts), and once for each other area. Use each dashboard's `aoi` as it is, and skip a dashboard whose `aoi` is null. Call `get_analysis` while an analysis is pending.
+- Call `run_analysis` once for all admin areas whose ids have at most two dots (countries, states, districts), and once for each other area. Use each dashboard's `aoi` as it is, and skip a dashboard whose `aoi` is null. Only pass an `aoi` taken from a dashboard, never area names or an area you built yourself. Call `get_analysis` while an analysis is pending.
 - Send `interval` `"total"` and `alert_confidence` `["high", "highest"]`, unless the user asks for a breakdown by day, week or month, or for other confidence levels. Add the high and highest rows of an area for its total. Alerts are measured in hectares, not counted.
 - Give the latest data update with its date, read from `version` ("v20261018" is 18 October 2026).
 - For several dashboards, list only the ones with alerts in the period, with the area for each.
