@@ -154,9 +154,9 @@ async def rebuild_search_tokens() -> None:
         await session.commit()
 
 
-async def override_get_session_from_pool_dependency() -> AsyncGenerator[
-    AsyncSession, None
-]:
+async def override_get_session_from_pool_dependency() -> (
+    AsyncGenerator[AsyncSession, None]
+):
     async with async_session_maker() as session:
         yield session
 
