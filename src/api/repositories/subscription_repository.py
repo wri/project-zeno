@@ -13,8 +13,8 @@ from src.api.data_models import (
     SubscriptionOrm,
     UserOrm,
 )
+from src.api.repositories.aoi_types import aoi_type_for_source
 from src.api.services.subscription import (
-    AoiType,
     Dataset,
     Subscription,
     SubscriptionChannel,
@@ -23,7 +23,6 @@ from src.api.services.subscription import (
     SubscriptionTarget,
 )
 from src.shared.database import get_session_from_pool
-from src.shared.geocoding_helpers import CONCESSION_SOURCES
 
 
 class PostgresSubscriptionRepository(
@@ -51,22 +50,13 @@ class PostgresSubscriptionRepository(
         async with get_session_from_pool() as session:
             rows = (await session.execute(query)).all()
 
-        aoi_types = {
-            "gadm": AoiType.ADMIN,
-            "wdpa": AoiType.PROTECTED_AREA,
-            "kba": AoiType.KEY_BIODIVERSITY_AREA,
-            "landmark": AoiType.INDIGENOUS_LAND,
-            "custom": AoiType.CUSTOM,
-        }
-        for source in CONCESSION_SOURCES:
-            aoi_types[source] = AoiType.CONCESSION
         return [
             Subscription(
                 subscription_id=row.id,
                 dashboard_id=row.dashboard_id,
                 user_id=row.user_id,
                 user_email=row.email,
-                aoi_type=aoi_types[row.source],
+                aoi_type=aoi_type_for_source(row.source),
                 aoi_id=row.src_id,
                 dataset=row.dataset,
             )
