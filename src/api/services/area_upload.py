@@ -33,7 +33,6 @@ from typing import Callable, Optional, Sequence
 
 import shapely
 import shapely.wkt
-from pyproj import Geod
 from shapely.errors import ShapelyError
 from shapely.geometry import mapping, shape
 from shapely.geometry.base import BaseGeometry
@@ -57,8 +56,6 @@ NAME_FALLBACK = "<file name> <n>"
 # The most one area may cover, measured on the WGS84 ellipsoid: 1,000,000 ha.
 # There is no minimum.
 MAX_AREA_KM2 = 10_000
-# Not deferred like geopandas: mosaic.py already loads pyproj at API start.
-_GEOD = Geod(ellps="WGS84")
 # Both readers that can see an open ring report it in the same words.
 _UNCLOSED = "boundary is not closed"
 # Every area's properties hold this key, written by GNW, not by the user: where
@@ -175,7 +172,11 @@ def _area_km2(geom: BaseGeometry) -> float:
     pyproj adds a hole that winds the same way as its outer ring, and lets
     parts wound opposite ways cancel out, so the rings are oriented first.
     """
-    area_m2, _ = _GEOD.geometry_area_perimeter(shapely.orient_polygons(geom))
+    from pyproj import Geod  # Deferred: keeps the API import path light.
+
+    area_m2, _ = Geod(ellps="WGS84").geometry_area_perimeter(
+        shapely.orient_polygons(geom)
+    )
     return abs(area_m2) / 1e6
 
 
