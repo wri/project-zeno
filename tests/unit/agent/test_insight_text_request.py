@@ -185,7 +185,7 @@ async def test_control_chars_stripped_is_logged_with_the_language(
 
 # --- The text stage keeps the shared retry and fallback policy -------------
 # A hand-built chain in the text stage once lost both (see the PZB-1243
-# notes). These fail if the text stage stops using resilient_json_output.
+# notes). These fail if the text stage stops using resilient_output.
 
 _REPLY = (
     '{"primary_insight": "Piauí lost 5% of its cover.",'

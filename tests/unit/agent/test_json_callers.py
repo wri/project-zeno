@@ -1,4 +1,4 @@
-"""Callers that write user-visible text use resilient_json_output.
+"""Callers that write user-visible text use resilient_output.
 
 PZB-1243: measured on pick_dataset's selection LLM with Gemini Flash,
 schema-constrained decoding corrupted or ran away on 10/100 replies, and JSON

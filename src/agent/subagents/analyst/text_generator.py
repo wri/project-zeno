@@ -18,7 +18,7 @@ from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, Field, field_validator
 
 from src.agent.language import DEFAULT_LANGUAGE, language_name
-from src.agent.llms import resilient_json_output
+from src.agent.llms import resilient_output
 from src.agent.subagents.analyst.charts.model import InsightChart
 from src.agent.subagents.analyst.prompts import WORDING_GUIDE
 from src.shared.logging_config import get_logger
@@ -77,7 +77,7 @@ _USER = """## User query
 ## Charts (spec + data)
 {charts}"""
 
-_INSIGHT_TEXT_JSON_PROMPT = ChatPromptTemplate.from_messages(
+_PROMPT = ChatPromptTemplate.from_messages(
     [("system", _SYSTEM), ("user", _USER)]
 )
 
@@ -87,8 +87,7 @@ class InsightTextGenerator:
 
     def __init__(self, model=None):
         self._chain = (
-            _INSIGHT_TEXT_JSON_PROMPT
-            | resilient_json_output(InsightText, model)
+            _PROMPT | resilient_output(InsightText, model)
         ).with_config(run_name="generate_insight_text")
 
     async def generate(

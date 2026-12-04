@@ -259,7 +259,7 @@ def _type_name(annotation) -> str:
     return f"{_type_name(origin)}[{', '.join(args)}]"
 
 
-def _resilient_output(
+def _with_retries_and_fallbacks(
     schema: type[BaseModel],
     model: Optional[BaseChatModel],
     build: typing.Callable[[BaseChatModel], Runnable],
@@ -354,7 +354,7 @@ def is_gemini_flash(model: Optional[BaseChatModel]) -> bool:
     )
 
 
-def resilient_json_output(
+def resilient_output(
     schema: type[BaseModel], model: Optional[BaseChatModel] = None
 ) -> Runnable:
     """A model's reply as a `schema` instance, retried and with fallbacks.
@@ -387,7 +387,7 @@ def resilient_json_output(
             )
         )
 
-    return _resilient_output(schema, model, build)
+    return _with_retries_and_fallbacks(schema, model, build)
 
 
 def _with_instruction(value, instruction: str) -> list:

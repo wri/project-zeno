@@ -18,7 +18,7 @@ from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, Field
 
 from src.agent.datasets.config import DATASETS
-from src.agent.llms import resilient_json_output
+from src.agent.llms import resilient_output
 from src.agent.subagents.analyst.charts.model import Insight
 from src.agent.subagents.analyst.code_executors.base import (
     CHART_TYPES,
@@ -150,7 +150,7 @@ class InsightDisplayReviser:
 
     def __init__(self, model=None):
         self._chain = (
-            _PROMPT | resilient_json_output(RevisedInsight, model)
+            _PROMPT | resilient_output(RevisedInsight, model)
         ).with_config(run_name="revise_insight_display")
 
     async def revise(

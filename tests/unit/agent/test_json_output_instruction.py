@@ -1,4 +1,4 @@
-"""resilient_json_output adds the JSON instruction to the request itself.
+"""resilient_output adds the JSON instruction to the request itself.
 
 PZB-1243: with no response schema sent, the prompt is the model's only guide
 to the reply's shape. Adding the instruction in one place means no caller can
@@ -57,7 +57,7 @@ def _user_text(request: dict) -> str:
 async def _captured_request(schema) -> dict:
     model = RequestSpyGemini.create()
     with pytest.raises(StopBeforeNetwork):
-        await llms.resilient_json_output(schema, model).ainvoke("Pará?")
+        await llms.resilient_output(schema, model).ainvoke("Pará?")
     (request,) = model.requests
     return request
 
@@ -76,7 +76,7 @@ async def test_the_instruction_follows_the_callers_message(schema):
 async def test_a_non_gemini_model_keeps_structured_output():
     model = _ScriptedModel("Paraná")
 
-    result = await llms.resilient_json_output(_Pick, model).ainvoke("q")
+    result = await llms.resilient_output(_Pick, model).ainvoke("q")
 
     assert result == _Pick(choice="Paraná")
     assert model.calls == 1
@@ -90,7 +90,7 @@ async def test_a_non_gemini_model_keeps_structured_output():
 async def _request_from(model_name: str) -> dict:
     model = RequestSpyGemini.create(model_name)
     with pytest.raises(StopBeforeNetwork):
-        await llms.resilient_json_output(_Pick, model).ainvoke("Pará?")
+        await llms.resilient_output(_Pick, model).ainvoke("Pará?")
     (request,) = model.requests
     return request
 
