@@ -169,23 +169,6 @@ RETRY_ATTEMPTS = 3
 RETRY_WAIT = {"initial": 1.0, "max": 4.0, "exp_base": 2.0}
 
 
-def resilient_structured_output(
-    schema: type[BaseModel], model: Optional[BaseChatModel] = None
-) -> Runnable:
-    """`model.with_structured_output(schema)`, retried and with fallbacks.
-
-    For model calls made from tools and API routes. ModelRetryMiddleware and
-    ModelFallbackMiddleware (graph._build_middleware) cover only the agent's
-    own calls, and the clients are built with LLM_MAX_RETRIES=0, so a model
-    called directly from a tool gets its retries and fallbacks here.
-    `model` defaults to SMALL_MODEL followed by SMALL_FALLBACK_MODELS; a
-    model passed in is used alone.
-    """
-    return _resilient_output(
-        schema, model, lambda m: m.with_structured_output(schema)
-    )
-
-
 def _strip_control_chars_from(schema: type[BaseModel]) -> Runnable:
     """Strip control characters from every string in a structured reply.
 
@@ -374,13 +357,21 @@ def is_gemini_flash(model: Optional[BaseChatModel]) -> bool:
 def resilient_json_output(
     schema: type[BaseModel], model: Optional[BaseChatModel] = None
 ) -> Runnable:
-    """Like `resilient_structured_output`, but the LLM is asked for JSON by
-    mime type only, with no response schema, and the reply is parsed here.
+    """A model's reply as a `schema` instance, retried and with fallbacks.
 
-    Schema-constrained decoding makes Gemini Flash models sometimes put
-    control characters where accented letters belong (PZB-1243).
-    The JSON instruction is added to the request (see json_output_instruction).
-    Other models keep `with_structured_output`.
+    For model calls made from tools and API routes. ModelRetryMiddleware and
+    ModelFallbackMiddleware (graph._build_middleware) cover only the agent's
+    own calls, and the clients are built with LLM_MAX_RETRIES=0, so a model
+    called directly from a tool gets its retries and fallbacks here.
+    `model` defaults to SMALL_MODEL followed by SMALL_FALLBACK_MODELS; a
+    model passed in is used alone.
+
+    Gemini Flash models are asked for JSON by mime type only, with no
+    response schema, and the reply is parsed here: When schema-constrained
+    decoding is used they sometimes put control characters where accented
+    letters belong (PZB-1243). The JSON instruction is added to the request
+    (see `json_output_instruction`). Other models use `with_structured_output`.
+    The choice is made per model, so it covers each fallback too.
     """
 
     instruction = json_output_instruction(schema)

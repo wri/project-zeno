@@ -22,7 +22,7 @@ class _AgentSettings(BaseSettings):
         default="gemini-flash,gemini-flash-lite", alias="FALLBACK_MODELS"
     )
     # Models to try, in order, when a SMALL_MODEL call from a tool or API
-    # route still fails after its retries (see llms.resilient_structured_output)
+    # route still fails after its retries (see llms.resilient_json_output)
     small_fallback_models: str = Field(
         default="gemini-flash-lite", alias="SMALL_FALLBACK_MODELS"
     )
