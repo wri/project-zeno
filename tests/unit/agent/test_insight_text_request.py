@@ -77,10 +77,17 @@ async def test_a_reply_round_trips_through_the_text_stage():
 
 
 @pytest.mark.asyncio
-async def test_system_prompt_spells_out_the_json_keys_and_language():
+async def test_the_request_spells_out_the_json_keys_once():
+    request = await _captured_request()
+    text = _system_prompt(request) + _user_text(request)
+
+    assert text.count(json_reply_instruction(InsightText)) == 1
+
+
+@pytest.mark.asyncio
+async def test_system_prompt_names_the_language():
     system = _system_prompt(await _captured_request(language="pt"))
 
-    assert json_reply_instruction(InsightText) in system
     assert "Português" in system
 
 
@@ -178,7 +185,7 @@ async def test_control_chars_stripped_is_logged_with_the_language(
 
 # --- The text stage keeps the shared retry and fallback policy -------------
 # A hand-built chain in the text stage once lost both (see the PZB-1243
-# notes). These fail if the text stage stops using resilient_json_output.
+# notes). These fail if the text stage stops using resilient_output.
 
 _REPLY = (
     '{"primary_insight": "Piauí lost 5% of its cover.",'

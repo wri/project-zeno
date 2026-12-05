@@ -1,5 +1,5 @@
-"""resilient_json_output: a structured reply without schema-constrained
-decoding.
+"""resilient_output with Gemini Flash: a structured reply without
+schema-constrained decoding.
 
 PZB-1243: schema-constrained decoding (response_json_schema) is what makes
 Gemini Flash emit control characters in place of accented letters. Gemini is
@@ -25,7 +25,7 @@ class _Pick(BaseModel):
 async def test_a_valid_reply_is_parsed_and_accents_survive():
     model = ScriptedGemini.create('{"choice": "Paraná"}')
 
-    result = await llms.resilient_json_output(_Pick, model).ainvoke("q")
+    result = await llms.resilient_output(_Pick, model).ainvoke("q")
 
     assert result == _Pick(choice="Paraná")
 
@@ -35,7 +35,7 @@ async def test_gemini_is_asked_for_json_by_mime_type_without_a_schema():
     model = RequestSpyGemini.create()
 
     with pytest.raises(StopBeforeNetwork):
-        await llms.resilient_json_output(_Pick, model).ainvoke("q")
+        await llms.resilient_output(_Pick, model).ainvoke("q")
 
     (request,) = model.requests
     config = request["config"]

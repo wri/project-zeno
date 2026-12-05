@@ -156,7 +156,7 @@ def warnings(monkeypatch):
 async def _fail_with(reply: str):
     model = ScriptedGemini.create(reply)
     with pytest.raises(JsonReplyFormatError):
-        await llms.resilient_json_output(_Pick, model).ainvoke("q")
+        await llms.resilient_output(_Pick, model).ainvoke("q")
 
 
 @pytest.mark.asyncio
