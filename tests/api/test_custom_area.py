@@ -238,8 +238,8 @@ async def test_upload_sends_every_area_in_one_save(
     auth_override("test-user-wri")
     content = (
         "name,geom\n"
-        'A,"POLYGON((0 0, 0 1, 1 1, 1 0, 0 0))"\n'
-        'B,"POLYGON((2 2, 2 3, 3 3, 3 2, 2 2))"\n'
+        'A,"POLYGON((0 0, 0 0.1, 0.1 0.1, 0.1 0, 0 0))"\n'
+        'B,"POLYGON((2 2, 2 2.1, 2.1 2.1, 2.1 2, 2 2))"\n'
     )
     res = await client.post(
         "/api/custom_areas/upload",

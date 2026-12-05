@@ -11,15 +11,23 @@ import json
 import math
 
 import pytest
+from shapely.geometry import shape
 from sqlalchemy import text
 
-from src.api.services.area_upload import MAX_FEATURES, MAX_UPLOAD_BYTES
+from src.api.services.area_upload import (
+    MAX_AREA_KM2,
+    MAX_FEATURES,
+    MAX_UNCOMPRESSED_BYTES,
+    MAX_UPLOAD_BYTES,
+    _fallback_name,
+)
 from tests.conftest import async_session_maker
 
 AUTH = {"Authorization": "Bearer abc123"}
 
-_SQUARE = "POLYGON ((30 10, 30 11, 31 11, 31 10, 30 10))"
-_MULTI = "MULTIPOLYGON (((5 5, 5 6, 6 6, 6 5, 5 5)))"
+# Sample shapes are 0.1° squares (about 120 km²), well under MAX_AREA_KM2.
+_SQUARE = "POLYGON ((30 10, 30 10.1, 30.1 10.1, 30.1 10, 30 10))"
+_MULTI = "MULTIPOLYGON (((5 5, 5 5.1, 5.1 5.1, 5.1 5, 5 5)))"
 
 
 def _dense_ring_wkt(vertices=8000):
@@ -52,6 +60,11 @@ async def _upload(client, content, filename="areas.csv"):
         files={"file": (filename, content, "text/csv")},
         headers=AUTH,
     )
+
+
+def _user_properties(properties):
+    """An area's properties without the _gnw object GNW adds to each."""
+    return {k: v for k, v in properties.items() if k != "_gnw"}
 
 
 async def _counts():
@@ -99,6 +112,18 @@ async def test_upload_creates_areas_and_mirrors(
     assert by_name["Upland North"]["properties"] == {
         "region": "Kivu",
         "code": "7",
+        "_gnw": {
+            "filename": "areas.csv",
+            "feature_index": 1,
+            "source_geometry_type": "Polygon",
+            "repaired": False,
+        },
+    }
+    assert by_name["Upland South"]["properties"]["_gnw"] == {
+        "filename": "areas.csv",
+        "feature_index": 2,
+        "source_geometry_type": "MultiPolygon",
+        "repaired": False,
     }
     assert by_name["Upland North"]["geometries"][0]["type"] == "Polygon"
     assert by_name["Upland South"]["geometries"][0]["type"] == "MultiPolygon"
@@ -119,7 +144,10 @@ async def test_upload_creates_areas_and_mirrors(
             .all()
         )
     assert [r["name"] for r in rows] == ["Upland North", "Upland South"]
-    assert rows[0]["properties"] == {"region": "Kivu", "code": "7"}
+    assert _user_properties(rows[0]["properties"]) == {
+        "region": "Kivu",
+        "code": "7",
+    }
     assert all(r["gtype"] == "ST_MultiPolygon" for r in rows)
 
     # The owner finds the areas through search; another user does not.
@@ -182,7 +210,7 @@ async def test_item_endpoints_return_properties_and_batch_id(
     res = await client.get(f"/api/custom_areas/{area_id}", headers=AUTH)
     assert res.status_code == 200, res.text
     assert res.json()["upload_batch_id"] == batch_id
-    assert res.json()["properties"] == {"region": "Kivu"}
+    assert _user_properties(res.json()["properties"]) == {"region": "Kivu"}
 
     res = await client.patch(
         f"/api/custom_areas/{area_id}",
@@ -192,7 +220,7 @@ async def test_item_endpoints_return_properties_and_batch_id(
     assert res.status_code == 200, res.text
     assert res.json()["name"] == "Renamed"
     assert res.json()["upload_batch_id"] == batch_id
-    assert res.json()["properties"] == {"region": "Kivu"}
+    assert _user_properties(res.json()["properties"]) == {"region": "Kivu"}
 
 
 @pytest.mark.asyncio
@@ -238,6 +266,50 @@ async def test_upload_missing_geom_column(auth_override, client):
 
 
 @pytest.mark.asyncio
+async def test_csv_without_a_name_column_is_named_after_the_file(
+    auth_override, client
+):
+    auth_override("test-user-wri")
+    content = _csv(
+        [(_SQUARE, "Kivu"), (_MULTI, "Ituri")], header=("geom", "region")
+    )
+
+    res = await _upload(client, content, "Field Plots.csv")
+    assert res.status_code == 200, res.text
+    assert [a["name"] for a in res.json()["areas"]] == [
+        "Field Plots 1",
+        "Field Plots 2",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_csv_blank_name_on_one_row_falls_back_to_the_file_name(
+    auth_override, client
+):
+    auth_override("test-user-wri")
+    content = _csv([("North", _SQUARE), ("  ", _MULTI)])
+
+    res = await _upload(client, content, "areas.csv")
+    assert res.status_code == 200, res.text
+    assert [a["name"] for a in res.json()["areas"]] == ["North", "areas 2"]
+
+
+@pytest.mark.asyncio
+async def test_csv_with_name_and_NAME_columns_names_each_row(
+    auth_override, client
+):
+    auth_override("test-user-wri")
+    content = _csv([("A", "B", _SQUARE)], header=("name", "NAME", "geom"))
+
+    res = await _upload(client, content)
+    assert res.status_code == 422
+    assert res.json()["detail"]["errors"] == [
+        "row 1: duplicate property: name"
+    ]
+    assert await _counts() == (0, 0)
+
+
+@pytest.mark.asyncio
 async def test_upload_uppercase_headers_accepted(auth_override, client):
     auth_override("test-user-wri")
     res = await _upload(
@@ -255,7 +327,6 @@ async def test_upload_bad_rows_report_each_and_create_nothing(
         [
             ("Bad WKT", "POLYGON((oops"),
             ("A Point", "POINT (30 10)"),
-            ("", _SQUARE),
             ("Good", _SQUARE),
         ]
     )
@@ -263,12 +334,11 @@ async def test_upload_bad_rows_report_each_and_create_nothing(
     res = await _upload(client, content)
     assert res.status_code == 422
     errors = res.json()["detail"]["errors"]
-    assert len(errors) == 3
+    assert len(errors) == 2
     assert errors[0].startswith("row 1: invalid WKT")
     assert errors[1] == (
         "row 2: geometry must be a Polygon or MultiPolygon, got Point"
     )
-    assert errors[2] == "row 3: name is empty"
 
     # All-or-nothing: the good row must not survive the bad ones.
     assert await _counts() == (0, 0)
@@ -357,6 +427,87 @@ async def test_upload_rejects_unsupported_extension(auth_override, client):
     auth_override("test-user-wri")
     res = await _upload(client, _csv([("Area", _SQUARE)]), "areas.txt")
     assert res.status_code == 415
+    # Built from the formats table, naming each format, not just its suffix.
+    assert res.json()["detail"] == (
+        "unsupported file type; upload a CSV (.csv), Zipped shapefile (.zip) "
+        "or GeoJSON (.geojson, .json) file"
+    )
+
+
+class _InfoLogger:
+    """Collect each info line as (event, fields). Every other call does nothing.
+
+    The router's logger is swapped rather than using structlog's
+    capture_logs, which misses a logger cached on its first use.
+    """
+
+    def __init__(self):
+        self.lines = []
+
+    def info(self, event, **fields):
+        self.lines.append((event, fields))
+
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: None
+
+
+def _log_line(fmt, file_bytes, outcome, areas=0, repaired=0, errors=0):
+    return {
+        "format": fmt,
+        "file_bytes": file_bytes,
+        "areas": areas,
+        "repaired": repaired,
+        "outcome": outcome,
+        "errors": errors,
+    }
+
+
+@pytest.mark.asyncio
+async def test_every_upload_logs_one_line(auth_override, client, monkeypatch):
+    from src.api.routers import custom_areas
+
+    log = _InfoLogger()
+    monkeypatch.setattr(custom_areas, "logger", log)
+    auth_override("test-user-wri")
+    bow_tie = "POLYGON ((30 10, 31 11, 31 10, 30 11, 30 10))"
+    good = _csv([("A", _SQUARE), ("B", bow_tie)])
+    bad = _csv([("C", "POINT (1 2)"), ("D", "POINT (3 4)")])
+    huge = b"a" * (MAX_UPLOAD_BYTES + 1)
+
+    await _upload(client, good)
+    await _upload(client, bad)
+    await _upload(client, good, "areas.txt")
+    await _upload(client, huge)
+
+    uploads = [fields for event, fields in log.lines if event == "area_upload"]
+    assert uploads == [
+        _log_line(".csv", len(good), "created", areas=2, repaired=1),
+        _log_line(".csv", len(bad), "rejected", errors=2),
+        _log_line(".txt", len(good), "rejected", errors=1),
+        _log_line(".csv", len(huge), "rejected", errors=1),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_save_is_logged(auth_override, client, monkeypatch):
+    """A database failure is still a 500, but it is not lost from the log."""
+    from src.api.routers import custom_areas
+
+    async def broken_mirror(*args, **kwargs):
+        raise RuntimeError("database went away")
+
+    log = _InfoLogger()
+    monkeypatch.setattr(custom_areas, "logger", log)
+    monkeypatch.setattr(custom_areas, "upsert_custom_aoi", broken_mirror)
+    auth_override("test-user-wri")
+    content = _csv([("A", _SQUARE)])
+
+    res = await _upload(client, content)
+    assert res.status_code == 500
+
+    uploads = [fields for event, fields in log.lines if event == "area_upload"]
+    assert uploads == [_log_line(".csv", len(content), "failed", errors=1)]
+    assert await _counts() == (0, 0)
 
 
 @pytest.mark.asyncio
@@ -409,9 +560,9 @@ def _square(minx, miny):
     return Polygon(
         [
             (minx, miny),
-            (minx, miny + 1),
-            (minx + 1, miny + 1),
-            (minx + 1, miny),
+            (minx, miny + 0.1),
+            (minx + 0.1, miny + 0.1),
+            (minx + 0.1, miny),
         ]
     )
 
@@ -451,7 +602,9 @@ async def test_shapefile_upload_creates_areas_and_mirrors(
     res = await client.get("/api/custom_areas", headers=AUTH)
     by_name = {a["name"]: a for a in res.json()}
     assert len(by_name) == 2
-    assert by_name["Shape North"]["properties"] == {"region": "Kivu"}
+    assert _user_properties(by_name["Shape North"]["properties"]) == {
+        "region": "Kivu"
+    }
     assert (
         by_name["Shape North"]["upload_batch_id"] == (body["upload_batch_id"])
     )
@@ -472,6 +625,23 @@ async def test_shapefile_uppercase_name_field(auth_override, client):
     res = await _upload_zip(client, _shapefile_zip(gdf))
     assert res.status_code == 200, res.text
     assert res.json()["areas"][0]["name"] == "Upper"
+
+
+@pytest.mark.asyncio
+async def test_shapefile_without_a_name_attribute_is_named_after_the_file(
+    auth_override, client
+):
+    import geopandas as gpd
+
+    auth_override("test-user-wri")
+    gdf = gpd.GeoDataFrame(
+        {"region": ["Kivu"], "geometry": [_square(30, 10)]},
+        crs="EPSG:4326",
+    )
+
+    res = await _upload_zip(client, _shapefile_zip(gdf), "parcels.zip")
+    assert res.status_code == 200, res.text
+    assert res.json()["areas"][0]["name"] == "parcels 1"
 
 
 @pytest.mark.asyncio
@@ -684,7 +854,9 @@ async def test_shapefile_attributes_sanitized_to_json(auth_override, client):
 
 
 @pytest.mark.asyncio
-async def test_shapefile_empty_name_rejected(auth_override, client):
+async def test_shapefile_empty_name_falls_back_to_the_file_name(
+    auth_override, client
+):
     import geopandas as gpd
 
     auth_override("test-user-wri")
@@ -693,9 +865,9 @@ async def test_shapefile_empty_name_rejected(auth_override, client):
         crs="EPSG:4326",
     )
 
-    res = await _upload_zip(client, _shapefile_zip(gdf))
-    assert res.status_code == 422
-    assert res.json()["detail"]["errors"] == ["feature 1: name is empty"]
+    res = await _upload_zip(client, _shapefile_zip(gdf), "Survey Plots.zip")
+    assert res.status_code == 200, res.text
+    assert res.json()["areas"][0]["name"] == "Survey Plots 1"
 
 
 @pytest.mark.asyncio
@@ -730,7 +902,7 @@ def test_shapefile_feature_cap():
     )
 
     with pytest.raises(UploadValidationError) as excinfo:
-        parse_shapefile_zip(_shapefile_zip(gdf))
+        parse_shapefile_zip(_shapefile_zip(gdf), "areas.zip")
     assert "limit is" in excinfo.value.errors[0]
 
 
@@ -745,9 +917,9 @@ def _polygon(minx, miny):
         "coordinates": [
             [
                 [minx, miny],
-                [minx, miny + 1],
-                [minx + 1, miny + 1],
-                [minx + 1, miny],
+                [minx, miny + 0.1],
+                [minx + 0.1, miny + 0.1],
+                [minx + 0.1, miny],
                 [minx, miny],
             ]
         ],
@@ -801,16 +973,105 @@ async def test_geojson_upload_creates_areas_and_mirrors(auth_override, client):
     res = await client.get("/api/custom_areas", headers=AUTH)
     by_name = {a["name"]: a for a in res.json()}
     # Properties keep their JSON types; the name property is not repeated.
-    assert by_name["Upland North"]["properties"] == {
+    assert _user_properties(by_name["Upland North"]["properties"]) == {
         "region": "Kivu",
         "code": 7,
     }
-    assert by_name["Upland South"]["properties"] == {"tags": ["a", "b"]}
+    assert _user_properties(by_name["Upland South"]["properties"]) == {
+        "tags": ["a", "b"]
+    }
     assert by_name["Upland South"]["geometries"][0]["type"] == "MultiPolygon"
     assert {a["upload_batch_id"] for a in by_name.values()} == {
         body["upload_batch_id"]
     }
     assert await _counts() == (2, 2)
+
+
+@pytest.mark.asyncio
+async def test_geojson_invalid_shape_is_stored_repaired(auth_override, client):
+    auth_override("test-user-wri")
+    bow_tie = {
+        "type": "Polygon",
+        "coordinates": [[[30, 10], [31, 11], [31, 10], [30, 11], [30, 10]]],
+    }
+    content = _geojson(
+        _feature({"name": "Bow tie"}, bow_tie),
+        _feature({"name": "Square"}, _polygon(5, 5)),
+    )
+
+    res = await _upload_geojson(client, content)
+    assert res.status_code == 200, res.text
+    assert [a["repaired"] for a in res.json()["areas"]] == [True, False]
+
+    res = await client.get("/api/custom_areas", headers=AUTH)
+    stored = {a["name"]: a for a in res.json()}["Bow tie"]
+    # Analysis reads these stored geometries, so it gets the repaired shape.
+    geometry = shape(stored["geometries"][0])
+    assert geometry.is_valid
+    assert geometry.geom_type == "MultiPolygon"
+    assert stored["properties"]["_gnw"]["repaired"] is True
+    assert stored["properties"]["_gnw"]["source_geometry_type"] == "Polygon"
+
+
+@pytest.mark.asyncio
+async def test_geojson_unclosed_ring_is_refused(auth_override, client):
+    auth_override("test-user-wri")
+    unclosed = {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1]]]}
+    content = _geojson(_feature({"name": "Open"}, unclosed))
+
+    res = await _upload_geojson(client, content)
+    assert res.status_code == 422
+    assert res.json()["detail"]["errors"] == [
+        "feature 1: boundary is not closed"
+    ]
+    assert await _counts() == (0, 0)
+
+
+@pytest.mark.asyncio
+async def test_an_area_over_the_limit_fails_the_upload(auth_override, client):
+    auth_override("test-user-wri")
+    one_degree = {
+        "type": "Polygon",
+        "coordinates": [[[0, 0], [0, 1], [1, 1], [1, 0], [0, 0]]],
+    }
+    content = _geojson(
+        _feature({"name": "Small"}, _polygon(5, 5)),
+        _feature({"name": "Big"}, one_degree),
+    )
+
+    res = await _upload_geojson(client, content)
+    assert res.status_code == 422
+    assert res.json()["detail"]["errors"] == [
+        "feature 2: area is 1,230,878 ha; "
+        "the limit is 1,000,000 ha (10,000 km²)"
+    ]
+    assert await _counts() == (0, 0)
+
+
+@pytest.mark.asyncio
+async def test_the_response_area_matches_the_search_mirror(
+    auth_override, client
+):
+    """The upload measures area as PostGIS does for ``aois.area_km2``."""
+    auth_override("test-user-wri")
+    res = await _upload(client, _csv([("A", _SQUARE), ("B", _MULTI)]))
+    assert res.status_code == 200, res.text
+
+    async with async_session_maker() as session:
+        mirrored = dict(
+            (
+                await session.execute(
+                    text(
+                        "SELECT name, area_km2 FROM aois "
+                        "WHERE source = 'custom'"
+                    )
+                )
+            ).all()
+        )
+    for area in res.json()["areas"]:
+        assert area["area_km2"] == pytest.approx(
+            mirrored[area["name"]], rel=1e-6
+        )
 
 
 @pytest.mark.asyncio
@@ -829,7 +1090,6 @@ async def test_geojson_bad_features_report_each_and_create_nothing(
     res = await _upload_geojson(client, content, filename="areas.json")
     assert res.status_code == 422
     assert res.json()["detail"]["errors"] == [
-        "feature 2: name is empty",
         "feature 3: geometry must be a Polygon or MultiPolygon, got Point",
         "feature 4: geometry is missing",
         "feature 5: coordinates out of range; geom must be WGS84 lon/lat "
@@ -842,9 +1102,9 @@ def test_geojson_single_feature_accepted():
     from src.api.services.area_upload import parse_geojson
 
     content = json.dumps(_feature({"name": "Solo"}, _polygon(0, 0))).encode()
-    [feature] = parse_geojson(content)
+    [feature] = parse_geojson(content, "areas.geojson")
     assert feature.name == "Solo"
-    assert feature.properties is None
+    assert _user_properties(feature.properties) == {}
 
 
 @pytest.mark.parametrize(
@@ -890,7 +1150,7 @@ def test_geojson_invalid_files(content, error):
     )
 
     with pytest.raises(UploadValidationError) as excinfo:
-        parse_geojson(content)
+        parse_geojson(content, "areas.geojson")
     assert excinfo.value.errors[0].startswith(error)
 
 
@@ -904,7 +1164,7 @@ def test_geojson_wgs84_crs_member_accepted():
             "properties": {"name": "urn:ogc:def:crs:OGC:1.3:CRS84"},
         },
     )
-    assert [f.name for f in parse_geojson(content)] == ["A"]
+    assert [f.name for f in parse_geojson(content, "areas.geojson")] == ["A"]
 
 
 def test_geojson_feature_cap():
@@ -920,7 +1180,59 @@ def test_geojson_feature_cap():
         ]
     )
     with pytest.raises(UploadValidationError) as excinfo:
-        parse_geojson(content)
+        parse_geojson(content, "areas.geojson")
     assert excinfo.value.errors == [
         f"too many features; the limit is {MAX_FEATURES}"
     ]
+
+
+# --- Requirements (PZB-1624) ----------------------------------------------
+
+_REQUIREMENTS = "/api/custom_areas/upload/requirements"
+
+
+@pytest.mark.asyncio
+async def test_requirements_need_no_sign_in_and_are_cached(client):
+    res = await client.get(_REQUIREMENTS)
+    assert res.status_code == 200, res.text
+    assert res.headers["cache-control"] == "public, max-age=3600"
+
+
+@pytest.mark.asyncio
+async def test_requirements_are_the_limits_the_upload_enforces(client):
+    body = (await client.get(_REQUIREMENTS)).json()
+    assert body["max_file_bytes"] == MAX_UPLOAD_BYTES
+    assert body["max_uncompressed_bytes"] == MAX_UNCOMPRESSED_BYTES
+    assert body["max_areas"] == MAX_FEATURES
+    assert body["max_area_km2"] == MAX_AREA_KM2
+    assert body["min_area_km2"] is None
+    assert body["buffer"] is None  # Until PZB-1620.
+    assert [f["label"] for f in body["formats"]] == [
+        "CSV",
+        "Zipped shapefile",
+        "GeoJSON",
+    ]
+    fallback = body["name_fallback"].replace("<file name>", "plots")
+    assert fallback.replace("<n>", "3") == _fallback_name("plots.csv", 3)
+
+
+@pytest.mark.asyncio
+async def test_every_advertised_format_uploads(auth_override, client):
+    """A format listed but not accepted fails here, and so does a new one
+    added without a sample below."""
+    import geopandas as gpd
+
+    auth_override("test-user-wri")
+    shapefile = gpd.GeoDataFrame(
+        {"name": ["A"], "geometry": [_square(30, 10)]}, crs="EPSG:4326"
+    )
+    samples = {
+        ".csv": _csv([("A", _SQUARE)]),
+        ".zip": _shapefile_zip(shapefile),
+        ".geojson": _geojson(_feature({"name": "A"}, _polygon(5, 5))),
+        ".json": _geojson(_feature({"name": "A"}, _polygon(5, 5))),
+    }
+    formats = (await client.get(_REQUIREMENTS)).json()["formats"]
+    for extension in (e for f in formats for e in f["extensions"]):
+        res = await _upload(client, samples[extension], f"areas{extension}")
+        assert res.status_code == 200, (extension, res.text)
