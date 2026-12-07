@@ -11,8 +11,12 @@ resource "aws_cloudwatch_log_group" "jobs" {
 
 locals {
   jobs = {
+    # With migrations off, the task only fails if the image expects a schema
+    # the database does not have, so a deploy can never change the schema.
     migrate = {
-      command = ["/app/db/migrate.sh"]
+      command = var.migrations_enabled ? ["/app/db/migrate.sh"] : [
+        "/bin/sh", "-c", "cd /app/db && exec uv run --no-sync alembic current --check-heads",
+      ]
     }
     langfuse-ingest = {
       command = ["uv", "run", "--no-sync", "python", "src/api/cli.py", "ingest-langfuse-traces"]

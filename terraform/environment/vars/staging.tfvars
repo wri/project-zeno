@@ -13,6 +13,10 @@ task_subnet_ids = [
 # EKS cluster security group on zeno-db-staging.
 db_security_group_id = "sg-0faa61711b77d9e14"
 
+# EKS staging shares the database and runs its own migrations; turn on once
+# it no longer serves the API.
+migrations_enabled = false
+
 api_cpu                  = 1024
 api_memory               = 4096
 autoscaling_min_capacity = 2

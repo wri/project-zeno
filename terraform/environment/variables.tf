@@ -100,6 +100,16 @@ variable "job_memory" {
   default     = 1024
 }
 
+variable "migrations_enabled" {
+  description = <<-EOT
+    Whether deploys migrate the database. When off, a deploy fails instead if the
+    image has migrations the database lacks; use while another deployment shares
+    the database.
+  EOT
+  type        = bool
+  default     = true
+}
+
 variable "langfuse_ingest_enabled" {
   description = "Whether the daily Langfuse trace ingest runs. Enable in one place only per database."
   type        = bool

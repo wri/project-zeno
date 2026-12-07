@@ -42,6 +42,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Staging shares its database with other deployments, so only migrations
+      # already on main may reach it.
+      - name: Verify the commit is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          status=$(gh api "repos/${{ github.repository }}/compare/main...$COMMIT_SHA" --jq .status)
+          if [ "$status" != "identical" ] && [ "$status" != "behind" ]; then
+            echo "$COMMIT_SHA is not on main (compare status: $status)"
+            exit 1
+          fi
+
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -104,7 +118,7 @@ jobs:
           result=$(aws ecs describe-tasks --cluster "$cluster" --tasks "$task" \
             --query "tasks[0].{exit: containers[?name=='$container'] | [0].exitCode, reason: stoppedReason}")
           echo "$result"
-          [ "$(jq -r .exit <<<"$result")" = "0" ] || { echo "Migration failed; logs are in /aws/ecs/horizon-$ENVIRONMENT/jobs"; exit 1; }
+          [ "$(jq -r .exit <<<"$result")" = "0" ] || { echo "Migration task failed (with migrations off, this means the image has migrations the database lacks); logs are in /aws/ecs/horizon-$ENVIRONMENT/jobs"; exit 1; }
 
       - name: Terraform apply
         if: ${{ !inputs.dry_run }}
