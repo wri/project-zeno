@@ -1,0 +1,19 @@
+name: Deploy Staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: project-zeno commit SHA to deploy (must exist in ECR)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Placeholder
+        run: echo "Staging deploy for ${{ inputs.commit_sha }} is not implemented yet"
