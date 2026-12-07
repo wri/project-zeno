@@ -1,5 +1,8 @@
 name: Deploy Staging
 
+# Deploys a commit's image to staging: migrates the database with the new
+# image, then rolls the ECS service.
+
 on:
   workflow_dispatch:
     inputs:
@@ -7,13 +10,136 @@ on:
         description: project-zeno commit SHA to deploy (must exist in ECR)
         required: true
         type: string
+      dry_run:
+        description: Plan only, do not migrate or apply
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
 
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  TF_INPUT: "0"
+  ENVIRONMENT: staging
+  TF_VARS: -var-file=vars/staging.tfvars -var=image_tag=${{ inputs.commit_sha }}
+
 jobs:
   deploy:
+    name: staging ${{ inputs.commit_sha }}
     runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ./terraform/environment
     steps:
-      - name: Placeholder
-        run: echo "Staging deploy for ${{ inputs.commit_sha }} is not implemented yet"
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Verify the image exists
+        env:
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          aws ecr-public describe-images \
+            --region us-east-1 \
+            --repository-name project-zeno/zeno \
+            --image-ids imageTag="$COMMIT_SHA" \
+            --query 'imageDetails[0].imageTags' --output text
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.12.2
+          terraform_wrapper: false
+
+      - name: Terraform init
+        run: terraform init -backend-config=vars/backend-$ENVIRONMENT.tfvars
+
+      - name: Terraform plan
+        if: inputs.dry_run
+        run: terraform plan $TF_VARS
+
+      # Only what the migration task needs, so the service keeps running the
+      # old image until the schema is ready for the new one.
+      - name: Register the migration task
+        if: ${{ !inputs.dry_run }}
+        run: |
+          terraform apply -auto-approve $TF_VARS \
+            -target=aws_ecs_task_definition.migrate \
+            -target=aws_security_group.task \
+            -target=aws_vpc_security_group_ingress_rule.database
+
+      - name: Migrate the database
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          migration=$(terraform output -json migration)
+          cluster=$(jq -r .cluster <<<"$migration")
+          container=$(jq -r .container <<<"$migration")
+          network=$(jq -c '{awsvpcConfiguration: {subnets: .subnets, securityGroups: [.security_group], assignPublicIp: "ENABLED"}}' <<<"$migration")
+
+          task=$(aws ecs run-task \
+            --cluster "$cluster" \
+            --launch-type FARGATE \
+            --task-definition "$(jq -r .task_definition <<<"$migration")" \
+            --network-configuration "$network" \
+            --query 'tasks[0].taskArn' --output text)
+          echo "Started $task"
+
+          aws ecs wait tasks-stopped --cluster "$cluster" --tasks "$task"
+
+          result=$(aws ecs describe-tasks --cluster "$cluster" --tasks "$task" \
+            --query "tasks[0].{exit: containers[?name=='$container'] | [0].exitCode, reason: stoppedReason}")
+          echo "$result"
+          [ "$(jq -r .exit <<<"$result")" = "0" ] || { echo "Migration failed; logs are in /aws/ecs/horizon-$ENVIRONMENT/jobs"; exit 1; }
+
+      - name: Terraform apply
+        if: ${{ !inputs.dry_run }}
+        run: terraform apply -auto-approve $TF_VARS
+
+      - name: Wait for the service
+        if: ${{ !inputs.dry_run }}
+        run: |
+          aws ecs wait services-stable \
+            --cluster "$(terraform output -raw cluster_name)" \
+            --services "$(terraform output -raw service_name)"
+
+      - name: Smoke check
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          url="$(terraform output -raw api_base_url)/openapi.json"
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 10 -o /dev/null "$url"; then
+              echo "Healthy after $attempt attempt(s): $url"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Not healthy at $url"
+          exit 1
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Deploy $ENVIRONMENT"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Commit | \`${{ inputs.commit_sha }}\` |"
+            echo "| Dry run | \`${{ inputs.dry_run }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"

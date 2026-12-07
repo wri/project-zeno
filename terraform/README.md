@@ -1,12 +1,14 @@
-# Ephemeral environments (ECS Fargate)
+# ECS Fargate environments
 
-Ephemeral deployments of a specific commit. Each gets its own ECS service and
-its own database instance; the load balancer, cluster and bastion are shared.
+Ephemeral deployments of a specific commit, plus long-lived environments such as
+staging. The load balancer, cluster and bastion are shared.
 
 ```
-terraform/shared/     long-lived: load balancer, cluster, bastion, IAM, secrets
-terraform/ephemeral/  one workspace per commit: database, service, target group,
-                      listener
+terraform/shared/       long-lived: load balancer, cluster, bastion, IAM, secrets
+terraform/ephemeral/    one workspace per commit: database, service, target group,
+                        listener
+terraform/environment/  one state per long-lived environment: service, listener,
+                        migration and scheduled jobs; uses an existing database
 ```
 
 Split so that destroying a deployment cannot take the shared infrastructure with
@@ -73,3 +75,22 @@ Set its id as the `EPHEMERAL_SEED_SNAPSHOT_ID` repository variable. See
 - **Encryption at rest is off**, inherited from the snapshot. To enable it, copy
   the snapshot with a KMS key (`aws rds copy-db-snapshot --kms-key-id <key>`) and
   point `EPHEMERAL_SEED_SNAPSHOT_ID` at the copy.
+
+## Long-lived environments
+
+`terraform/environment` with `vars/<name>.tfvars` and `vars/backend-<name>.tfvars`.
+Deploy with that environment's workflow (e.g. **Deploy Staging**): it takes a
+commit SHA, runs migrations with the new image as a one-off task, then rolls the
+service. A manual run defaults to a dry run.
+
+The database is not managed here. Before the first deploy, write its connection
+string:
+
+```bash
+aws ssm put-parameter --type SecureString \
+  --name "/horizon-ephemeral/<name>/DATABASE_URL" \
+  --value "postgresql+asyncpg://<user>:<password>@<host>/<database>"
+```
+
+The daily Langfuse trace ingest is off by default (`langfuse_ingest_enabled`).
+Enable it in only one place per database.
