@@ -17,7 +17,6 @@ from src.agent.subagents.analyst.text_generator import (
     InsightText,
     InsightTextGenerator,
 )
-from src.shared import text_sanitize
 from tests.unit.agent.fake_gemini import (
     RequestSpyGemini,
     ScriptedGemini,
@@ -146,38 +145,22 @@ async def test_a_glitching_model_gives_clean_text_and_sees_the_real_prompt(
     assert "Português" in sent
 
 
-class _ContextRecordingLogger:
-    """Collect each warning with the structlog context bound when it was
-    logged. merge_contextvars adds that context to every real log entry."""
-
-    def __init__(self):
-        self.warnings = []
-
-    def warning(self, event, **fields):
-        context = structlog.contextvars.get_contextvars()
-        self.warnings.append((event, {**context, **fields}))
-
-    def __getattr__(self, name):
-        return lambda *args, **kwargs: None
-
-
 @pytest.mark.asyncio
-async def test_control_chars_stripped_is_logged_with_the_language(
-    monkeypatch,
-):
-    recorder = _ContextRecordingLogger()
-    monkeypatch.setattr(text_sanitize, "logger", recorder)
+async def test_control_chars_stripped_is_logged_with_the_language():
     model = ScriptedGemini.create(_glitching(r"\u0000", []))
 
-    await InsightTextGenerator(model).generate(
-        CHARTS, DATASET, "Loss in Piauí?", language="pt"
-    )
+    with structlog.testing.capture_logs() as records:
+        # capture_logs drops every processor. Put back the one that adds the
+        # bound context, as every real log entry has it; capture_logs
+        # restores the processors on exit.
+        structlog.get_config()["processors"].insert(
+            0, structlog.contextvars.merge_contextvars
+        )
+        await InsightTextGenerator(model).generate(
+            CHARTS, DATASET, "Loss in Piauí?", language="pt"
+        )
 
-    stripped = [
-        fields
-        for event, fields in recorder.warnings
-        if event == "control_chars_stripped"
-    ]
+    stripped = [r for r in records if r["event"] == "control_chars_stripped"]
     assert stripped
     assert all(fields["language"] == "pt" for fields in stripped)
     assert "language" not in structlog.contextvars.get_contextvars()

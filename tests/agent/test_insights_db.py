@@ -7,7 +7,6 @@ replacement + provenance preservation in `update_insight`.
 """
 
 from datetime import datetime
-from unittest.mock import MagicMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -26,9 +25,8 @@ from src.api.repositories.statistics_writer import (
     add_statistics_row,
 )
 from src.api.services.analysis_inputs import inputs_by_insight
-from src.shared import text_sanitize
 from src.shared.request_context import bound_user_id
-from tests.conftest import async_session_maker
+from tests.conftest import async_session_maker, logged
 
 
 async def _insert_statistics():
@@ -418,9 +416,7 @@ async def test_update_insight_strips_nul_from_chart_rows():
     ]
 
 
-async def test_update_insight_tags_chart_row_warnings_as_update(monkeypatch):
-    logger = MagicMock()
-    monkeypatch.setattr(text_sanitize, "logger", logger)
+async def test_update_insight_tags_chart_row_warnings_as_update(captured_logs):
     insight_id = await _insert_insight(user_id=None, text="Old summary.")
 
     await update_insight(
@@ -428,6 +424,6 @@ async def test_update_insight_tags_chart_row_warnings_as_update(monkeypatch):
         _insight_with(chart_data=[{"state": "Piau\x00", "loss": 5}]),
     )
 
-    (call,) = logger.warning.call_args_list
-    assert call.args == ("control_chars_stripped",)
-    assert call.kwargs["field"] == "chart_row:update"
+    (record,) = logged(captured_logs, "warning")
+    assert record["event"] == "control_chars_stripped"
+    assert record["field"] == "chart_row:update"
