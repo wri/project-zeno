@@ -39,17 +39,7 @@ _OTHER_POLYGON = {
 }
 
 
-def _bbox_fallbacks(records):
-    """The fields of each world-bbox fallback warning that
-    ``fetch_aoi_bbox`` logged."""
-    return [
-        {k: v for k, v in r.items() if k not in ("event", "log_level")}
-        for r in logged(
-            records,
-            "warning",
-            "AOI bbox lookup fell back to the world bbox.",
-        )
-    ]
+_BBOX_FALLBACK = "AOI bbox lookup fell back to the world bbox."
 
 
 # ---------------------------------------------------------------------------
@@ -226,8 +216,14 @@ async def test_fetch_bbox_for_mirrored_custom_area(auth_override, client):
 @pytest.mark.asyncio
 async def test_fetch_bbox_missing_row_returns_world(captured_logs):
     assert await fetch_aoi_bbox("gadm", "NOPE") == [-180.0, -90.0, 180.0, 90.0]
-    assert _bbox_fallbacks(captured_logs) == [
-        {"source": "gadm", "src_id": "NOPE", "reason": "no_row"}
+    assert logged(captured_logs, "warning") == [
+        {
+            "event": _BBOX_FALLBACK,
+            "log_level": "warning",
+            "source": "gadm",
+            "src_id": "NOPE",
+            "reason": "no_row",
+        }
     ]
 
 
@@ -244,16 +240,28 @@ async def test_fetch_bbox_null_bbox_returns_world(captured_logs):
         90.0,
     ]
     # The row exists, so the reason separates this case from a missing row.
-    assert _bbox_fallbacks(captured_logs) == [
-        {"source": "landmark", "src_id": "L1", "reason": "null_bbox"}
+    assert logged(captured_logs, "warning") == [
+        {
+            "event": _BBOX_FALLBACK,
+            "log_level": "warning",
+            "source": "landmark",
+            "src_id": "L1",
+            "reason": "null_bbox",
+        }
     ]
 
 
 @pytest.mark.asyncio
 async def test_fetch_bbox_unknown_source_returns_world(captured_logs):
     assert await fetch_aoi_bbox("nope", "1") == [-180.0, -90.0, 180.0, 90.0]
-    assert _bbox_fallbacks(captured_logs) == [
-        {"source": "nope", "src_id": "1", "reason": "invalid_source"}
+    assert logged(captured_logs, "warning") == [
+        {
+            "event": _BBOX_FALLBACK,
+            "log_level": "warning",
+            "source": "nope",
+            "src_id": "1",
+            "reason": "invalid_source",
+        }
     ]
 
 
@@ -265,7 +273,7 @@ async def test_fetch_bbox_logs_nothing_when_the_bbox_is_found(captured_logs):
     )
 
     assert await fetch_aoi_bbox("wdpa", "777") == [1.0, 2.0, 3.0, 4.0]
-    assert _bbox_fallbacks(captured_logs) == []
+    assert logged(captured_logs, "warning") == []
 
 
 # ---------------------------------------------------------------------------
