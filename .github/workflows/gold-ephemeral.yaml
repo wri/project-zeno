@@ -10,7 +10,11 @@ name: GOLD on ephemeral environment
 # draft; and by hand for the head of any branch, PR or not:
 #
 #   gh workflow run gold-ephemeral.yaml --ref <branch> \
-#     [-f trials=1] [-f ids="1-030 1-136"] [-f workers=15] [-f keep_env=true]
+#     [-f trials=1] [-f ids="1-030 1-136"] [-f workers=15] [-f keep_env=true] \
+#     [-f ff=<agent profile>]
+#
+# Only a manual run takes an agent profile; every other trigger runs the default
+# profile.
 #
 # Concurrent cases default to the GOLD_WORKERS repository variable, else 10;
 # `gh variable set GOLD_WORKERS --body 15` changes it for every trigger.
@@ -50,6 +54,11 @@ on:
         required: false
         default: false
         type: boolean
+      ff:
+        description: Agent profile (feature flag) to run every case with (default profile when empty)
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -151,6 +160,7 @@ jobs:
       TRIALS: ${{ inputs.trials || 3 }}
       WORKERS: ${{ inputs.workers || vars.GOLD_WORKERS || 10 }}
       IDS: ${{ inputs.ids }}
+      FF: ${{ inputs.ff }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -177,11 +187,16 @@ jobs:
           for id in ${IDS//,/ }; do
             id_args+=(--id "$id")
           done
+          ff_args=()
+          if [ -n "$FF" ]; then
+            ff_args=(--ff "$FF")
+          fi
           uv run gold run \
             --env ephemeral \
             --api-base-url "$API_BASE_URL" \
             --trials "$TRIALS" \
             "${id_args[@]}" \
+            "${ff_args[@]}" \
             --workers "$WORKERS" \
             --build "$SHA" \
             --results-dir ci-results \
@@ -196,6 +211,10 @@ jobs:
             --log gold.log \
             --threshold "$GOLD_PASS_THRESHOLD" \
             --details-url "$RUN_URL"
+          if [ -n "$FF" ]; then
+            { printf 'Agent profile: `%s`\n\n' "$FF"; cat summary.md; } > summary.tmp
+            mv summary.tmp summary.md
+          fi
           cat summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Render HTML report
