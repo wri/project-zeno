@@ -62,6 +62,7 @@ from src.api.services.analysis_templates.models import (
     AlertsWidgetSpec,
     AnalysisTemplate,
     ChartWidgetSpec,
+    FireAlertsWidgetSpec,
     ImageryWidgetSpec,
     LayerWidgetSpec,
     NaturalForestLossWidgetSpec,
@@ -89,6 +90,7 @@ from src.api.services.dashboard_alerts import (
 from src.api.services.dashboard_aoi import dashboard_aoi
 from src.api.services.fire_alerts_list import (
     AnalyticsFireAlertsLatestDate,
+    FireAlertsList,
     FireAlertsListService,
 )
 from src.api.services.widget_configs import (
@@ -186,8 +188,10 @@ class _SharedPulls(DataSourceHandler):
 class BuildContext:
     """What every widget builder reads. ``aoi`` is the dashboard's first
     AOI as a reference dict; a builder must copy it before use. ``handler``
-    is the build's analytics handler, shared by all its builders, and
-    ``latest_alerts`` reads the integrated alerts' latest date."""
+    is the build's analytics handler, shared by all its builders;
+    ``latest_alerts`` and ``latest_fire_alerts`` read the newest date of
+    the integrated and the fire alerts data. ``today`` is the build's
+    day."""
 
     aoi: dict
     start: date
@@ -195,6 +199,8 @@ class BuildContext:
     language: str
     handler: DataSourceHandler
     latest_alerts: LatestAlertDateSource
+    latest_fire_alerts: LatestAlertDateSource
+    today: date
 
 
 @dataclass
@@ -619,6 +625,73 @@ async def _build_alerts(
     )
 
 
+async def _fire_alerts_fact(
+    fires: FireAlertsList, context: BuildContext
+) -> str:
+    """The fire alert detections of the period, without the area's name:
+    the section's description does not name it."""
+    values = {
+        "start_date": fires.start_date.isoformat(),
+        "end_date": fires.end_date.isoformat(),
+    }
+    days_with_fires = [row for row in fires.rows if row.total]
+    if not days_with_fires:
+        return await t(
+            "analysis_template.fire_alerts.none", context.language, **values
+        )
+    return await t(
+        "analysis_template.fire_alerts.period",
+        context.language,
+        count=sum(row.total for row in days_with_fires),
+        days=len(days_with_fires),
+        **values,
+    )
+
+
+async def _build_fire_alerts(
+    spec: FireAlertsWidgetSpec, context: BuildContext
+) -> BuiltWidget:
+    """The live fire alerts list and its map: the area, the period length
+    and the fire alerts layer. The frontend fetches the rows, so none are
+    stored; the one pull here gives the period's detections as a fact."""
+    record = _dataset_record(spec.dataset_id)
+    try:
+        fires = await FireAlertsListService(
+            context.handler, context.latest_fire_alerts
+        ).list(context.aoi, context.start, context.end, today=context.today)
+    except (UnsupportedAreaError, InvalidWindowError) as error:
+        raise WidgetFailedError(str(error)) from error
+    except AlertsUnavailableError as error:
+        raise WidgetFailedError(
+            f"Could not get {record['dataset_name']} data for "
+            f"'{context.aoi['name']}': {error}"
+        ) from error
+    start, end = fires.start_date.isoformat(), fires.end_date.isoformat()
+    return BuiltWidget(
+        widget=SectionWidget(
+            widget_type="alerts",
+            config={
+                "alerts": {
+                    "aoi": {
+                        key: context.aoi[key]
+                        for key in ("source", "src_id", "subtype", "name")
+                    },
+                    # The length of the template's period, which the chart
+                    # shares, both ends counted.
+                    "days": (context.end - context.start).days + 1,
+                },
+                "dataset": _layer_snapshot(spec.dataset_id, None, start, end),
+            },
+        ),
+        summary=(
+            f"fire alerts list and map: {record['dataset_name']}, low, "
+            f"nominal and high confidence, {start} to {end}"
+        ),
+        facts=[await _fire_alerts_fact(fires, context)],
+        period=(start, end),
+    )
+
+
 _IMAGERY_PROVIDER = Sentinel2ImageryProvider()
 
 
@@ -676,6 +749,7 @@ _BUILDERS: dict[str, Callable[..., Awaitable[BuiltWidget]]] = {
     "imagery": _build_imagery,
     "natural_forest_loss": _build_natural_forest_loss,
     "alerts": _build_alerts,
+    "fire_alerts": _build_fire_alerts,
     "text": _build_text,
 }
 
@@ -712,7 +786,7 @@ async def read_period_end(
     today: date,
     handler: DataSourceHandler,
     latest_alerts: LatestAlertDateSource,
-    base_url: str,
+    latest_fire_alerts: LatestAlertDateSource,
 ) -> date:
     """Read the day a template's period ends on. When a dataset's latest
     date cannot be read, the build goes on with a day counted from today."""
@@ -725,7 +799,7 @@ async def read_period_end(
         )
     if period_end == "latest_fire_alert":
         return await FireAlertsListService(
-            handler, AnalyticsFireAlertsLatestDate(base_url)
+            handler, latest_fire_alerts
         ).read_last_complete_day(today)
     return today
 
@@ -753,8 +827,13 @@ async def apply_template(
     analytics = AnalyticsHandler()
     handler = _SharedPulls(analytics)
     latest_alerts = AnalyticsAlertsSource(analytics, analytics.BASE_URL)
+    latest_fire_alerts = AnalyticsFireAlertsLatestDate(analytics.BASE_URL)
     period_end = await read_period_end(
-        template.period_end, today, handler, latest_alerts, analytics.BASE_URL
+        template.period_end,
+        today,
+        handler,
+        latest_alerts,
+        latest_fire_alerts,
     )
     start, end = args.period(period_end)
     context = BuildContext(
@@ -764,6 +843,8 @@ async def apply_template(
         language=language or DEFAULT_LANGUAGE,
         handler=handler,
         latest_alerts=latest_alerts,
+        latest_fire_alerts=latest_fire_alerts,
+        today=today,
     )
     logger.info(
         "analysis_template_build_started",

@@ -15,6 +15,7 @@ from src.agent.datasets.handlers.analytics_handler import (
     INTEGRATED_ALERTS_LAND_FILTERS,
     TREE_COVER_LOSS_BY_DRIVER_ID,
     TREE_COVER_LOSS_ID,
+    VIIRS_FIRE_ALERTS_ID,
 )
 from src.agent.datasets.handlers.base import DataPullResult
 from src.agent.i18n import MESSAGES
@@ -47,6 +48,7 @@ from src.api.user_profile_configs.languages import LANGUAGES
 from src.shared.imagery_recipe import decode_recipe
 from tests.conftest import logged
 from tests.unit.api.analysis_templates.test_text import _FakeModel
+from tests.unit.api.analysis_templates.viirs_catalog import viirs_in_catalog
 from tests.unit.api.services.test_alerts_list import FakeHandler, FakeLatest
 from tests.unit.api.services.test_chart_generators import (
     ALL_LOSS_DATA,
@@ -1448,3 +1450,68 @@ async def test_forest_loss_drivers_with_no_loss_drops_the_pie():
     assert mocks.text.await_args.kwargs["facts"] == [
         "No tree cover loss was recorded in Paraná from 2001 to 2025."
     ]
+
+
+FIRES = get_template("fires-nrt-monitoring")
+FIRE_ROWS = {
+    "alert_date": ["2026-09-20", "2026-09-20", "2026-09-18"],
+    "alert_confidence": ["nominal", "high", "low"],
+    "alert_count": [4, 1, 2],
+}
+
+
+async def _apply_fires(**kwargs):
+    mocks, stack = _patches(
+        pull=_pull(data=FIRE_ROWS), written=("section-1", ["w1", "w2", "w3"])
+    )
+    stack.append(
+        patch.object(
+            builder.AnalyticsFireAlertsLatestDate,
+            "latest_alert_date",
+            # The newest day, still filling up: the period ends the day
+            # before.
+            AsyncMock(return_value=date(2026, 9, 22)),
+        )
+    )
+    with viirs_in_catalog():
+        result = await _apply(stack, template=FIRES, **kwargs)
+    return mocks, result
+
+
+@pytest.mark.asyncio
+async def test_fires_builds_a_chart_the_fire_alerts_list_and_imagery():
+    mocks, result = await _apply_fires()
+
+    assert result.warnings == []
+    chart, alerts, imagery = mocks.write.await_args.kwargs["widgets"]
+    assert chart.widget_type == "insight"
+    days = chart.insight.charts[0].chart_data
+    assert [day["alert_date"] for day in (days[0], days[-1])] == [
+        "2026-09-08",
+        "2026-09-21",
+    ]
+    assert alerts.widget_type == "alerts"
+    assert alerts.config["dataset"]["dataset_id"] == VIIRS_FIRE_ALERTS_ID
+    assert alerts.config["alerts"] == {
+        "aoi": {
+            "source": "gadm",
+            "src_id": "BRA.16_1",
+            "subtype": "state-province",
+            "name": "Paraná",
+        },
+        "days": 14,
+    }
+    assert imagery.widget_type == "map"
+    record = mocks.write.await_args.kwargs["template"]
+    assert (record["start_date"], record["end_date"]) == (
+        "2026-09-08",
+        "2026-09-21",
+    )
+
+
+@pytest.mark.asyncio
+async def test_fires_text_gets_the_detections_of_the_period():
+    mocks, _ = await _apply_fires()
+
+    facts = mocks.text.await_args.kwargs["facts"]
+    assert any("7 fire alert detections" in fact for fact in facts), facts

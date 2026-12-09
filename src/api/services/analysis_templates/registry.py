@@ -10,12 +10,14 @@ from src.agent.datasets.handlers.analytics_handler import (
     NATURAL_FOREST_DEFAULT_CANOPY_COVER,
     TREE_COVER_LOSS_BY_DRIVER_ID,
     TREE_COVER_LOSS_ID,
+    VIIRS_FIRE_ALERTS_ID,
 )
 from src.api.services.analysis_templates.models import (
     AlertsWidgetSpec,
     AnalysisTemplate,
     ChartFact,
     ChartWidgetSpec,
+    FireAlertsWidgetSpec,
     ImageryWidgetSpec,
     LayerWidgetSpec,
     NaturalForestLossWidgetSpec,
@@ -36,6 +38,18 @@ class NrtMonitoringArgs(TemplateArgs):
 
     def period(self, end: date) -> tuple[date, date]:
         return end - timedelta(days=NRT_MONITORING_DAYS - 1), end
+
+
+# The fires monitoring period in days, both ends counted.
+FIRES_NRT_MONITORING_DAYS = 14
+
+
+class FiresNrtMonitoringArgs(TemplateArgs):
+    """No arguments: the section always covers the 14 days to the last
+    complete day of the fire alerts data."""
+
+    def period(self, end: date) -> tuple[date, date]:
+        return end - timedelta(days=FIRES_NRT_MONITORING_DAYS - 1), end
 
 
 class Post2020ForestLossArgs(TemplateArgs):
@@ -68,6 +82,17 @@ NRT_MONITORING_RULES = (
     "date from the facts. Do not compute new figures. Then say that the "
     "alerts show possible disturbance, not confirmed deforestation. End "
     "with: Pick a period to see the list and the map for the same dates."
+)
+
+
+FIRES_NRT_MONITORING_RULES = (
+    "two or three sentences of plain prose, no markup. Do not name the "
+    "area. First give the fact on the fire alerts of the period: the "
+    "number of detections, the days with detections and the dates, or that "
+    "none were detected. Say detections, never fires burned or burned area. "
+    "Take every figure and every date from the facts. Do not compute new "
+    "figures. Then say that each detection is a heat anomaly seen by the "
+    "VIIRS satellite sensor and that low confidence detections can be false."
 )
 
 
@@ -115,6 +140,25 @@ TEMPLATES: tuple[AnalysisTemplate, ...] = (
         widgets=(
             ChartWidgetSpec(dataset_id=INTEGRATED_ALERTS_ID),
             AlertsWidgetSpec(),
+            ImageryWidgetSpec(),
+        ),
+    ),
+    AnalysisTemplate(
+        name="fires-nrt-monitoring",
+        label_key="analysis_template.fires_nrt_monitoring.label",
+        purpose="Show recent fire detections in the area, day by day.",
+        description_rules=FIRES_NRT_MONITORING_RULES,
+        fallback_title_key="analysis_template.fires_nrt_monitoring.title",
+        fallback_description_key=(
+            "analysis_template.fires_nrt_monitoring.description"
+        ),
+        args_model=FiresNrtMonitoringArgs,
+        period_end="latest_fire_alert",
+        # The fire alerts widget's map is the fire alerts layer, so there is
+        # no separate layer widget. The chart and the list share one period.
+        widgets=(
+            ChartWidgetSpec(dataset_id=VIIRS_FIRE_ALERTS_ID),
+            FireAlertsWidgetSpec(),
             ImageryWidgetSpec(),
         ),
     ),
