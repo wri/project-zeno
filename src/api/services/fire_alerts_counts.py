@@ -12,22 +12,30 @@ FIRE_ALERT_COLUMNS = ("alert_date", "alert_confidence", "alert_count")
 
 
 def count_fire_alerts_by_day(
-    data: Optional[dict], start: date, end: date
+    data: Optional[dict | list[dict]], start: date, end: date
 ) -> pd.DataFrame:
     """Count fire alerts per day and confidence level, one row for every
-    day from ``start`` to ``end``, newest first. Raises
+    day from ``start`` to ``end``, newest first. ``data`` is the analytics
+    result's columns or a list of its rows. Raises
     ``UnexpectedAlertsDataError`` for a result it cannot read."""
     days = pd.date_range(start, end, freq="D")[::-1].date
-    if not data or not any(data.values()):
+    try:
+        alerts = pd.DataFrame(data)
+    except (TypeError, ValueError) as error:
+        raise UnexpectedAlertsDataError(
+            f"Unexpected fire alerts result: {error}"
+        ) from error
+    if alerts.empty:
         alerts = pd.DataFrame(columns=list(FIRE_ALERT_COLUMNS))
     else:
-        if missing := [n for n in FIRE_ALERT_COLUMNS if n not in data]:
+        if missing := [n for n in FIRE_ALERT_COLUMNS if n not in alerts]:
             raise UnexpectedAlertsDataError(
                 f"The fire alerts result has no {', '.join(missing)} column."
             )
         try:
-            alerts = pd.DataFrame({n: data[n] for n in FIRE_ALERT_COLUMNS})
-            alerts["alert_date"] = pd.to_datetime(alerts["alert_date"]).dt.date
+            alerts["alert_date"] = pd.to_datetime(
+                alerts["alert_date"], format="ISO8601"
+            ).dt.date
             alerts["alert_count"] = pd.to_numeric(alerts["alert_count"])
         except (TypeError, ValueError) as error:
             raise UnexpectedAlertsDataError(

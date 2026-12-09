@@ -12,6 +12,7 @@ from src.api.services.charts.fire_alerts import (
     FireAlertsChartGenerator,
 )
 from src.api.services.charts.views import get_view, view_for_title
+from src.api.services.dashboard_alerts import UnexpectedAlertsDataError
 
 
 def _fires(*days: tuple[str, str, int]) -> list[dict]:
@@ -76,8 +77,23 @@ def test_every_day_of_the_period_is_zero_without_fires():
     ]
 
 
+def test_days_between_fires_are_zero_without_a_period():
+    (chart,) = FireAlertsChartGenerator().generate(
+        _fires(("2026-12-07", "high", 3), ("2026-12-05", "low", 2))
+    )
+
+    zero = {HIGH_SERIES: 0, NOMINAL_SERIES: 0, LOW_SERIES: 0}
+    assert chart.chart_data == [
+        {"alert_date": "2026-12-05", **zero, LOW_SERIES: 2},
+        {"alert_date": "2026-12-06", **zero},
+        {"alert_date": "2026-12-07", **zero, HIGH_SERIES: 3},
+    ]
+
+
 def test_an_unknown_confidence_level_raises():
-    with pytest.raises(ValueError, match="Unknown fire alert confidence"):
+    with pytest.raises(
+        UnexpectedAlertsDataError, match="Unknown fire alert confidence"
+    ):
         FireAlertsChartGenerator().generate(
             _fires(("2026-12-06", "highest", 1))
         )

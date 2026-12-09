@@ -1,11 +1,14 @@
 """VIIRS fire alerts chart generator."""
 
-from datetime import date, timedelta
+from datetime import date
 from typing import List, Optional
+
+import pandas as pd
 
 from src.agent.datasets.handlers.analytics_handler import VIIRS_FIRE_ALERTS_ID
 from src.agent.subagents.analyst.charts import InsightChart
 from src.api.services.charts.base import ChartGenerator
+from src.api.services.fire_alerts_counts import count_fire_alerts_by_day
 
 LOW_SERIES = "charts.label.low_confidence"
 NOMINAL_SERIES = "charts.label.nominal_confidence"
@@ -30,10 +33,11 @@ class FireAlertsChartGenerator(ChartGenerator):
     """VIIRS fire alerts: detections per day as a stacked bar, one segment
     per confidence level, high on the axis.
 
-    Every day of the period (``for_period``) gets a row, and a day without
-    detections is 0 in every level. Unlike integrated alerts, whose quiet
-    days are gaps, a day without fires is itself a count: the sensor passes
-    every area daily, and the story asks for zero per day.
+    Every day of the period (``for_period``), or without one every day from
+    the first fire to the last, gets a row, and a day without detections is
+    0 in every level. Unlike integrated alerts, whose quiet days are gaps, a
+    day without fires is itself a count: the sensor passes every area daily,
+    and the story asks for zero per day.
     """
 
     dataset_id = VIIRS_FIRE_ALERTS_ID
@@ -48,20 +52,8 @@ class FireAlertsChartGenerator(ChartGenerator):
         )
 
     def generate(self, rows: List[dict]) -> List[InsightChart]:
-        counts: dict[str, dict[str, int]] = {}
-        for row in rows:
-            level = row.get("alert_confidence")
-            if level not in LEVEL_SERIES:
-                raise ValueError(f"Unknown fire alert confidence: {level!r}")
-            day = str(row.get("alert_date", ""))[:10]
-            levels = counts.setdefault(day, dict.fromkeys(SERIES_COLORS, 0))
-            levels[LEVEL_SERIES[level]] += int(row.get("alert_count") or 0)
-
-        if self._period is not None:
-            start, end = self._period
-            for offset in range((end - start).days + 1):
-                day = (start + timedelta(days=offset)).isoformat()
-                counts.setdefault(day, dict.fromkeys(SERIES_COLORS, 0))
+        period = self._period or _span_of(rows)
+        chart_data = [] if period is None else _daily_series(rows, *period)
         return [
             InsightChart(
                 position=0,
@@ -72,9 +64,27 @@ class FireAlertsChartGenerator(ChartGenerator):
                 y_axis="alert_count",
                 series_fields=list(SERIES_COLORS),
                 color_map=dict(SERIES_COLORS),
-                chart_data=[
-                    {"alert_date": day, **counts[day]}
-                    for day in sorted(counts)
-                ],
+                chart_data=chart_data,
             )
         ]
+
+
+def _span_of(rows: List[dict]) -> Optional[tuple[date, date]]:
+    """Return the first and last day of the rows; None without rows."""
+    if not rows:
+        return None
+    days = pd.to_datetime(
+        pd.Series([row.get("alert_date") for row in rows]), format="ISO8601"
+    )
+    return days.min().date(), days.max().date()
+
+
+def _daily_series(rows: List[dict], start: date, end: date) -> List[dict]:
+    """Build one bar per day, oldest first, with a count per series."""
+    counts = (
+        count_fire_alerts_by_day(rows, start, end)
+        .sort_index()
+        .rename(columns=LEVEL_SERIES)[list(SERIES_COLORS)]
+    )
+    counts.index = [day.isoformat() for day in counts.index]
+    return counts.rename_axis("alert_date").reset_index().to_dict("records")
