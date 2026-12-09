@@ -54,9 +54,9 @@ async def test_custom_area_name_success(client, auth_override):
     mock_response.name = "Equatorial Coast"
 
     with patch(
-        "src.api.routers.custom_areas.resilient_structured_output"
+        "src.api.routers.custom_areas.resilient_output"
     ) as mock_structured:
-        # Mock the chained call: resilient_structured_output(schema).ainvoke()
+        # Mock the chained call: resilient_output(schema).ainvoke()
         mock_structured_output = AsyncMock()
         mock_structured_output.ainvoke = AsyncMock(return_value=mock_response)
         mock_structured.return_value = mock_structured_output
@@ -132,9 +132,9 @@ async def test_custom_area_name_with_realistic_geometry(client, auth_override):
     mock_response.name = "Equatorial Coast"
 
     with patch(
-        "src.api.routers.custom_areas.resilient_structured_output"
+        "src.api.routers.custom_areas.resilient_output"
     ) as mock_structured:
-        # Mock the chained call: resilient_structured_output(schema).ainvoke()
+        # Mock the chained call: resilient_output(schema).ainvoke()
         mock_structured_output = AsyncMock()
         mock_structured_output.ainvoke = AsyncMock(return_value=mock_response)
         mock_structured.return_value = mock_structured_output
@@ -160,10 +160,8 @@ async def test_generate_thread_name():
     mock_response = AsyncMock()
     mock_response.name = "Brazil Deforestation Analysis"
 
-    with patch(
-        "src.api.services.chat.resilient_structured_output"
-    ) as mock_structured:
-        # Mock the chained call: resilient_structured_output(schema).ainvoke()
+    with patch("src.api.services.chat.resilient_output") as mock_structured:
+        # Mock the chained call: resilient_output(schema).ainvoke()
         mock_structured_output = AsyncMock()
         mock_structured_output.ainvoke = AsyncMock(return_value=mock_response)
         mock_structured.return_value = mock_structured_output

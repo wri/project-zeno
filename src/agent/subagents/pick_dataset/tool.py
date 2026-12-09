@@ -27,7 +27,7 @@ from src.agent.language import (
     language_name,
     resolve_language,
 )
-from src.agent.llms import resilient_structured_output
+from src.agent.llms import resilient_output
 from src.agent.subagents.pick_dataset.prompts import DATASET_SELECTOR_PROMPT
 from src.agent.subagents.pick_dataset.schema import (
     DatasetOption,
@@ -342,8 +342,7 @@ async def _select_with_llm(
 
     logger.debug("Invoking dataset selection chain...")
     dataset_selection_chain = (
-        DATASET_SELECTION_PROMPT
-        | resilient_structured_output(DatasetSelectionResponse)
+        DATASET_SELECTION_PROMPT | resilient_output(DatasetSelectionResponse)
     ).with_config(run_name="select_dataset")
 
     selection_hints = _format_selection_hints(candidate_datasets)

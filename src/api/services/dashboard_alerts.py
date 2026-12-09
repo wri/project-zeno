@@ -14,8 +14,8 @@ import httpx
 import pandas as pd
 
 from src.agent.datasets.handlers.analytics_handler import (
-    ADMIN_SUBTYPES,
     ANALYTICS_ADMIN_SUBTYPES,
+    ANALYTICS_AOI_SUBTYPES,
     INTEGRATED_ALERTS_ID,
     analytics_api_headers,
 )
@@ -30,8 +30,8 @@ SATURDAY = 5
 DEFAULT_PERIOD_DAYS = 7
 LATEST_ALERT_DATE_PATH = "/v0/land_change/integrated_alerts/latest"
 LATEST_ALERT_DATE_TIMEOUT_SECONDS = 10.0
-# At most this many single-area pulls (custom areas and GADM levels 3 to 5)
-# at once, so one dashboards page cannot flood the analytics API.
+# At most this many single-area pulls (every area but GADM levels 0 to 2) at
+# once, so one dashboards page cannot flood the analytics API.
 SINGLE_AREA_CONCURRENCY = 8
 # The longest wait for single-area pulls: enough for a result the analytics
 # API already holds (its saved-area check takes up to about 6 s); slower areas
@@ -131,22 +131,15 @@ def period_ending(end: date) -> tuple[date, date]:
     return end - timedelta(days=DEFAULT_PERIOD_DAYS - 1), end
 
 
-def is_custom_area(aoi: dict) -> bool:
-    return aoi["subtype"] == "custom-area"
-
-
 def supports_alerts(aoi: dict) -> bool:
-    return is_custom_area(aoi) or (
-        aoi["source"] == "gadm" and aoi["subtype"] in ADMIN_SUBTYPES
-    )
+    """Whether the analytics API takes the area, as for the alerts list."""
+    return aoi["subtype"] in ANALYTICS_AOI_SUBTYPES
 
 
 def has_precomputed_alerts(aoi: dict) -> bool:
     """Whether the analytics API reads the area's alerts from precomputed
     results, which it serves for many areas in one request."""
-    return (
-        aoi["source"] == "gadm" and aoi["subtype"] in ANALYTICS_ADMIN_SUBTYPES
-    )
+    return aoi["subtype"] in ANALYTICS_ADMIN_SUBTYPES
 
 
 def distinct_aois(aois: Iterable[dict]) -> list[dict]:
@@ -220,7 +213,7 @@ class DashboardAlertsService:
         """Precomputed areas in one request, every other area in its own.
 
         The analytics API refuses a whole request for one unsaved custom
-        area, and computes custom areas and GADM levels 3 to 5 on the fly,
+        area, and may compute any area but GADM levels 0 to 2 on the fly,
         never mixed with precomputed levels. So one unsaved, deleted or slow
         area must not fail or hold up the others.
         """

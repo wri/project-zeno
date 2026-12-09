@@ -88,3 +88,14 @@ async def test_list_active_gives_each_area_its_own_id_and_type(aoi, aoi_type):
 
     assert subscription.aoi_type == aoi_type
     assert subscription.aoi_id == aoi["src_id"]
+
+
+async def test_list_active_reads_an_upper_case_gadm_source_as_admin():
+    await _create_user("repo-upper-gadm")
+    await _dashboard_with_channels(
+        "repo-upper-gadm", {EMAIL}, aoi={**PARANA, "source": "GADM"}
+    )
+
+    (subscription,) = await PostgresSubscriptionRepository().list_active()
+
+    assert subscription.aoi_type == AoiType.ADMIN
