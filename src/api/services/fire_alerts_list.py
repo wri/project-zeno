@@ -10,7 +10,6 @@ from datetime import date, timedelta
 from typing import Optional
 
 import httpx
-import pandas as pd
 
 from src.agent.datasets.handlers.analytics_handler import (
     ANALYTICS_ADMIN_SUBTYPES,
@@ -24,15 +23,13 @@ from src.api.services.alerts_list import (
 )
 from src.api.services.dashboard_alerts import (
     AlertsUnavailableError,
-    UnexpectedAlertsDataError,
     read_latest_alert_date,
 )
+from src.api.services.fire_alerts_counts import count_fire_alerts_by_day
 from src.shared.logging_config import get_logger
 
 logger = get_logger(__name__)
 
-FIRE_ALERT_CONFIDENCES = ("low", "nominal", "high")
-FIRE_ALERT_COLUMNS = ("alert_date", "alert_confidence", "alert_count")
 # The analytics API counts fires in GADM levels 0 to 2 from precomputed
 # results, and in custom areas from their geometry.
 FIRE_ALERTS_SUBTYPES = (*ANALYTICS_ADMIN_SUBTYPES, "custom-area")
@@ -68,46 +65,6 @@ class FireAlertsList:
     end_date: date
     # Every day of the period, newest first.
     rows: list[FireAlertsDay]
-
-
-def count_fire_alerts_by_day(
-    data: Optional[dict], start: date, end: date
-) -> pd.DataFrame:
-    """Count fire alerts per day and confidence level, one row for every
-    day from ``start`` to ``end``, newest first. Raises
-    ``UnexpectedAlertsDataError`` for a result it cannot read."""
-    days = pd.date_range(start, end, freq="D")[::-1].date
-    if not data or not any(data.values()):
-        alerts = pd.DataFrame(columns=list(FIRE_ALERT_COLUMNS))
-    else:
-        if missing := [n for n in FIRE_ALERT_COLUMNS if n not in data]:
-            raise UnexpectedAlertsDataError(
-                f"The fire alerts result has no {', '.join(missing)} column."
-            )
-        try:
-            alerts = pd.DataFrame({n: data[n] for n in FIRE_ALERT_COLUMNS})
-            alerts["alert_date"] = pd.to_datetime(alerts["alert_date"]).dt.date
-            alerts["alert_count"] = pd.to_numeric(alerts["alert_count"])
-        except (TypeError, ValueError) as error:
-            raise UnexpectedAlertsDataError(
-                f"Unexpected fire alerts result: {error}"
-            ) from error
-        known = set(FIRE_ALERT_CONFIDENCES)
-        if unknown := set(alerts["alert_confidence"]) - known:
-            raise UnexpectedAlertsDataError(
-                f"Unknown fire alert confidence: {unknown}"
-            )
-    counts = alerts.pivot_table(
-        index="alert_date",
-        columns="alert_confidence",
-        values="alert_count",
-        aggfunc="sum",
-    )
-    return (
-        counts.reindex(index=days, columns=list(FIRE_ALERT_CONFIDENCES))
-        .fillna(0)
-        .astype(int)
-    )
 
 
 class FireAlertsListService:
