@@ -1340,6 +1340,75 @@ class AlertsListResponse(BaseModel):
     )
 
 
+class FireAlertsListRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: str = Field(
+        min_length=1,
+        max_length=64,
+        description="Data source of the area, `gadm` or `custom`.",
+    )
+    src_id: str = Field(
+        min_length=1,
+        max_length=128,
+        description="Source-specific id of the area, e.g. `BRA.16.137_2`.",
+    )
+    subtype: str = Field(
+        min_length=1,
+        max_length=64,
+        description=(
+            "Area subtype: `country`, `state-province`, `district-county` "
+            "or `custom-area`."
+        ),
+    )
+    start_date: Optional[date] = Field(
+        default=None,
+        description=(
+            "Defaults to 13 days before the end date; an earlier date than "
+            "the data keeps (365 days) is raised to its first day."
+        ),
+    )
+    end_date: Optional[date] = Field(
+        default=None,
+        description=(
+            "Defaults to the last complete day in the data; a later date is "
+            "lowered to it."
+        ),
+    )
+
+
+class FireAlertsDayResponse(BaseModel):
+    alert_date: date
+    low: int = Field(description="Low confidence fire alerts.")
+    nominal: int = Field(description="Nominal confidence fire alerts.")
+    high: int = Field(description="High confidence fire alerts.")
+    total: int = Field(description="Fire alerts of every confidence.")
+
+
+class FireAlertsListResponse(BaseModel):
+    data_to: Optional[date] = Field(
+        description=(
+            "The area's latest day with fire alerts in the period; null "
+            "when there is none."
+        )
+    )
+    latest_alert_date: Optional[date] = Field(
+        description=(
+            "The last complete day in the data, which the default period "
+            "ends on. The newest day is left out while it is still filling "
+            "up. Null when it could not be read."
+        )
+    )
+    start_date: date
+    end_date: date
+    rows: List[FireAlertsDayResponse] = Field(
+        description=(
+            "Every day of the period, newest first; a day without fire "
+            "alerts has zero counts."
+        )
+    )
+
+
 class DatasetPaletteCategoryResponse(BaseModel):
     slug: str
     label_en: str
