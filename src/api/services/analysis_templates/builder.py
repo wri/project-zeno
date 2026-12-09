@@ -87,6 +87,10 @@ from src.api.services.dashboard_alerts import (
     AnalyticsAlertsSource,
 )
 from src.api.services.dashboard_aoi import dashboard_aoi
+from src.api.services.fire_alerts_list import (
+    AnalyticsFireAlertsLatestDate,
+    FireAlertsListService,
+)
 from src.api.services.widget_configs import (
     dataset_config,
     imagery_config,
@@ -703,6 +707,29 @@ async def _run_builder(spec, context: BuildContext):
     return built
 
 
+async def read_period_end(
+    period_end: str,
+    today: date,
+    handler: DataSourceHandler,
+    latest_alerts: LatestAlertDateSource,
+    base_url: str,
+) -> date:
+    """Read the day a template's period ends on. When a dataset's latest
+    date cannot be read, the build goes on with a day counted from today."""
+    if period_end == "latest_alert":
+        return (
+            await AlertsListService(
+                handler, latest_alerts
+            ).resolve_latest_alert_date(today)
+            or today
+        )
+    if period_end == "latest_fire_alert":
+        return await FireAlertsListService(
+            handler, AnalyticsFireAlertsLatestDate(base_url)
+        ).read_last_complete_day(today)
+    return today
+
+
 async def apply_template(
     dashboard: DashboardOrm,
     template: AnalysisTemplate,
@@ -726,15 +753,9 @@ async def apply_template(
     analytics = AnalyticsHandler()
     handler = _SharedPulls(analytics)
     latest_alerts = AnalyticsAlertsSource(analytics, analytics.BASE_URL)
-    period_end = today
-    if template.period_end == "latest_alert":
-        # Today when the date cannot be read: the build goes on.
-        period_end = (
-            await AlertsListService(
-                handler, latest_alerts
-            ).resolve_latest_alert_date(today)
-            or today
-        )
+    period_end = await read_period_end(
+        template.period_end, today, handler, latest_alerts, analytics.BASE_URL
+    )
     start, end = args.period(period_end)
     context = BuildContext(
         aoi=aoi,

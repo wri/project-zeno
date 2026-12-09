@@ -132,6 +132,13 @@ class FireAlertsListService:
             return None
         return min(newest, today)
 
+    async def read_last_complete_day(self, today: date) -> date:
+        """Read the last complete day in the data: the day before the
+        newest, which is still filling up. The day before today when the
+        newest day cannot be read."""
+        newest = await self.read_newest_day(today)
+        return (newest or today) - timedelta(days=1)
+
     async def list(
         self,
         aoi: dict,

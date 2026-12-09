@@ -142,11 +142,12 @@ class AnalysisTemplate(BaseModel):
     # Validates the arguments of a request.
     args_model: type[TemplateArgs]
     widgets: tuple[WidgetSpec, ...]
-    # The day the period ends on: today, or the latest integrated alert date
+    # The day the period ends on: today; the latest integrated alert date
     # (today when it cannot be read), the day the alerts list counts back
-    # from. Alerts arrive days after they are detected, so the days before
-    # today are not yet quiet.
-    period_end: Literal["today", "latest_alert"] = "today"
+    # from, since alerts arrive days after they are detected; or the last
+    # complete day of the fire alerts data, whose newest day is still
+    # filling up.
+    period_end: Literal["today", "latest_alert", "latest_fire_alert"] = "today"
 
     def parse_args(self, raw: dict[str, Any] | None) -> TemplateArgs:
         """The validated arguments. Raises ``pydantic.ValidationError``."""

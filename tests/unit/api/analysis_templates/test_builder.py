@@ -374,6 +374,45 @@ async def test_without_a_latest_alert_date_the_period_ends_today():
     )
 
 
+FIRES_PERIOD = NRT.model_copy(
+    update={
+        "period_end": "latest_fire_alert",
+        "widgets": (ImageryWidgetSpec(),),
+    }
+)
+
+
+async def _apply_fires_period(newest):
+    mocks, stack = _patches(written=("section-1", ["w1"]))
+    stack.append(
+        patch.object(
+            builder.AnalyticsFireAlertsLatestDate,
+            "latest_alert_date",
+            AsyncMock(side_effect=newest.latest_alert_date),
+        )
+    )
+    await _apply(stack, template=FIRES_PERIOD)
+    record = mocks.write.await_args.kwargs["template"]
+    return record["start_date"], record["end_date"]
+
+
+@pytest.mark.asyncio
+async def test_a_fire_alerts_period_ends_on_the_last_complete_fire_alerts_day():
+    """The newest day in the fire alerts data is still filling up."""
+    period = await _apply_fires_period(FakeLatest(date(2026, 9, 22)))
+
+    assert period == ("2026-08-23", "2026-09-21")
+
+
+@pytest.mark.asyncio
+async def test_without_a_fire_alerts_date_the_period_ends_yesterday():
+    unreadable = FakeLatest(error=AlertsUnavailableError("timed out"))
+
+    period = await _apply_fires_period(unreadable)
+
+    assert period == ("2026-08-24", "2026-09-22")
+
+
 @pytest.mark.asyncio
 async def test_the_chart_has_a_slot_for_every_day_of_the_period():
     mocks, stack = _patches()
