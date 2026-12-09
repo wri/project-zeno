@@ -6,6 +6,8 @@ docstrings of the tools named here (agent_config.ALL_SPECS); a tool not
 named here keeps its docstring.
 """
 
+from src.shared.imagery_recipe import MAX_AREA_KM2
+
 _DEFAULT_DASHBOARD = (
     "`dashboard_id` defaults to the dashboard in state or on screen. "
     "Only the user's own dashboards can be edited."
@@ -55,8 +57,9 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "need those details to answer."
     ),
     "show_imagery": (
-        "Show Sentinel-2 imagery of the AOI in state (pick_aoi first; "
-        "regional areas up to about 50,000 km²). Global, any date. "
+        "Show Sentinel-2 imagery of the AOI in state (pick_aoi first; its "
+        f"bounding box must be {MAX_AREA_KM2:,} km² or less, else an error). "
+        "Global, any date. "
         "`target_date` (YYYY-MM-DD) centres a search of ±`window_days` "
         "(default 7, max 183); null means about the past two weeks. With "
         "alert data, use the alert period's end_date. The least cloudy "
