@@ -77,9 +77,9 @@ class FireAlertsListService:
         self.handler = handler
         self.latest = latest
 
-    async def read_newest_day(self, today: date) -> Optional[date]:
-        """Read the newest day in the data, at most today. None when it
-        cannot be read."""
+    async def resolve_latest_alert_date(self, today: date) -> Optional[date]:
+        """Resolve the last complete day in the data: the day before the
+        newest, which is still filling up. None when it cannot be read."""
         try:
             newest = await self.latest.latest_alert_date()
         except AlertsUnavailableError as error:
@@ -87,14 +87,7 @@ class FireAlertsListService:
                 "fire_alerts_list_latest_date_unavailable", error=str(error)
             )
             return None
-        return min(newest, today)
-
-    async def read_last_complete_day(self, today: date) -> date:
-        """Read the last complete day in the data: the day before the
-        newest, which is still filling up. The day before today when the
-        newest day cannot be read."""
-        newest = await self.read_newest_day(today)
-        return (newest or today) - timedelta(days=1)
+        return min(newest, today) - timedelta(days=1)
 
     async def list(
         self,
@@ -120,11 +113,11 @@ class FireAlertsListService:
                 f"{aoi.get('subtype')!r} areas. It is available for "
                 "countries, states or provinces, districts and custom areas."
             )
-        newest = await self.read_newest_day(today)
-        last_complete = (newest or today) - timedelta(days=1)
-        first_kept = (newest or today) - timedelta(
-            days=FIRE_ALERTS_KEPT_DAYS - 1
-        )
+        latest = await self.resolve_latest_alert_date(today)
+        last_complete = latest or today - timedelta(days=1)
+        # The data keeps FIRE_ALERTS_KEPT_DAYS days, to the newest day after
+        # the last complete one.
+        first_kept = last_complete - timedelta(days=FIRE_ALERTS_KEPT_DAYS - 2)
         end = min(end or last_complete, last_complete)
         start = max(
             start or end - timedelta(days=FIRE_ALERTS_LIST_DEFAULT_DAYS - 1),
@@ -150,7 +143,7 @@ class FireAlertsListService:
         days_with_alerts = counts.index[counts.sum(axis=1) > 0]
         return FireAlertsList(
             data_to=max(days_with_alerts, default=None),
-            latest_alert_date=last_complete if newest else None,
+            latest_alert_date=latest,
             start_date=start,
             end_date=end,
             rows=[

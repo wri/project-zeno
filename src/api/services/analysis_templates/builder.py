@@ -23,7 +23,7 @@ import asyncio
 import json
 import math
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Optional, Sequence
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
@@ -798,9 +798,10 @@ async def read_period_end(
             or today
         )
     if period_end == "latest_fire_alert":
+        # The day before today: today stands in for the partial newest day.
         return await FireAlertsListService(
             handler, latest_fire_alerts
-        ).read_last_complete_day(today)
+        ).resolve_latest_alert_date(today) or today - timedelta(days=1)
     return today
 
 
