@@ -93,7 +93,7 @@ def curated_run():
         patch.object(analyst_tool, "current_user_id", return_value="user-1"),
         patch.object(
             analyst_tool,
-            "GeminiCodeExecutor",
+            "make_code_executor",
             side_effect=AssertionError("code executor must not run"),
         ),
         patch.object(

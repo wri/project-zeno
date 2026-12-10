@@ -1,52 +1,35 @@
-# Gemini Code Executor
+# Code executors
 
-Simple code executor for `generate_insights` using Gemini's native code execution.
+The code executors for `generate_insights`. A model writes Python, the executor runs it on the pulled data, and the code saves `chart_data.csv` and `insight.json`.
 
 ## Overview
 
-- **`GeminiCodeExecutor`**: Executes code with Gemini using inline data
-- **`ExecutionResult`**: Simple dataclass for results
-
-### Key Methods
-
-1. **`prepare_dataframes(dataframes: List[tuple[DataFrame, str]]) -> List[Dict]`**
-   - Convert DataFrames to inline_data format
-   - No file I/O needed
-
-2. **`execute(prompt: str, inline_data_parts: List[Dict]) -> ExecutionResult`**
-   - Execute code with Gemini
-   - Returns text output, code blocks, and chart data
+- **`CodeExecutor`** (`base.py`): the interface. `build_file_references(dataframes)` gives the prompt section that names the inputs. `execute(prompt, dataframes)` runs the analysis and returns an `ExecutionResult`. Errors are returned in `error`, not raised.
+- **`make_code_executor()`** (`factory.py`): the executor to use. Callers use this function, not a class. Only the Gemini executor exists now; see `docs/external-code-sandbox-plan.md` for the sandbox executor.
+- **`GeminiCodeExecutor`**: runs the code with Gemini's native code execution. It sends each DataFrame as CSV inline data.
+- **`ExecutionResult`**: the result dataclass.
 
 ## Usage
 
 ```python
-from src.agent.subagents.analyst.code_executors import GeminiCodeExecutor
+from src.agent.subagents.analyst.code_executors import make_code_executor
 import pandas as pd
 
-# Prepare DataFrames
 dataframes = [
     (df1, "Odisha tree cover loss"),
-    (df2, "Assam tree cover loss")
+    (df2, "Assam tree cover loss"),
 ]
 
-# Execute analysis
-executor = GeminiCodeExecutor()
+executor = make_code_executor()
+prompt = build_analysis_prompt(query, executor.build_file_references(dataframes), ...)
+result = await executor.execute(prompt, dataframes)
 
-# Prepare inline data
-inline_data = await executor.prepare_dataframes(dataframes)
-
-# Run analysis
-result = await executor.execute(
-    prompt="Compare deforestation trends",
-    inline_data_parts=inline_data
-)
-
-# Access results
-print(result.text_output)  # Analysis text
-print(result.chart_data)   # List of dicts for charting
+if result.error is None:
+    print(result.chart_data)  # rows of chart_data.csv
+    print(result.insight)     # MultiChartInsight from insight.json
 ```
 
-## How It Works
+## How the Gemini executor works
 
 1. **DataFrames → inline_data**: Convert DataFrames directly to CSV bytes
 2. **Send to Gemini**: Pass as inline_data in request (no file upload)
@@ -78,21 +61,20 @@ Gemini returns:
 - `part.text`: Analysis text
 - `part.executable_code`: Python code executed
 - `part.code_execution_result`: Execution output
-- `part.inline_data`: chart_data.csv (base64 encoded)
+- `part.inline_data`: `chart_data.csv` (`text/csv`) and `insight.json` (`application/json`)
 
 ### ExecutionResult
 
 ```python
 @dataclass
 class ExecutionResult:
-    text_output: str              # Combined analysis text (base64 encoded)
-    code_blocks: List[str]        # Code that was executed (base64 encoded)
-    execution_outputs: List[str]  # Print outputs (base64 encoded)
-    chart_data: Optional[List[Dict]]  # Parsed chart_data.csv
-    error: Optional[str] = None   # Error if failed
+    parts: List[CodeActPart]          # text, code blocks and execution outputs, in order
+    chart_data: Optional[List[Dict]]  # rows of chart_data.csv
+    insight: Optional[MultiChartInsight]  # parsed insight.json
+    error: Optional[str] = None       # set when every model failed
 ```
 
-**Note**: When `ExecutionResult` fields are stored in the agent state (via `generate_insights` tool), `text_output`, `code_blocks`, and `execution_outputs` are base64 encoded to avoid JSON parsing issues on the frontend. Consumers of the agent state should decode these fields using `base64.b64decode()` before use.
+**Note**: When the `generate_insights` tool stores `parts` in the agent state, it base64-encodes each part's `content` (`_encode_parts` in `tool.py`) to avoid JSON parsing issues on the frontend. Consumers of the agent state decode the content with `base64.b64decode()`.
 
 ## Best Practices
 
