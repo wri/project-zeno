@@ -113,6 +113,9 @@ def to_tool_message(
         return result
     payload = _structured(result)
     msg_type = payload.pop("msg_type", None)
+    # The MCP Apps view's copy of the result (rows of a pull, catalog text):
+    # not for the frontend, and too large for the checkpoint.
+    payload.pop("view", None)
     is_error = bool(
         getattr(result, "is_error", None) or getattr(result, "isError", None)
     )

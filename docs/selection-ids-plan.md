@@ -82,6 +82,28 @@ of B.
 | `X-Zeno-Language` | The language of the result text. Default English. |
 | `X-Zeno-Profile` | The agent profile, which sets the datasets that the tools can offer. Default: the default profile. Without this, the server would offer the LGMS datasets. |
 
+### Views (MCP Apps)
+
+Each tool names a view in `_meta.ui.resourceUri`. An MCP Apps host (Claude,
+ChatGPT) draws the view in a sandboxed iframe in place of the tool text. A host
+without MCP Apps shows the text. The views come from wri/project-zeno#873
+(`src/zeno_mcp/views/`).
+
+| Tool | View | Shows |
+|---|---|---|
+| `pick_aoi` | `ui://gnw/areas.html` | Area cards, or the candidates of an ambiguous name. A click on a candidate posts it to the chat. |
+| `pick_dataset` | `ui://gnw/datasets.html` | The picked dataset with its catalog details, and the alternatives of a dataset choice. A click on an alternative posts its option to the chat. |
+| `pull_data` | `ui://gnw/data.html` | The rows as a table and a quick-look chart (at most 500 rows). |
+| `generate_insights` | `ui://gnw/charts.html` | The charts of the insight, with the "curated" label for a curated chart. |
+
+The tools return the shape of the view under `structuredContent.view`
+(`src/zeno_mcp/views/payloads.py`). The agent drops `view` before it stores the
+artifact, so the rows of a pull do not go into the checkpoint.
+
+Not ported from #873: the dataset catalog list (no `list_datasets` tool), the
+chart code view (no `get_chart_code` tool), and the Reproduce panel content
+(the pull sends no `pull.py`; the panel stays hidden).
+
 ### Agent as an MCP client
 
 - `src/agent/tools/chain_mcp.py`. `langchain-mcp-adapters` makes the four

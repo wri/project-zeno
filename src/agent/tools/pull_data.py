@@ -162,6 +162,11 @@ class PullOutcome:
     dataset: Optional[dict] = None
     start_date: Optional[str] = None
     end_date: Optional[str] = None
+    # The analytics result (one list per column) and whether the dates were
+    # fitted to the dataset. Only the MCP view reads them; they do not go
+    # into the agent's payload.
+    raw: Optional[dict] = None
+    date_range_clamped: bool = False
 
 
 async def pull(
@@ -354,6 +359,8 @@ async def pull(
         dataset=dataset,
         start_date=effective_start,
         end_date=effective_end,
+        raw=raw,
+        date_range_clamped=bool(range_clamped),
     )
 
 

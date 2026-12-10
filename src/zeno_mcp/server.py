@@ -10,7 +10,7 @@ The caller's identity, thread, language and agent profile come from the
 request headers (``src/zeno_mcp/caller.py``).
 """
 
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import CallToolResult
@@ -33,9 +33,18 @@ from src.agent.subagents.pick_dataset.tool import DatasetSelector
 from src.agent.tool_spec import set_bound_availability
 from src.agent.tools.pull_data import pull
 from src.agent.tools.pull_data import pull_data as local_pull_data
+from src.api.repositories.statistics_reader import load_statistics
 from src.shared.logging_config import get_logger
 from src.zeno_mcp.caller import Caller, Unauthenticated, bind_caller
 from src.zeno_mcp.results import command_result, tool_result
+from src.zeno_mcp.views import register_views, tool_meta
+from src.zeno_mcp.views.payloads import (
+    areas_view,
+    charts_view,
+    columns_to_rows,
+    data_view,
+    datasets_view,
+)
 
 logger = get_logger(__name__)
 
@@ -60,6 +69,8 @@ mcp_server = FastMCP(
     json_response=True,
     streamable_http_path="/",
 )
+# The MCP Apps views (ui://gnw/*.html) that hosts draw for the results.
+register_views(mcp_server)
 
 
 async def _caller(ctx: Context) -> Caller:
@@ -81,6 +92,7 @@ def _refused(error: Exception) -> CallToolResult:
 
 @mcp_server.tool(
     name="pick_aoi",
+    meta=tool_meta("pick_aoi"),
     description=TOOL_DESCRIPTIONS["pick_aoi"],
     structured_output=False,
 )
@@ -96,15 +108,17 @@ async def pick_aoi(
     command = await Geocoder().resolve(
         question, area_of_interest, CORE_CALL_ID, caller.language
     )
-    extra = {}
+    extra: dict[str, Any] = {}
     selection = (command.update or {}).get("aoi_selection")
     if selection:
         extra["aoi_ids"] = [format_aoi_ref(a) for a in selection["aois"]]
+    extra["view"] = areas_view(command.update or {})
     return command_result(command, extra)
 
 
 @mcp_server.tool(
     name="pick_dataset",
+    meta=tool_meta("pick_dataset"),
     description=TOOL_DESCRIPTIONS["pick_dataset"]
     + " Pass the `aoi_ids` of the area when there is one: some context "
     "layers cover only some regions.",
@@ -132,15 +146,17 @@ async def pick_dataset(
         language=caller.language,
         user_message=user_message,
     )
-    extra = {}
+    extra: dict[str, Any] = {}
     dataset = (command.update or {}).get("dataset")
     if dataset:
         extra["dataset_ref"] = format_dataset_ref(dataset)
+    extra["view"] = datasets_view(command.update or {})
     return command_result(command, extra)
 
 
 @mcp_server.tool(
     name="pull_data",
+    meta=tool_meta("pull_data"),
     description=local_pull_data.description,
     structured_output=False,
 )
@@ -181,12 +197,18 @@ async def pull_data(
             "dataset": outcome.dataset,
             "start_date": outcome.start_date,
             "end_date": outcome.end_date,
+            "view": data_view(
+                statistics,
+                columns_to_rows(outcome.raw),
+                outcome.date_range_clamped,
+            ),
         },
     )
 
 
 @mcp_server.tool(
     name="generate_insights",
+    meta=tool_meta("generate_insights"),
     description=local_generate_insights.description,
     structured_output=False,
 )
@@ -208,7 +230,13 @@ async def generate_insights(
         language=caller.language,
         tool_call_id=CORE_CALL_ID,
     )
-    return command_result(command)
+    update = command.update or {}
+    pull = None
+    if update.get("charts_data"):
+        # The pull the charts come from, for the view's areas and dates.
+        pulls = await load_statistics(statistics_ids[-1:], caller.user_id)
+        pull = pulls[0] if pulls else None
+    return command_result(command, {"view": charts_view(update, pull)})
 
 
 def build_app():
