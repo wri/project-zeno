@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
+import numpy
 import shapely
 import shapely.wkt
 from shapely.errors import ShapelyError
@@ -111,16 +112,57 @@ class UploadValidationError(ValueError):
         super().__init__("; ".join(errors))
 
 
-def _require_column(fieldnames: Sequence[str], wanted: str) -> str:
-    """Return the one header matching *wanted* case-insensitively."""
+def _find_column(fieldnames: Sequence[str], wanted: str) -> Optional[str]:
+    """Return the one header matching *wanted* case-insensitively, or None.
+
+    Two matching headers (``name`` and ``Name``) refuse the file once, rather
+    than once per row.
+    """
     matches = [
         f for f in fieldnames if f is not None and f.strip().lower() == wanted
     ]
-    if not matches:
-        raise UploadValidationError([f"missing required column: {wanted}"])
     if len(matches) > 1:
         raise UploadValidationError([f"duplicate column: {wanted}"])
-    return matches[0]
+    return matches[0] if matches else None
+
+
+def _require_column(fieldnames: Sequence[str], wanted: str) -> str:
+    """Return the one header matching *wanted* case-insensitively."""
+    column = _find_column(fieldnames, wanted)
+    if column is None:
+        raise UploadValidationError([f"missing required column: {wanted}"])
+    return column
+
+
+def _check_finite(geom: BaseGeometry) -> None:
+    """Refuse a NaN or infinite coordinate, or raise ValueError.
+
+    This must run before ``_repair``: ``make_valid`` drops a vertex that is
+    not finite, so a square with one NaN corner would be stored as a triangle.
+    """
+    if not numpy.isfinite(shapely.get_coordinates(geom)).all():
+        raise ValueError("coordinates must be finite numbers")
+
+
+# A part wider than this, in longitude, almost certainly crosses the 180°
+# meridian: its edges go the short way across it on the globe, but the stored
+# lon/lat coordinates span nearly the whole world.
+_MAX_PART_LONGITUDE_SPAN = 180
+
+
+def _check_longitude_span(geom: BaseGeometry, tolerance: float = 0.0) -> None:
+    """Refuse a geometry with any part spanning more than 180° of longitude.
+
+    Checked per part: a MultiPolygon already split at the meridian, with one
+    part on each side, is the correct form and passes.
+    """
+    for part in shapely.get_parts(geom):
+        part_minx, _, part_maxx, _ = part.bounds
+        if part_maxx - part_minx > _MAX_PART_LONGITUDE_SPAN + tolerance:
+            raise ValueError(
+                "shape spans more than 180° of longitude; if it crosses the "
+                "180° meridian, split it there into parts on either side"
+            )
 
 
 def _check_geometry(geom, tolerance: float = 0.0) -> None:
@@ -145,6 +187,7 @@ def _check_geometry(geom, tolerance: float = 0.0) -> None:
         raise ValueError(
             "coordinates out of range; geom must be WGS84 lon/lat degrees"
         )
+    _check_longitude_span(geom, tolerance=tolerance)
 
 
 def _repair(geom: BaseGeometry) -> tuple[BaseGeometry, bool]:
@@ -186,6 +229,14 @@ def _feature_name_key(properties: dict) -> Optional[str]:
     if len(matches) > 1:
         raise ValueError("duplicate property: name")
     return matches[0] if matches else None
+
+
+def _check_properties(properties: dict) -> None:
+    """Refuse non-finite numbers in properties, which Postgres jsonb rejects."""
+    try:
+        json.dumps(properties, allow_nan=False)
+    except ValueError:
+        raise ValueError("properties must not contain NaN or Infinity")
 
 
 def _fallback_name(filename: str, index: int) -> str:
@@ -233,6 +284,7 @@ def validate_features(
             continue
         try:
             name_key = _feature_name_key(feature.properties)
+            _check_properties(feature.properties)
         except ValueError as exc:
             errors.append(f"{prefix}: {exc}")
             continue
@@ -253,8 +305,13 @@ def validate_features(
             # Taken before any check or repair, so it records what the file
             # held, not what is stored.
             source_geometry_type = geom.geom_type
-            geom, repaired = _repair(geom)
+            _check_finite(geom)
             _check_geometry(geom, tolerance=tolerance)
+            geom, repaired = _repair(geom)
+            if repaired:
+                # Merging touching parts can turn two narrow parts into one
+                # that spans more than 180° of longitude.
+                _check_longitude_span(geom, tolerance=tolerance)
             area_km2 = _area_km2(geom)
             if area_km2 > MAX_AREA_KM2:
                 # Rounded up, so an area just over never reads as the limit.
@@ -262,7 +319,7 @@ def validate_features(
                     f"area is {math.ceil(area_km2 * 100):,} ha; the limit is "
                     f"{MAX_AREA_KM2 * 100:,} ha ({MAX_AREA_KM2:,} km²)"
                 )
-        except ValueError as exc:
+        except (ValueError, ShapelyError) as exc:
             errors.append(f"{prefix}: {exc}")
             continue
 
@@ -314,6 +371,9 @@ def read_csv(data: bytes) -> list[RawFeature]:
     if not reader.fieldnames:
         raise UploadValidationError(["file is empty"])
     geom_col = _require_column(reader.fieldnames, "geom")
+    # Optional, but every row shares the header, so a duplicate is one error
+    # for the file. validate_features still checks GeoJSON per feature.
+    _find_column(reader.fieldnames, "name")
 
     features: list[RawFeature] = []
     index = 0
@@ -363,7 +423,6 @@ def parse_csv(data: bytes, filename: str) -> list[ParsedFeature]:
 
 def _to_jsonable(value):
     """Coerce a shapefile attribute value to a JSON-storable value."""
-    import numpy
     import pandas
 
     if value is None or pandas.isna(value):
@@ -372,32 +431,85 @@ def _to_jsonable(value):
         value = value.item()
     if isinstance(value, (pandas.Timestamp, datetime.date)):
         return value.isoformat()
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     if isinstance(value, (str, bool, int, float)):
         return value
     return str(value)
 
 
-def _check_uncompressed_size(data: bytes) -> None:
-    """Reject a zip whose members expand past ``MAX_UNCOMPRESSED_BYTES``.
+# ESRI Shapefile .shp files always begin with big-endian file code 9994.
+# Checking this before calling GDAL stops non-shapefile payloads (such as a
+# GDAL .vrt XML file renamed to .shp) from triggering other GDAL drivers.
+_SHAPEFILE_MAGIC = b"\x00\x00\x27\x0a"
 
-    This trusts the sizes in the zip's own headers, which a crafted archive can
-    understate. GDAL does the real decompression, so bounding it exactly would
-    mean decompressing twice; the header check stops an honest oversized file.
+
+def _is_shp_member(info: zipfile.ZipInfo) -> bool:
+    """True for a real ``.shp`` entry, ignoring macOS resource forks."""
+    if info.is_dir():
+        return False
+    parts = Path(info.filename).parts
+    if not parts or "__MACOSX" in parts or parts[-1].startswith("._"):
+        return False
+    return parts[-1].lower().endswith(".shp")
+
+
+def _inspect_shapefile_zip(data: bytes) -> str:
+    """Validate the zip archive and return the path of its single ``.shp``.
+
+    Rejects archives that expand past ``MAX_UNCOMPRESSED_BYTES`` (trusting the
+    zip headers, which stops an honest oversized file without decompressing
+    twice), archives with zero or multiple ``.shp`` files, and ``.shp`` entries
+    whose header is not an ESRI Shapefile.
     """
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            total = sum(info.file_size for info in archive.infolist())
+            infos = archive.infolist()
+            total = sum(info.file_size for info in infos)
+            if total > MAX_UNCOMPRESSED_BYTES:
+                raise UploadValidationError(
+                    [
+                        f"zip contents expand to {total // (1024 * 1024)} MB; "
+                        f"the limit is "
+                        f"{MAX_UNCOMPRESSED_BYTES // (1024 * 1024)} MB"
+                    ]
+                )
+            shp_members = [info for info in infos if _is_shp_member(info)]
+            if not shp_members:
+                raise UploadValidationError(
+                    ["could not read the shapefile: zip contains no .shp file"]
+                )
+            if len(shp_members) > 1:
+                raise UploadValidationError(
+                    [
+                        "zip contains multiple shapefiles; upload one "
+                        "shapefile per zip"
+                    ]
+                )
+            shp = shp_members[0]
+            parts = Path(shp.filename).parts
+            if (
+                shp.filename.startswith(("/", "\\"))
+                or ".." in parts
+                or "!" in shp.filename
+            ):
+                raise UploadValidationError(
+                    ["could not read the shapefile: invalid .shp path in zip"]
+                )
+            with archive.open(shp) as handle:
+                magic = handle.read(4)
+    except UploadValidationError:
+        raise
     except Exception as exc:
         # A truncated or crafted archive raises OSError/ValueError as readily as
         # BadZipFile, and any of them would escape the router's handler as a 500.
         raise UploadValidationError([f"could not read the zip file: {exc}"])
-    if total > MAX_UNCOMPRESSED_BYTES:
+
+    if magic != _SHAPEFILE_MAGIC:
         raise UploadValidationError(
-            [
-                f"zip contents expand to {total // (1024 * 1024)} MB; "
-                f"the limit is {MAX_UNCOMPRESSED_BYTES // (1024 * 1024)} MB"
-            ]
+            ["could not read the shapefile: invalid .shp header"]
         )
+    return shp.filename
 
 
 def read_shapefile_zip(data: bytes) -> list[RawFeature]:
@@ -408,14 +520,19 @@ def read_shapefile_zip(data: bytes) -> list[RawFeature]:
     """
     import geopandas  # Deferred: keeps the API import path light.
 
-    _check_uncompressed_size(data)
+    shp_member = _inspect_shapefile_zip(data)
 
     with tempfile.TemporaryDirectory() as tmpdir:
         path = os.path.join(tmpdir, "upload.zip")
         with open(path, "wb") as handle:
             handle.write(data)
         try:
-            gdf = geopandas.read_file(path)
+            # Open only the verified .shp member (never arbitrary GDAL drivers
+            # such as .vrt), and stop one feature past the cap so the rest of
+            # an oversized shapefile is never parsed.
+            gdf = geopandas.read_file(
+                f"zip://{path}!{shp_member}", rows=MAX_FEATURES + 1
+            )
         except Exception as exc:
             raise UploadValidationError(
                 [f"could not read the shapefile: {exc}"]
@@ -429,8 +546,10 @@ def read_shapefile_zip(data: bytes) -> list[RawFeature]:
         )
     if len(gdf) == 0:
         raise UploadValidationError(["shapefile has no features"])
-    # One feature past the cap is enough for validate_features to refuse it.
-    gdf = gdf.head(MAX_FEATURES + 1)
+    # Every feature shares the attribute table, so a duplicate name column is
+    # one error for the file (real .dbf files cannot hold both, so this mostly
+    # guards other formats inside a zip).
+    _find_column([c for c in gdf.columns if c != "geometry"], "name")
     try:
         gdf = gdf.to_crs(4326)
     except Exception as exc:
@@ -528,7 +647,8 @@ def read_geojson(data: bytes) -> list[RawFeature]:
                 RawFeature(index, {}, read_error="not a GeoJSON Feature")
             )
             continue
-        properties = raw.get("properties") or {}
+        raw_properties = raw.get("properties")
+        properties = {} if raw_properties is None else raw_properties
         if not isinstance(properties, dict):
             features.append(
                 RawFeature(

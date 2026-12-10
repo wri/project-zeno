@@ -148,8 +148,26 @@ optional, matched case-insensitively (`NAME` works). A shapefile cannot hold
 both `name` and `NAME`: its field names ignore case, so GDAL renames the
 second one `NAME_1`, which is stored as an ordinary attribute. Geometries must
 be `Polygon` or `MultiPolygon`. All other attributes are stored in
-`properties`, coerced to JSON: `NaN`/`NaT`/null → `null`, dates and timestamps
-→ ISO-8601 strings, numbers → numbers, everything else → its string form.
+`properties`, coerced to JSON: `NaN`/`NaT`/±infinity/null → `null`, dates
+and timestamps → ISO-8601 strings, numbers → numbers, everything else → its
+string form.
+
+The zip must hold exactly one shapefile. Before GDAL opens anything,
+`_inspect_shapefile_zip` checks the zip's own listing:
+
+- Its contents must expand to no more than 200 MB (`MAX_UNCOMPRESSED_BYTES`).
+- It must hold exactly one `.shp`, in any folder. macOS adds `__MACOSX/` and
+  `._*` entries when it zips a folder; those are ignored. No `.shp` is
+  `could not read the shapefile: zip contains no .shp file`; more than one is
+  `zip contains multiple shapefiles; upload one shapefile per zip`.
+- The `.shp` path must not be absolute, contain `..`, or contain `!`.
+- The `.shp` must start with the ESRI Shapefile file code (`00 00 27 0a`), or
+  the upload gets `could not read the shapefile: invalid .shp header`.
+
+GDAL then opens only that member (`zip://<file>!<member>`), and reads at most
+501 features, one past the cap. This matters because GDAL opens whatever it is
+given: a `.vrt` file, even one renamed to `.shp`, can point GDAL at other files
+or URLs on the server.
 
 **GeoJSON** — a `FeatureCollection`, or one `Feature`, in UTF-8. A bare
 geometry, with no `Feature` around it, is still rejected (see Out of scope).
@@ -186,8 +204,11 @@ booleans, lists and objects keep their JSON types.
   `plots.csv`. A file name that is blank once its extension is gone gives
   `area 3`. A long file name is cut, never the number, so these names stay
   distinct.
-- Two keys that both match `name` (`name` and `NAME`) are an error for that
-  feature. This applies to CSV and GeoJSON; a shapefile can't hold both.
+- Two keys that both match `name` (`name` and `NAME`) are an error. In a CSV
+  every row shares the header, so the file is refused once, `duplicate
+  column: name`, before any row is read. In GeoJSON the keys can differ from
+  feature to feature, so it is an error for that feature, `duplicate
+  property: name`. A shapefile can't hold both.
 
 ### Attributes and `_gnw`
 
@@ -213,16 +234,32 @@ also gets a reserved `_gnw` object, written by GNW and not by the user:
 
 Each feature's geometry goes through these steps, in order:
 
-1. **3D coordinates are dropped**; shapes are stored in 2D.
-2. **An invalid polygon is repaired**, such as a self-crossing bow tie, with
+1. **A `NaN` or infinite coordinate is refused**: `coordinates must be
+   finite numbers`. Python's JSON reader accepts the `NaN` and `Infinity`
+   literals, and WKT accepts `NaN` and `Inf`. This comes before the repair,
+   because the repair drops a vertex that is not finite: a square with one
+   such corner would be stored as a triangle of half the area.
+2. **The type, emptiness and coordinate bounds are checked**, before repair,
+   so an out-of-range degenerate spike cannot be stripped away and accepted.
+3. **A part spanning more than 180° of longitude is refused**: `shape spans
+   more than 180° of longitude; if it crosses the 180° meridian, split it
+   there into parts on either side`. A shape drawn across the meridian, from
+   179.9° to -179.9° say, has edges that go the short way on the globe, so its
+   geodesic area is small and passes the ceiling. But its stored lon/lat
+   coordinates make a band across the whole world, and analysis and the map
+   use them as they are. The check is per part, so a MultiPolygon already
+   split at the meridian, as RFC 7946 asks, is accepted. Running it before
+   repair stops a self-crossing meridian shape from being split into two
+   sub-180° halves, and re-checking after repair catches touching parts that
+   merge past 180°.
+4. **3D coordinates are dropped**; shapes are stored in 2D.
+5. **An invalid polygon is repaired**, such as a self-crossing bow tie, with
    `shapely.make_valid(method="structure", keep_collapsed=False)`. This
    method always returns polygons, and fills an area the outline covers twice
    rather than cutting it out as a hole. Parts that collapse to lines or
-   points are dropped. If nothing is left (all the points on one line, or a
-   `NaN` or infinite coordinate), the feature is an error: `geometry is
-   invalid and could not be repaired`.
-3. **The type, emptiness and coordinate bounds are checked.**
-4. **The area ceiling is checked** (below).
+   points are dropped. If nothing is left (all the points on one line, say),
+   the feature is an error: `geometry is invalid and could not be repaired`.
+6. **The area ceiling is checked** (below).
 
 The repaired shape is what `custom_areas.geometries` stores, so analysis
 (`custom_aoi_payload`) receives the repaired shape too.
@@ -276,8 +313,11 @@ features, followed by the cap error.
 
 Other per-feature errors include `geometry must be a Polygon or MultiPolygon,
 got Point`, `geometry is missing`, `coordinates out of range; geom must be
-WGS84 lon/lat degrees`, `boundary is not closed`, `geometry is invalid and
-could not be repaired` and `duplicate property: name`.
+WGS84 lon/lat degrees`, `coordinates must be finite numbers`, `shape spans
+more than 180° of longitude; …`, `boundary is not closed`, `geometry is
+invalid and could not be repaired`, `properties must not contain NaN or
+Infinity` and `duplicate property: name` (GeoJSON). A CSV with two `name`
+columns gets one file-level error, `duplicate column: name`.
 
 ## Logging
 

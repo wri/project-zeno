@@ -145,17 +145,102 @@ def test_a_bow_tie_is_repaired_into_its_two_triangles():
     assert parsed.properties["_gnw"]["source_geometry_type"] == "Polygon"
 
 
+def test_a_shape_with_no_area_left_after_repair_is_an_error():
+    on_one_line = Polygon([(0, 0), (1, 1), (2, 2), (0, 0)])
+    assert _errors([RawFeature(2, {}, on_one_line)]) == [
+        "feature 2: geometry is invalid and could not be repaired"
+    ]
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("axis", [0, 1])
+def test_a_coordinate_that_is_not_finite_is_refused_not_repaired(bad, axis):
+    """A square, not a triangle: repair would drop the bad corner and keep a
+    triangle with half the area, so the check must come first. Python's JSON
+    reader accepts NaN and Infinity, and so does WKT."""
+    corner = [0.05, 0.05]
+    corner[axis] = bad
+    square = Polygon([(0, 0), (0, 0.05), tuple(corner), (0.05, 0), (0, 0)])
+    assert _errors([RawFeature(2, {}, square)]) == [
+        "feature 2: coordinates must be finite numbers"
+    ]
+
+
+def test_a_shape_crossing_the_180_meridian_is_refused():
+    """Its edges go the short way across the meridian, so its geodesic area
+    is small, but the stored lon/lat coordinates span the whole world."""
+    strip = Polygon(
+        [(179.9, 0), (-179.9, 0), (-179.9, 0.1), (179.9, 0.1), (179.9, 0)]
+    )
+    assert _errors([RawFeature(2, {}, strip)]) == [
+        "feature 2: shape spans more than 180° of longitude; if it crosses "
+        "the 180° meridian, split it there into parts on either side"
+    ]
+
+
+def test_a_shape_split_at_the_180_meridian_is_accepted():
+    split = MultiPolygon([box(179.9, 0, 180, 0.1), box(-180, 0, -179.9, 0.1)])
+    [parsed] = _validate([RawFeature(1, {}, split)])
+    assert parsed.area_km2 == pytest.approx(246, rel=0.01)
+
+
+def test_a_bow_tie_crossing_the_180_meridian_is_refused():
+    """Repair would split this at lon=0 into two sub-180° halves, so the
+    longitude span must be checked before repair."""
+    bow_tie = Polygon(
+        [
+            (179.9, 0.0),
+            (-179.9, 0.0001),
+            (-179.9, 0.0),
+            (179.9, 0.0001),
+            (179.9, 0.0),
+        ]
+    )
+    assert _errors([RawFeature(2, {}, bow_tie)]) == [
+        "feature 2: shape spans more than 180° of longitude; if it crosses "
+        "the 180° meridian, split it there into parts on either side"
+    ]
+
+
+def test_touching_parts_that_merge_past_180_longitude_are_refused():
+    """Two sub-180° parts merged by repair into one wide polygon still fail."""
+    merged = MultiPolygon([box(-100, 0, 0, 0.0001), box(0, 0, 100, 0.0001)])
+    assert _errors([RawFeature(2, {}, merged)]) == [
+        "feature 2: shape spans more than 180° of longitude; if it crosses "
+        "the 180° meridian, split it there into parts on either side"
+    ]
+
+
+def test_an_out_of_bounds_degenerate_spike_is_refused_not_stripped():
+    """Bounds run before repair so keep_collapsed=False cannot drop a spike."""
+    spiked = Polygon(
+        [
+            (0, 0),
+            (0, 0.1),
+            (0.1, 0.1),
+            (500000, 0.1),
+            (0.1, 0.1),
+            (0.1, 0),
+            (0, 0),
+        ]
+    )
+    assert _errors([RawFeature(2, {}, spiked)]) == [
+        "feature 2: coordinates out of range; geom must be WGS84 lon/lat "
+        "degrees"
+    ]
+
+
 @pytest.mark.parametrize(
-    "points",
+    "props",
     [
-        [(0, 0), (1, 1), (2, 2), (0, 0)],  # All on one line.
-        # Python's JSON reader accepts NaN, which must never be stored.
-        [(0, 0), (float("nan"), 0), (1, 1), (0, 0)],
+        {"score": float("nan")},
+        {"score": float("inf")},
+        {"nested": [1, {"v": float("-inf")}]},
     ],
 )
-def test_a_shape_with_no_area_left_after_repair_is_an_error(points):
-    assert _errors([RawFeature(2, {}, Polygon(points))]) == [
-        "feature 2: geometry is invalid and could not be repaired"
+def test_non_finite_property_values_are_refused(props):
+    assert _errors([RawFeature(2, props, SQUARE)]) == [
+        "feature 2: properties must not contain NaN or Infinity"
     ]
 
 

@@ -295,17 +295,15 @@ async def test_csv_blank_name_on_one_row_falls_back_to_the_file_name(
 
 
 @pytest.mark.asyncio
-async def test_csv_with_name_and_NAME_columns_names_each_row(
+async def test_csv_with_name_and_NAME_columns_is_one_error_for_the_file(
     auth_override, client
 ):
     auth_override("test-user-wri")
-    content = _csv([("A", "B", _SQUARE)], header=("name", "NAME", "geom"))
+    content = _csv([("A", "B", _SQUARE)] * 3, header=("name", "NAME", "geom"))
 
     res = await _upload(client, content)
     assert res.status_code == 422
-    assert res.json()["detail"]["errors"] == [
-        "row 1: duplicate property: name"
-    ]
+    assert res.json()["detail"]["errors"] == ["duplicate column: name"]
     assert await _counts() == (0, 0)
 
 
@@ -890,9 +888,10 @@ def test_shapefile_feature_cap():
     from src.api.services.area_upload import (
         UploadValidationError,
         parse_shapefile_zip,
+        read_shapefile_zip,
     )
 
-    count = MAX_FEATURES + 1
+    count = MAX_FEATURES + 10
     gdf = gpd.GeoDataFrame(
         {
             "name": [f"Area {i}" for i in range(count)],
@@ -900,10 +899,91 @@ def test_shapefile_feature_cap():
         },
         crs="EPSG:4326",
     )
+    archive = _shapefile_zip(gdf)
+
+    assert len(read_shapefile_zip(archive)) == MAX_FEATURES + 1
+    with pytest.raises(UploadValidationError) as excinfo:
+        parse_shapefile_zip(archive, "areas.zip")
+    assert "limit is" in excinfo.value.errors[0]
+
+
+@pytest.mark.parametrize("member", ["evil.vrt", "evil.shp"])
+def test_shapefile_zip_rejects_vrt_before_gdal(member):
+    """A GDAL .vrt (even renamed to .shp) must never be handed to GDAL."""
+    import zipfile
+
+    from src.api.services.area_upload import (
+        UploadValidationError,
+        parse_shapefile_zip,
+    )
+
+    vrt = (
+        '<OGRVRTDataSource><OGRVRTLayer name="t">'
+        "<SrcDataSource>/etc/hosts</SrcDataSource>"
+        "</OGRVRTLayer></OGRVRTDataSource>"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr(member, vrt)
 
     with pytest.raises(UploadValidationError) as excinfo:
-        parse_shapefile_zip(_shapefile_zip(gdf), "areas.zip")
-    assert "limit is" in excinfo.value.errors[0]
+        parse_shapefile_zip(buf.getvalue(), "evil.zip")
+    assert "/etc/hosts" not in excinfo.value.errors[0]
+    assert excinfo.value.errors[0].startswith("could not read the shapefile:")
+
+
+def test_shapefile_zip_handles_subdirectory_and_macos_resource_forks():
+    import os
+    import tempfile
+    import zipfile
+
+    import geopandas as gpd
+
+    from src.api.services.area_upload import parse_shapefile_zip
+
+    gdf = gpd.GeoDataFrame(
+        {"name": ["Nested"], "geometry": [_square(30, 10)]}, crs="EPSG:4326"
+    )
+    buf = io.BytesIO()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        gdf.to_file(os.path.join(tmpdir, "areas.shp"))
+        with zipfile.ZipFile(buf, "w") as archive:
+            for entry in sorted(os.listdir(tmpdir)):
+                archive.write(os.path.join(tmpdir, entry), f"folder/{entry}")
+            archive.writestr("__MACOSX/folder/._areas.shp", b"appledouble")
+
+    [parsed] = parse_shapefile_zip(buf.getvalue(), "areas.zip")
+    assert parsed.name == "Nested"
+
+
+def test_shapefile_zip_rejects_multiple_shapefiles():
+    import os
+    import tempfile
+    import zipfile
+
+    import geopandas as gpd
+
+    from src.api.services.area_upload import (
+        UploadValidationError,
+        parse_shapefile_zip,
+    )
+
+    gdf = gpd.GeoDataFrame(
+        {"name": ["A"], "geometry": [_square(30, 10)]}, crs="EPSG:4326"
+    )
+    buf = io.BytesIO()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        gdf.to_file(os.path.join(tmpdir, "one.shp"))
+        gdf.to_file(os.path.join(tmpdir, "two.shp"))
+        with zipfile.ZipFile(buf, "w") as archive:
+            for entry in sorted(os.listdir(tmpdir)):
+                archive.write(os.path.join(tmpdir, entry), entry)
+
+    with pytest.raises(UploadValidationError) as excinfo:
+        parse_shapefile_zip(buf.getvalue(), "two.zip")
+    assert excinfo.value.errors == [
+        "zip contains multiple shapefiles; upload one shapefile per zip"
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -1141,6 +1221,10 @@ def test_geojson_single_feature_accepted():
             "feature 1: invalid geometry",
         ),
         (_geojson({"type": "Point"}), "feature 1: not a GeoJSON Feature"),
+        (
+            _geojson(_feature([], _polygon(0, 0))),
+            "feature 1: properties must be an object",
+        ),
     ],
 )
 def test_geojson_invalid_files(content, error):
@@ -1152,6 +1236,66 @@ def test_geojson_invalid_files(content, error):
     with pytest.raises(UploadValidationError) as excinfo:
         parse_geojson(content, "areas.geojson")
     assert excinfo.value.errors[0].startswith(error)
+
+
+@pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity"])
+def test_geojson_square_with_a_non_finite_corner_is_refused(literal):
+    """Python's JSON reader accepts these literals. Before the finite check,
+    repair dropped the corner and stored a triangle of half the area."""
+    from src.api.services.area_upload import (
+        UploadValidationError,
+        parse_geojson,
+    )
+
+    ring = f"[[0,0],[0,0.05],[{literal},0.05],[0.05,0],[0,0]]"
+    content = (
+        '{"type":"Feature","properties":{},'
+        f'"geometry":{{"type":"Polygon","coordinates":[{ring}]}}}}'
+    ).encode()
+    with pytest.raises(UploadValidationError) as excinfo:
+        parse_geojson(content, "areas.geojson")
+    assert excinfo.value.errors == [
+        "feature 1: coordinates must be finite numbers"
+    ]
+
+
+@pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity"])
+def test_geojson_non_finite_property_is_refused(literal):
+    """Postgres jsonb rejects NaN and Infinity, so properties must too."""
+    from src.api.services.area_upload import (
+        UploadValidationError,
+        parse_geojson,
+    )
+
+    content = (
+        f'{{"type":"Feature","properties":{{"score":{literal}}},'
+        '"geometry":{"type":"Polygon","coordinates":'
+        "[[[0,0],[0,0.05],[0.05,0.05],[0.05,0],[0,0]]]}}"
+    ).encode()
+    with pytest.raises(UploadValidationError) as excinfo:
+        parse_geojson(content, "areas.geojson")
+    assert excinfo.value.errors == [
+        "feature 1: properties must not contain NaN or Infinity"
+    ]
+
+
+@pytest.mark.parametrize("bad", [float("inf"), float("-inf"), float("nan")])
+def test_shapefile_non_finite_attribute_is_coerced_to_null(bad):
+    from src.api.services.area_upload import _to_jsonable
+
+    assert _to_jsonable(bad) is None
+
+
+@pytest.mark.parametrize("literal", ["NaN", "Inf"])
+def test_csv_square_with_a_non_finite_corner_is_refused(literal):
+    from src.api.services.area_upload import UploadValidationError, parse_csv
+
+    wkt = f"POLYGON ((0 0, 0 0.05, {literal} 0.05, 0.05 0, 0 0))"
+    with pytest.raises(UploadValidationError) as excinfo:
+        parse_csv(_csv([("A", wkt)]), "areas.csv")
+    assert excinfo.value.errors == [
+        "row 1: coordinates must be finite numbers"
+    ]
 
 
 def test_geojson_wgs84_crs_member_accepted():
