@@ -15,7 +15,7 @@ from src.agent.datasets.config import catalog_layers, resolve_selected_layer
 from src.agent.datasets.tiles import to_dataset_layers
 from src.agent.graph import fetch_zeno
 from src.agent.language import resolve_language
-from src.agent.llms import resilient_structured_output
+from src.agent.llms import resilient_output
 from src.api.schemas import ThreadNameOutput
 from src.shared.geocoding_helpers import fetch_aoi_bbox
 from src.shared.langfuse_tracing import auxiliary_config
@@ -96,6 +96,16 @@ async def replay_chat(thread_id):
                 rendered_state_elements[key].append(value)
 
                 update[key] = value
+
+            # The dedupe above drops analysis_inputs when an earlier insight
+            # had the same inputs (or also none), but the frontend reads
+            # them with each insight. So an update with an insight_id also
+            # carries that checkpoint's inputs: null for a checkpoint saved
+            # before the key existed. Every other key keeps the dedupe.
+            if "insight_id" in update:
+                update["analysis_inputs"] = checkpoint.values.get(
+                    "analysis_inputs"
+                )
 
             mtypes = set(m.type for m in update["messages"])
 
@@ -347,7 +357,7 @@ async def generate_thread_name(
           measurement from the reduction in intact forest extent, and that wording conflates the two. Use
           "tree cover loss in intact forest" instead.
         """
-        response = await resilient_structured_output(ThreadNameOutput).ainvoke(
+        response = await resilient_output(ThreadNameOutput).ainvoke(
             prompt,
             config=auxiliary_config(
                 "generate_thread_name",

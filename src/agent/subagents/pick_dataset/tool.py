@@ -27,7 +27,7 @@ from src.agent.language import (
     language_name,
     resolve_language,
 )
-from src.agent.llms import resilient_structured_output
+from src.agent.llms import resilient_output
 from src.agent.subagents.pick_dataset.prompts import DATASET_SELECTOR_PROMPT
 from src.agent.subagents.pick_dataset.schema import (
     DatasetOption,
@@ -342,8 +342,7 @@ async def _select_with_llm(
 
     logger.debug("Invoking dataset selection chain...")
     dataset_selection_chain = (
-        DATASET_SELECTION_PROMPT
-        | resilient_structured_output(DatasetSelectionResponse)
+        DATASET_SELECTION_PROMPT | resilient_output(DatasetSelectionResponse)
     ).with_config(run_name="select_dataset")
 
     selection_hints = _format_selection_hints(candidate_datasets)
@@ -641,10 +640,10 @@ async def _select_with_decisions(
         row = rows[dataset.choice]
         options = _option_questions(row)
         option_answers = await decide(state, options) if options else {}
-        reason = (
-            f"Best match for the request among the {len(rows)} datasets, "
-            f"with probability {dataset.probability:.2f}."
-        )
+        # The agent reads this reason. It tells what the dataset measures,
+        # not how it was picked: the decision model, its probabilities and
+        # the candidate count are internal.
+        reason = _first_sentence(row.get("description")) or row["dataset_name"]
         return DatasetSelectionResponse(
             selected_dataset=_option_from_answers(row, option_answers, reason),
             suggested_datasets=None,

@@ -11,10 +11,14 @@ shape. These tests assert the current behaviour.
 """
 
 import pytest
+from sqlalchemy import text
 
-from src.shared import geocoding_helpers
-from src.shared.geocoding_helpers import fetch_aoi_bbox, get_geometry_data
-from tests.conftest import seed_reference_aoi
+from src.shared.geocoding_helpers import (
+    fetch_aoi_bbox,
+    fetch_aoi_names,
+    get_geometry_data,
+)
+from tests.conftest import async_session_maker, logged, seed_reference_aoi
 
 AUTH = {"Authorization": "Bearer abc123"}
 _USER_ID = "test-user-wri"
@@ -35,30 +39,7 @@ _OTHER_POLYGON = {
 }
 
 
-class _RecordingLogger:
-    """Collect the fields of each warning. Every other call does nothing."""
-
-    def __init__(self):
-        self.warnings = []
-
-    def warning(self, event, **fields):
-        self.warnings.append(fields)
-
-    def __getattr__(self, name):
-        return lambda *args, **kwargs: None
-
-
-@pytest.fixture
-def bbox_warnings(monkeypatch):
-    """Return the list of warning fields that ``fetch_aoi_bbox`` emits.
-
-    The module logger is swapped, and ``structlog.testing.capture_logs`` is not
-    used, because ``cache_logger_on_first_use`` binds the logger at import. A
-    cached logger keeps its original processors, so capture misses the record.
-    """
-    recorder = _RecordingLogger()
-    monkeypatch.setattr(geocoding_helpers, "logger", recorder)
-    return recorder.warnings
+_BBOX_FALLBACK = "AOI bbox lookup fell back to the world bbox."
 
 
 # ---------------------------------------------------------------------------
@@ -233,15 +214,21 @@ async def test_fetch_bbox_for_mirrored_custom_area(auth_override, client):
 
 
 @pytest.mark.asyncio
-async def test_fetch_bbox_missing_row_returns_world(bbox_warnings):
+async def test_fetch_bbox_missing_row_returns_world(captured_logs):
     assert await fetch_aoi_bbox("gadm", "NOPE") == [-180.0, -90.0, 180.0, 90.0]
-    assert bbox_warnings == [
-        {"source": "gadm", "src_id": "NOPE", "reason": "no_row"}
+    assert logged(captured_logs, "warning") == [
+        {
+            "event": _BBOX_FALLBACK,
+            "log_level": "warning",
+            "source": "gadm",
+            "src_id": "NOPE",
+            "reason": "no_row",
+        }
     ]
 
 
 @pytest.mark.asyncio
-async def test_fetch_bbox_null_bbox_returns_world(bbox_warnings):
+async def test_fetch_bbox_null_bbox_returns_world(captured_logs):
     await seed_reference_aoi(
         "landmark", "L1", "No Bbox", "indigenous-and-community-land", bbox=None
     )
@@ -253,25 +240,86 @@ async def test_fetch_bbox_null_bbox_returns_world(bbox_warnings):
         90.0,
     ]
     # The row exists, so the reason separates this case from a missing row.
-    assert bbox_warnings == [
-        {"source": "landmark", "src_id": "L1", "reason": "null_bbox"}
+    assert logged(captured_logs, "warning") == [
+        {
+            "event": _BBOX_FALLBACK,
+            "log_level": "warning",
+            "source": "landmark",
+            "src_id": "L1",
+            "reason": "null_bbox",
+        }
     ]
 
 
 @pytest.mark.asyncio
-async def test_fetch_bbox_unknown_source_returns_world(bbox_warnings):
+async def test_fetch_bbox_unknown_source_returns_world(captured_logs):
     assert await fetch_aoi_bbox("nope", "1") == [-180.0, -90.0, 180.0, 90.0]
-    assert bbox_warnings == [
-        {"source": "nope", "src_id": "1", "reason": "invalid_source"}
+    assert logged(captured_logs, "warning") == [
+        {
+            "event": _BBOX_FALLBACK,
+            "log_level": "warning",
+            "source": "nope",
+            "src_id": "1",
+            "reason": "invalid_source",
+        }
     ]
 
 
 @pytest.mark.asyncio
-async def test_fetch_bbox_logs_nothing_when_the_bbox_is_found(bbox_warnings):
+async def test_fetch_bbox_logs_nothing_when_the_bbox_is_found(captured_logs):
     """The happy path stays quiet, so a warning always means a real fallback."""
     await seed_reference_aoi(
         "wdpa", "777", "Quiet Park", "protected-area", bbox=(1, 2, 3, 4)
     )
 
     assert await fetch_aoi_bbox("wdpa", "777") == [1.0, 2.0, 3.0, 4.0]
-    assert bbox_warnings == []
+    assert logged(captured_logs, "warning") == []
+
+
+# ---------------------------------------------------------------------------
+# fetch_aoi_names
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_names_are_found_by_source_and_id():
+    await seed_reference_aoi(
+        "gadm", "BRA.22_1", "Rondônia, Brazil", "state-province"
+    )
+    await seed_reference_aoi("wdpa", "BRA.22_1", "Not it", "protected-area")
+
+    names = await fetch_aoi_names([("gadm", "BRA.22_1"), ("gadm", "NOPE")])
+
+    assert names == {("gadm", "BRA.22_1"): "Rondônia, Brazil"}
+
+
+@pytest.mark.asyncio
+async def test_crossed_pairs_are_not_named():
+    """One pair's source with another pair's id is not a pair asked for."""
+    await seed_reference_aoi("gadm", "A", "Gadm A", "country")
+    await seed_reference_aoi("wdpa", "B", "Wdpa B", "protected-area")
+    await seed_reference_aoi("gadm", "B", "Gadm B", "country")
+
+    names = await fetch_aoi_names([("gadm", "A"), ("wdpa", "B")])
+
+    assert names == {("gadm", "A"): "Gadm A", ("wdpa", "B"): "Wdpa B"}
+
+
+@pytest.mark.asyncio
+async def test_a_deprecated_row_is_not_named():
+    await seed_reference_aoi("gadm", "OLD", "Old name", "country")
+    async with async_session_maker() as session:
+        await session.execute(
+            text(
+                "UPDATE aois SET is_deprecated = true "
+                "WHERE source = 'gadm' AND source_id = 'OLD'"
+            )
+        )
+        await session.commit()
+
+    assert await fetch_aoi_names([("gadm", "OLD")]) == {}
+
+
+@pytest.mark.asyncio
+async def test_no_pairs_give_no_names():
+    assert await fetch_aoi_names([]) == {}

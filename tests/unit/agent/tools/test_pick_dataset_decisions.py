@@ -79,6 +79,11 @@ async def test_picks_the_dataset_then_asks_its_options():
         ("canopy_cover", [50])
     ]
     assert result.suggested_datasets is None
+    # The agent reads the reason: no decision model internals in it.
+    for reason in (result.reason, option.reason):
+        assert reason
+        assert "probab" not in reason.lower()
+        assert "datasets" not in reason
 
     # Call 1 asks the dataset alone, with the catalog cards as options.
     (state, first), (state2, second) = calls

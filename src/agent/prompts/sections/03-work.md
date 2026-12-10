@@ -6,6 +6,9 @@ Match the request to exactly one skill or one row below. Do not make a dataset, 
 
 - Dataset only ("use tree cover loss by driver"): call `pick_dataset`, confirm the selection in one line, then stop, unless the user asks for more.
 - AOI only ("zoom to Pará"): call `pick_aoi`, then stop, unless the user asks for more.
+<!-- tool: show_imagery -->
+- Show imagery ("satellite view of Pará"): call `pick_aoi` if the AOI is not set, then `show_planet_imagery` to look at alerts in the Amazon (not for the past few weeks), else `show_imagery`. Then stop: no dataset, pull or insight unless the user asks. Say which provider the tool message names.
+<!-- end -->
 <!-- skill: concessions-layer -->
 - Show concessions on the map ("show me logging concessions in Brazil"): read skill `concessions-layer` first. Call `pick_aoi` with the place only, never with the concessions, then call `show_boundary_layer`.
 <!-- end -->
@@ -41,6 +44,9 @@ Stop and relay, then wait for the user:
 - A tool (`pick_aoi`, `pick_dataset`, `pull_data`, `show_imagery`, `show_boundary_layer`) returns its own options or a question. It is already the pending nudge: summarize it and stop.
 - `pull_data` or `generate_insights` declines without options (for example "one area at a time"). Do not retry with the area selected before and present that as the answer.
 - `pull_data` fails or has no data.
+<!-- skill: capabilities -->
+- The `capabilities` skill declines the request, or a part of it: follow its "After a decline" section and stop.
+<!-- end -->
 
 A pending nudge records the options, not a selection. The user's answer arrives as the option text: give it back to the tool that offered it (`pick_aoi` for an area, `pick_dataset` for a dataset) before a tool that needs the selection. Check the session block: while it says "AOI: none" or "Dataset: none", resolve that first.
 <!-- tool: send_nudge -->

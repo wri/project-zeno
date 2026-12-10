@@ -263,7 +263,7 @@ async def test_pick_aoi_does_not_search_a_named_concession(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_pick_aoi_logs_geocoding_miss_when_no_place_extracted(
-    monkeypatch,
+    monkeypatch, captured_logs
 ):
     """A total extraction miss must be logged even though the tool message
     itself reports status="success" (it's a clarification, not an error)."""
@@ -272,8 +272,6 @@ async def test_pick_aoi_logs_geocoding_miss_when_no_place_extracted(
         return PlaceQuery(places=[], subregion=None)
 
     monkeypatch.setattr(Geocoder, "extract", fake_extract)
-    mock_logger = MagicMock()
-    monkeypatch.setattr(tool_module, "logger", mock_logger)
 
     await pick_aoi.ainvoke(
         {
@@ -287,11 +285,12 @@ async def test_pick_aoi_logs_geocoding_miss_when_no_place_extracted(
         }
     )
 
-    mock_logger.warning.assert_any_call(
-        "geocoding_miss",
-        reason="no_place_extracted",
-        question="show me tree cover loss",
-    )
+    assert {
+        "event": "geocoding_miss",
+        "log_level": "warning",
+        "reason": "no_place_extracted",
+        "question": "show me tree cover loss",
+    } in captured_logs
 
 
 @pytest.mark.asyncio
@@ -407,7 +406,9 @@ async def test_select_best_aoi_survives_a_transient_503(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_pick_aoi_returns_no_match_when_db_search_empty(monkeypatch):
+async def test_pick_aoi_returns_no_match_when_db_search_empty(
+    monkeypatch, captured_logs
+):
     """When the DB returns no candidates, pick_aoi should return a helpful
     message instead of crashing."""
 
@@ -423,8 +424,6 @@ async def test_pick_aoi_returns_no_match_when_db_search_empty(monkeypatch):
     monkeypatch.setattr(
         tool_module, "query_aoi_database", fake_query_aoi_database
     )
-    mock_logger = MagicMock()
-    monkeypatch.setattr(tool_module, "logger", mock_logger)
 
     command = await pick_aoi.ainvoke(
         {
@@ -443,17 +442,18 @@ async def test_pick_aoi_returns_no_match_when_db_search_empty(monkeypatch):
         "no matching location"
         in str(command.update["messages"][0].content).lower()
     )
-    mock_logger.warning.assert_any_call(
-        "geocoding_miss",
-        reason="no_candidates",
-        question="trees around Nonexistent Place",
-        unmatched_places=["Nonexistent Place"],
-    )
+    assert {
+        "event": "geocoding_miss",
+        "log_level": "warning",
+        "reason": "no_candidates",
+        "question": "trees around Nonexistent Place",
+        "unmatched_places": ["Nonexistent Place"],
+    } in captured_logs
 
 
 @pytest.mark.asyncio
 async def test_pick_aoi_reports_unmatched_places_alongside_matches(
-    monkeypatch,
+    monkeypatch, captured_logs
 ):
     """When some places match and others don't, pick_aoi should still return
     the matches but name the place(s) it couldn't find rather than silently
@@ -479,8 +479,6 @@ async def test_pick_aoi_reports_unmatched_places_alongside_matches(
     monkeypatch.setattr(
         tool_module, "query_aoi_database", fake_query_aoi_database
     )
-    mock_logger = MagicMock()
-    monkeypatch.setattr(tool_module, "logger", mock_logger)
 
     command = await pick_aoi.ainvoke(
         {
@@ -499,12 +497,13 @@ async def test_pick_aoi_reports_unmatched_places_alongside_matches(
     selection = command.update["aoi_selection"]
     assert selection["aois"][0]["src_id"] == "BRA.14_1"
     assert "Nonexistent Place" in str(command.update["messages"][0].content)
-    mock_logger.warning.assert_any_call(
-        "geocoding_partial_miss",
-        question="tree cover loss in Para, Brazil and Nonexistent Place",
-        unmatched_places=["Nonexistent Place"],
-        matched_places=["Para, Brazil"],
-    )
+    assert {
+        "event": "geocoding_partial_miss",
+        "log_level": "warning",
+        "question": "tree cover loss in Para, Brazil and Nonexistent Place",
+        "unmatched_places": ["Nonexistent Place"],
+        "matched_places": ["Para, Brazil"],
+    } in captured_logs
 
 
 # ---------------------------------------------------------------------------

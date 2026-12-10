@@ -15,8 +15,9 @@ from pydantic import (
 )
 from typing_extensions import TypedDict
 
-from src.api.data_models import UserType
+from src.api.data_models import AoiRelationship, UserType
 from src.api.services.subscription import Dataset, SubscriptionChannel
+from src.api.services.widget_configs import is_renderable_imagery
 from src.api.user_profile_configs.countries import COUNTRIES
 from src.api.user_profile_configs.gis_expertise import GIS_EXPERTISE_LEVELS
 from src.api.user_profile_configs.languages import LANGUAGES
@@ -450,6 +451,42 @@ class CustomAreaModel(BaseModel):
     updated_at: datetime
 
 
+class UserAoiModel(BaseModel):
+    """One of the user's areas: a custom area they own or a reference area
+    they saved. Geometry is read separately, from
+    ``GET /api/geometry/{source}/{src_id}``."""
+
+    id: UUID = Field(..., description="The user AOI's id")
+    relationship: AoiRelationship
+    name: str = Field(
+        ..., description="The user's label, else the area's own name"
+    )
+    source: str
+    src_id: Union[int, str]
+    subtype: str
+    bbox: Optional[List[float]] = Field(
+        default=None, description="Bounding box as [west, south, east, north]"
+    )
+    created_at: datetime = Field(
+        ..., description="When the area was added to the user's areas"
+    )
+
+
+class UserAoiCreate(BaseModel):
+    """A source area to save to the user's areas, by its address."""
+
+    source: str = Field(..., description="gadm, kba, wdpa, landmark, ...")
+    src_id: Union[int, str]
+    name: Optional[str] = Field(
+        default=None,
+        description="The user's label; omit to use the area's name",
+    )
+
+
+class UserAoiRename(BaseModel):
+    name: str
+
+
 class CustomAreaCreate(BaseModel):
     name: str
     geometries: List[Polygon]
@@ -488,6 +525,23 @@ class VisibleAoiContext(BaseModel):
     name: Optional[str] = None
 
 
+class VisibleImageryContext(BaseModel):
+    """An imagery capture on the map, with the browser's scene search result
+    (see src/agent/imagery_view_status.py)."""
+
+    model_config = ConfigDict(extra="allow")
+    imagery_id: Optional[str] = None  # the recipe token (mosaic_id)
+    provider: Optional[str] = None
+    status: Optional[str] = None
+    aoi_names: Optional[List[str]] = None
+    target_date: Optional[str] = None
+    window_days: Optional[int] = None
+    max_cloud_cover: Optional[int] = None
+    item_count: Optional[int] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+
+
 class ViewContext(BaseModel):
     """Ambient frontend view state — what the user is currently looking at.
 
@@ -515,6 +569,8 @@ class ViewContext(BaseModel):
     # Set on the dashboard page, alongside dashboard_name.
     dashboard_id: Optional[str] = None
     dashboard_name: Optional[str] = None
+    # Imagery captures on the map and their scene search results.
+    visible_imagery: Optional[List[VisibleImageryContext]] = None
 
 
 class ChatRequest(BaseModel):
@@ -618,6 +674,51 @@ class InsightChartResponse(BaseModel):
     divergent_colors: Optional[Dict[str, str]] = None
 
 
+class AnalysisArea(BaseModel):
+    """One area of a data pull.
+
+    ``source`` and ``src_id`` identify the area together, never the name.
+    Both are null when the pull did not record them (older pulls kept
+    names only).
+    """
+
+    name: str
+    source: Optional[str]
+    src_id: Optional[str]
+
+
+class AnalysisInput(BaseModel):
+    """The inputs of one data pull that an insight was computed from.
+
+    Absence convention: every field is always present, and a nullable field
+    is an explicit ``null``, never omitted. A list of these is ``null`` when
+    the inputs were not recorded (the insight was saved before its pulls
+    were linked exactly, or its analysis read no pull), and never ``[]``.
+
+    ``canopy_cover`` is the threshold the pull sent to the analytics API
+    (the dataset default when none was selected), or ``null`` for a dataset
+    that takes none or a pull stored before the threshold was.
+    """
+
+    areas: List[AnalysisArea]
+    dataset_id: Optional[int]
+    dataset_name: str
+    pulled_start_date: str = Field(
+        description=(
+            "Start of the data pull, as an ISO date. It can be earlier than "
+            "the period the chart shows."
+        )
+    )
+    pulled_end_date: str = Field(
+        description=(
+            "End of the data pull, as an ISO date. It can be later than the "
+            "period the chart shows."
+        )
+    )
+    canopy_cover: Optional[int]
+    context_layer: Optional[str]
+
+
 class InsightResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -627,6 +728,12 @@ class InsightResponse(BaseModel):
     insight_text: str
     follow_up_suggestions: List[str]
     statistics_ids: List[str] = []
+    # One entry per pull the insight was computed from, in pull order.
+    # Always present: null when the inputs were not recorded, never [] (see
+    # AnalysisInput). No default, so every response must state it.
+    analysis_inputs: Optional[
+        Annotated[List[AnalysisInput], Field(min_length=1)]
+    ]
     charts: List[InsightChartResponse]
     codeact_parts: List[CodeActPartResponse]
     is_public: bool
@@ -709,7 +816,8 @@ class AnalyzeRequest(BaseModel):
         default=None,
         description=(
             "Minimum canopy cover in percent, for the datasets with a "
-            "`canopy_cover` parameter. The default is 30."
+            "`canopy_cover` parameter. The default is 30, or 10 with the "
+            "`natural_forest` context layer."
         ),
     )
     thread_id: Optional[str] = Field(
@@ -804,8 +912,9 @@ class DashboardWidgetCreateRequest(BaseModel):
             "Map widgets: a self-contained layer snapshot under exactly one "
             "of the keys `dataset` (resolved tile_url, optional `layers` for "
             "a multi-layer dataset's independently-toggleable siblings, "
-            "context layers, parameters, dates) or `imagery` (Sentinel-2 "
-            "mosaic_id and tile URLs); optional `viewport` override — by "
+            "context layers, parameters, dates) or `imagery` (a Planet "
+            "`tile_url`, or the Sentinel-2 recipe token in `mosaic_id`); "
+            "optional `viewport` override — by "
             "default map widgets render fitted to the dashboard's area. "
             "Text widgets: `text` (markdown string) and an optional "
             "`source`: `template` for an analysis template's fixed note, "
@@ -845,8 +954,9 @@ class DashboardWidgetCreateRequest(BaseModel):
     def validate_map_config(self) -> "DashboardWidgetCreateRequest":
         """Map widgets need a renderable layer snapshot in config.
 
-        Only the discriminator and its tile_url are checked — the remaining
-        snapshot keys may evolve without a schema change here.
+        Only the discriminator and what the layer renders from are checked
+        (a tile_url; for Sentinel-2 imagery the mosaic_id) — the
+        remaining snapshot keys may evolve without a schema change here.
         """
         if self.widget_type != "map":
             return self
@@ -858,7 +968,13 @@ class DashboardWidgetCreateRequest(BaseModel):
                 "'dataset' or 'imagery'"
             )
         layer = config[kinds[0]]
-        if not isinstance(layer, dict) or not layer.get("tile_url"):
+        if kinds[0] == "imagery":
+            if not is_renderable_imagery(layer):
+                raise ValueError(
+                    "map widget imagery config requires a tile_url, or "
+                    "a Sentinel-2 mosaic_id"
+                )
+        elif not isinstance(layer, dict) or not layer.get("tile_url"):
             raise ValueError(
                 f"map widget {kinds[0]} config requires a tile_url"
             )
@@ -1072,10 +1188,7 @@ class SectionFromTemplateResponse(BaseModel):
     widget_ids: List[UUID]
     warnings: List[str] = Field(
         default=[],
-        description=(
-            "Optional widgets that failed and were left out, for example "
-            "no cloud-free imagery."
-        ),
+        description=("Optional widgets that failed and were left out."),
     )
     dashboard: DashboardResponse
 
@@ -1109,7 +1222,10 @@ class DashboardAlertsSummaryRequest(BaseModel):
 
 class DashboardAlertsResponse(BaseModel):
     integrated_alerts: Optional[float] = Field(
-        description="Alert area in hectares; null when it could not be fetched."
+        description=(
+            "High and highest confidence alert area in hectares; null when "
+            "it could not be fetched or read."
+        )
     )
     errors: Dict[str, str] = Field(
         default={}, description="Why an alert type could not be fetched."
@@ -1122,7 +1238,8 @@ class DashboardAlertsSummaryResponse(BaseModel):
     dashboards: Dict[UUID, DashboardAlertsResponse] = Field(
         description=(
             "Dashboards the user may see that have an integrated alerts chart "
-            "and a GADM country, state-province or district-county AOI."
+            "and a GADM country, state-province or district-county AOI, or "
+            "a custom area AOI."
         )
     )
 

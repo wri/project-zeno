@@ -18,6 +18,7 @@ from src.agent.datasets.handlers.analytics_handler import (
 )
 from src.agent.datasets.handlers.base import DataPullResult
 from src.agent.i18n import MESSAGES
+from src.agent.imagery import Sentinel2ImageryProvider
 from src.agent.imagery.base import ImageryProviderResult
 from src.agent.models import ImageryState
 from src.api.services.analysis_templates import builder, text
@@ -43,6 +44,8 @@ from src.api.services.analysis_templates.registry import (
 )
 from src.api.services.dashboard_alerts import AlertsUnavailableError
 from src.api.user_profile_configs.languages import LANGUAGES
+from src.shared.imagery_recipe import decode_recipe
+from tests.conftest import logged
 from tests.unit.api.analysis_templates.test_text import _FakeModel
 from tests.unit.api.services.test_alerts_list import FakeHandler, FakeLatest
 from tests.unit.api.services.test_chart_generators import (
@@ -79,11 +82,13 @@ def _dashboard(aois=None):
     )
 
 
-def _pull(success=True, data=None, message=""):
+def _pull(success=True, data=None, message="", canopy_cover=None):
     return DataPullResult(
         success=success,
         data=ROWS if data is None else data,
         message=message,
+        analytics_api_url="https://analytics.example.com/result/1",
+        canopy_cover=canopy_cover,
     )
 
 
@@ -189,6 +194,31 @@ async def test_builds_three_widgets_in_template_order():
     # nrt-monitoring sets no size and no context layer.
     assert not any("size" in w.config for w in widgets)
     assert widgets[1].config["dataset"]["context_layer"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_chart_widget_carries_the_statistics_of_its_pull():
+    mocks, stack = _patches(written=("section-1", ["w1", "w2", "w3"]))
+
+    await _apply(stack)
+
+    pull = mocks.pull.await_args_list[0].kwargs
+    chart_widget = mocks.write.await_args.kwargs["widgets"][0]
+    (pull_record,) = chart_widget.statistics
+    # The dashboard's area, with the id it stores.
+    assert pull_record.areas == [
+        {"name": "Paraná", "source": "gadm", "src_id": "BRA.16_1"}
+    ]
+    assert pull_record.dataset_id == INTEGRATED_ALERTS_ID
+    assert pull_record.dataset_name == "Integrated alerts"
+    # The period clamped to the dataset, as pulled.
+    assert (pull_record.start_date, pull_record.end_date) == (
+        pull["start_date"],
+        pull["end_date"],
+    )
+    assert pull_record.source_url == "https://analytics.example.com/result/1"
+    assert pull_record.canopy_cover is None
+    assert pull_record.context_layer is None
 
 
 @pytest.mark.asyncio
@@ -376,6 +406,139 @@ async def test_unexpected_error_in_required_widget_writes_nothing():
         await _apply(stack)
 
     mocks.write.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_required_failure_is_logged_as_an_error(captured_logs):
+    mocks, stack = _patches(pull=_pull(success=False, message="API down"))
+
+    with pytest.raises(WidgetFailedError):
+        await _apply(stack)
+
+    assert [r["event"] for r in logged(captured_logs, "error")] == [
+        "analysis_template_required_widget_failed"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_required_failure_log_names_the_cause_and_the_build(
+    captured_logs,
+):
+    dashboard = _dashboard()
+    mocks, stack = _patches(pull=_pull(success=False, message="API down"))
+
+    with pytest.raises(WidgetFailedError):
+        await _apply(stack, dashboard=dashboard)
+
+    (fields,) = logged(captured_logs, "error")
+    assert fields["template"] == "nrt-monitoring"
+    assert fields["dashboard_id"] == str(dashboard.id)
+    assert fields["aoi"] == "gadm/BRA.16_1"
+    assert fields["kind"] == "chart"
+    assert "API down" in fields["error"]
+
+
+@pytest.mark.asyncio
+async def test_an_exception_without_a_message_still_names_its_type(
+    captured_logs,
+):
+    # httpx.ReadTimeout() and friends stringify to "".
+    mocks, stack = _patches()
+    mocks.pull.side_effect = TimeoutError()
+
+    with pytest.raises(WidgetFailedError):
+        await _apply(stack)
+
+    (fields,) = logged(captured_logs, "error")
+    assert "TimeoutError" in fields["error"]
+
+
+@pytest.mark.asyncio
+async def test_an_unexpected_exception_is_logged_with_its_traceback(
+    captured_logs,
+):
+    mocks, stack = _patches()
+    error = RuntimeError("boom")
+    mocks.pull.side_effect = error
+
+    with pytest.raises(WidgetFailedError):
+        await _apply(stack)
+
+    (fields,) = logged(captured_logs, "error")
+    assert fields["exc_info"] is error
+
+
+@pytest.mark.asyncio
+async def test_an_expected_template_error_is_logged_without_a_traceback(
+    captured_logs,
+):
+    mocks, stack = _patches(pull=_pull(success=False, message="API down"))
+
+    with pytest.raises(WidgetFailedError):
+        await _apply(stack)
+
+    (fields,) = logged(captured_logs, "error")
+    assert fields.get("exc_info") is None
+
+
+@pytest.mark.asyncio
+async def test_an_optional_failure_is_not_logged_as_an_error(captured_logs):
+    no_imagery = ImageryProviderResult(
+        status="error", message="No cloud-free imagery in the period."
+    )
+    mocks, stack = _patches(imagery=no_imagery)
+
+    await _apply(stack)
+
+    assert logged(captured_logs, "error") == []
+
+
+@pytest.mark.asyncio
+async def test_an_unexpected_widget_exception_warns_with_its_traceback(
+    captured_logs,
+):
+    mocks, stack = _patches()
+    error = RuntimeError("boom")
+    mocks.imagery.side_effect = error
+
+    await _apply(stack)
+
+    (fields,) = logged(
+        captured_logs, "warning", "analysis_template_widget_failed"
+    )
+    assert fields["exc_info"] is error
+
+
+@pytest.mark.asyncio
+async def test_an_expected_widget_failure_warns_without_a_traceback(
+    captured_logs,
+):
+    no_imagery = ImageryProviderResult(
+        status="error", message="No cloud-free imagery in the period."
+    )
+    mocks, stack = _patches(imagery=no_imagery)
+
+    await _apply(stack)
+
+    (fields,) = logged(
+        captured_logs, "warning", "analysis_template_widget_failed"
+    )
+    assert fields.get("exc_info") is None
+
+
+@pytest.mark.asyncio
+async def test_a_widget_warning_names_an_exception_without_a_message(
+    captured_logs,
+):
+    mocks, stack = _patches()
+    mocks.imagery.side_effect = TimeoutError()
+
+    await _apply(stack)
+
+    (fields,) = logged(
+        captured_logs, "warning", "analysis_template_widget_failed"
+    )
+    assert "TimeoutError" in fields["error"]
 
 
 @pytest.mark.asyncio
@@ -748,18 +911,36 @@ async def test_alerts_widget_for_a_key_biodiversity_area():
 
 
 @pytest.mark.asyncio
-async def test_alerts_widget_for_an_unsupported_area_writes_nothing():
+async def test_alerts_widget_covers_a_municipality():
     town = SimpleNamespace(
         source="gadm",
         src_id="BRA.16.137.1_1",
         subtype="municipality",
+        name="Curitiba",
+        position=0,
+    )
+
+    mocks = await _apply_alerts(dashboard=_dashboard(aois=[town]))
+
+    (widget,) = mocks.write.await_args.kwargs["widgets"]
+    assert widget.config["alerts"]["aoi"]["subtype"] == "municipality"
+
+
+@pytest.mark.asyncio
+async def test_alerts_widget_for_an_unsupported_area_writes_nothing():
+    unknown = SimpleNamespace(
+        source="gadm",
+        src_id="BRA.16.137.1_1",
+        subtype="planet",
         name="Somewhere",
         position=0,
     )
     mocks, stack = _patches()
 
-    with pytest.raises(WidgetFailedError, match="municipality"):
-        await _apply(stack, dashboard=_dashboard(aois=[town]), template=ALERTS)
+    with pytest.raises(WidgetFailedError, match="planet"):
+        await _apply(
+            stack, dashboard=_dashboard(aois=[unknown]), template=ALERTS
+        )
 
     mocks.pull.assert_not_awaited()
     mocks.write.assert_not_awaited()
@@ -813,7 +994,9 @@ def _split_pulls(natural=NATURAL_FOREST_DATA, all_loss=ALL_LOSS_DATA):
         in_natural_forest = (
             kwargs["dataset"].get("context_layer") == "natural_forest"
         )
-        return _pull(data=natural if in_natural_forest else all_loss)
+        return _pull(
+            data=natural if in_natural_forest else all_loss, canopy_cover=10
+        )
 
     return pull
 
@@ -852,6 +1035,13 @@ async def test_natural_forest_loss_pulls_natural_forest_and_all_loss_at_10():
     }
     (widget,) = mocks.write.await_args.kwargs["widgets"]
     assert (widget.widget_type, widget.config) == ("insight", {})
+    # Both pulls, natural forest first, each at the 10% it sent.
+    assert [
+        (pull.context_layer, pull.canopy_cover) for pull in widget.statistics
+    ] == [("natural_forest", 10), (None, 10)]
+    assert {
+        (pull.start_date, pull.end_date) for pull in widget.statistics
+    } == {("2021-01-01", "2025-12-31")}
     (chart,) = widget.insight.charts
     assert chart.series_fields == ["Other tree cover", "Natural forest"]
     assert chart.color_map == {
@@ -1040,6 +1230,24 @@ async def test_post_2020_forest_loss_builds_its_three_widgets():
         kwargs["template"]["start_date"],
         kwargs["template"]["end_date"],
     ) == ("2021-01-01", "2025-12-31")
+
+
+@pytest.mark.asyncio
+async def test_template_imagery_is_a_client_recipe_with_no_search():
+    """The real Sentinel-2 provider (unpatched): the template's imagery widget
+    holds the request for the browser, with no tile URL and no mosaic."""
+    mocks, stack = _patches(written=("section-1", ["w1", "w2", "w3"]))
+    mocks.pull.side_effect = _split_pulls()
+    real = Sentinel2ImageryProvider()
+    mocks.imagery.side_effect = real.get_imagery
+    _with_fallback_text(mocks)
+    await _apply(stack, template=POST_2020)
+
+    *_, imagery = mocks.write.await_args.kwargs["widgets"]
+    snapshot = imagery.config["imagery"]
+    assert snapshot["tile_url"] is None
+    recipe = decode_recipe(snapshot["mosaic_id"])
+    assert (recipe.target_date, recipe.window_days) == (TODAY, 30)
 
 
 @pytest.mark.asyncio
