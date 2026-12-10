@@ -449,6 +449,25 @@ MESSAGES: dict[str, dict[str, str]] = {
         "sw": "target_date batili '{target_date}'. Tumia muundo wa YYYY-MM-DD.",
         "tr": "Geçersiz target_date '{target_date}'. YYYY-AA-GG biçimini kullanın.",
     },
+    # The AOI names of the area refusal, cut short: a global query names
+    # about 200 countries.
+    "show_imagery.aoi_names_more": {
+        "en": "{names} and {count} more",
+        "es": "{names} y {count} más",
+        "fr": "{names} et {count} autres",
+        "pt": "{names} e mais {count}",
+        "id": "{names} dan {count} lainnya",
+        "de": "{names} und {count} weitere",
+        "it": "{names} e altri {count}",
+        "nl": "{names} en {count} andere",
+        "ru": "{names} и ещё {count}",
+        "zh": "{names} 及另外 {count} 个区域",
+        "ar": "{names} و{count} أخرى",
+        "hi": "{names} और {count} अन्य",
+        "vi": "{names} và {count} khu vực khác",
+        "sw": "{names} na mengine {count}",
+        "tr": "{names} ve {count} alan daha",
+    },
     "show_imagery.aoi_too_large": {
         "en": "{aois} spreads over an area of about {area_km2} km². Sentinel-2 imagery is available only for areas that spread over {limit_km2} km² or less, so no imagery is shown. Pick a smaller area, such as a municipality, a protected area or a part of it.",
         "es": "{aois} se extiende sobre un área de unos {area_km2} km². Las imágenes Sentinel-2 solo están disponibles para áreas que se extienden sobre {limit_km2} km² o menos, por lo que no se muestran imágenes. Elija un área más pequeña, como un municipio, un área protegida o una parte de ella.",

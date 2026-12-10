@@ -42,6 +42,17 @@ async def test_refusal_message_groups_digits_without_a_comma():
     assert "50\u202f000 km² or less" in result.message
 
 
+async def test_refusal_lists_at_most_five_names():
+    # A global query: every country has the world bbox.
+    countries = [aoi(f"C{i}", [-180.0, -90.0, 180.0, 90.0]) for i in range(7)]
+    result = await Sentinel2ImageryProvider().get_imagery(
+        request(aois=countries)
+    )
+    assert result.message.startswith(
+        "C0, C1, C2, C3, C4 and 2 more spreads over"
+    )
+
+
 async def test_shows_an_aoi_with_a_small_spread():
     result = await Sentinel2ImageryProvider().get_imagery(
         request(aois=[aoi("Jaru", JARU_BBOX)])

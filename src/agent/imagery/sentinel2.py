@@ -113,6 +113,22 @@ def _grouped(value: float) -> str:
     return f"{round(value):,}".replace(",", "\u202f")
 
 
+# The most AOI names the area refusal lists.
+_MAX_LISTED_NAMES = 5
+
+
+async def _listed_names(names: list[str], language: Optional[str]) -> str:
+    """The names, or the first of them and a count of the others."""
+    if len(names) <= _MAX_LISTED_NAMES:
+        return ", ".join(names)
+    return await t(
+        "show_imagery.aoi_names_more",
+        language,
+        names=", ".join(names[:_MAX_LISTED_NAMES]),
+        count=len(names) - _MAX_LISTED_NAMES,
+    )
+
+
 class Sentinel2ImageryProvider:
     """Resolve a Sentinel-2 request into the imagery state the map renders."""
 
@@ -129,7 +145,7 @@ class Sentinel2ImageryProvider:
                 message=await t(
                     "show_imagery.aoi_too_large",
                     request.language,
-                    aois=", ".join(aoi_names),
+                    aois=await _listed_names(aoi_names, request.language),
                     area_km2=_grouped(area),
                     limit_km2=_grouped(MAX_AREA_KM2),
                 ),
