@@ -2,8 +2,9 @@
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Dict, List, Literal, Optional, get_args
+from typing import Dict, List, Literal, Optional, Protocol, get_args
 
+import pandas as pd
 from pydantic import BaseModel, Field, model_validator
 
 # The chart types the frontend can render. `ChartType` is the validating
@@ -104,3 +105,26 @@ class ExecutionResult:
     insight: Optional[MultiChartInsight]
 
     error: Optional[str] = None
+
+
+class CodeExecutor(Protocol):
+    """Runs the analysis code for ``generate_insights``.
+
+    An executor gets the prompt and the pulled data, lets a model write and
+    run Python on the data, and returns what the code saved
+    (``chart_data.csv`` and ``insight.json``) as an ``ExecutionResult``. How
+    the data gets to the code is the executor's job: the Gemini executor
+    sends each DataFrame as CSV inline data.
+    """
+
+    def build_file_references(
+        self, dataframes: List[tuple[pd.DataFrame, str]]
+    ) -> str:
+        """The prompt section that tells the model where each input is."""
+        ...
+
+    async def execute(
+        self, prompt: str, dataframes: List[tuple[pd.DataFrame, str]]
+    ) -> ExecutionResult:
+        """Run the analysis. Errors are returned in ``error``, not raised."""
+        ...

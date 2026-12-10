@@ -230,18 +230,21 @@ class GeminiCodeExecutor:
         )
 
     async def execute(
-        self, prompt: str, inline_data_parts: List[Dict]
+        self, prompt: str, dataframes: List[tuple[pd.DataFrame, str]]
     ) -> ExecutionResult:
         """
         Execute code with Gemini, with retry and fallback.
 
         Args:
             prompt: Analysis prompt
-            inline_data_parts: List of inline_data dicts from prepare_dataframes()
+            dataframes: (DataFrame, display_name) tuples. Each one is sent
+                as CSV inline data, in order, so the prompt can name it
+                ``input_file_{i}.csv``.
 
         Returns:
             ExecutionResult with outputs and chart data
         """
+        inline_data_parts = await self.prepare_dataframes(dataframes)
         content_parts = [{"text": prompt}] + inline_data_parts
         models = [self.model] + self.fallback_models
 

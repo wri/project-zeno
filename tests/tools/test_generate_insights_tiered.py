@@ -519,14 +519,11 @@ async def test_generate_insights_persists_statistics_provenance(monkeypatch):
         def build_file_references(self, dataframes):
             return "input_file_0.csv"
 
-        async def prepare_dataframes(self, dataframes):
-            return []
-
-        async def execute(self, analysis_prompt, file_refs):
+        async def execute(self, analysis_prompt, dataframes):
             return FakeExecutionResult()
 
     monkeypatch.setattr(
-        generate_insights_module, "GeminiCodeExecutor", FakeExecutor
+        generate_insights_module, "make_code_executor", FakeExecutor
     )
 
     class _Text:
@@ -611,15 +608,12 @@ async def test_generate_insights_threads_dataset_id_and_resolves_colors(
         def build_file_references(self, dataframes):
             return "input_file_0.csv"
 
-        async def prepare_dataframes(self, dataframes):
-            return []
-
-        async def execute(self, analysis_prompt, file_refs):
+        async def execute(self, analysis_prompt, dataframes):
             captured_prompt["value"] = analysis_prompt
             return FakeExecutionResult()
 
     monkeypatch.setattr(
-        generate_insights_module, "GeminiCodeExecutor", FakeExecutor
+        generate_insights_module, "make_code_executor", FakeExecutor
     )
 
     class _Text:
