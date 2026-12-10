@@ -21,6 +21,7 @@ from src.agent.datasets.config import (
 )
 from src.agent.datasets.dates import revise_date_range
 from src.agent.datasets.tiles import get_tile_services_for_dataset
+from src.agent.display_state import display_state
 from src.agent.i18n import t
 from src.agent.language import (
     DEFAULT_LANGUAGE,
@@ -28,6 +29,7 @@ from src.agent.language import (
     resolve_language,
 )
 from src.agent.llms import resilient_output
+from src.agent.selection_refs import format_dataset_ref
 from src.agent.subagents.pick_dataset.prompts import DATASET_SELECTOR_PROMPT
 from src.agent.subagents.pick_dataset.schema import (
     DatasetOption,
@@ -753,6 +755,63 @@ async def _select_with_rag_and_llm(
     )
 
 
+async def build_dataset_result(
+    option: DatasetOption,
+    start_date: Optional[str],
+    end_date: Optional[str],
+    candidate_datasets: Optional[pd.DataFrame] = None,
+) -> DatasetSelectionResult:
+    """The full selection of a chosen dataset: its catalog fields, the
+    date range clamped to its coverage, and its map layers.
+
+    ``pick_dataset`` calls it with the option the model chose. ``pull_data``
+    calls it with an option parsed from a dataset reference."""
+    if candidate_datasets is None:
+        candidate_datasets = profile_datasets()
+    selected_row = candidate_datasets[
+        candidate_datasets.dataset_id == option.dataset_id
+    ].iloc[0]
+
+    effective_start_date, effective_end_date, _ = await revise_date_range(
+        start_date,
+        end_date,
+        selected_row.dataset_id,
+        option.context_layer,
+    )
+    dataset_tile_url, context_layers, layers = get_tile_services_for_dataset(
+        option,
+        selected_row,
+        effective_start_date,
+        effective_end_date,
+    )
+
+    dataset_result = DatasetSelectionResult(
+        dataset_id=selected_row.dataset_id,
+        dataset_name=selected_row.dataset_name,
+        context_layer=option.context_layer,
+        selected_layer=option.selected_layer,
+        parameters=option.parameters,
+        start_date=effective_start_date,
+        end_date=effective_end_date,
+        reason=option.reason,
+        tile_url=dataset_tile_url,
+        layers=layers,
+        analytics_api_endpoint=selected_row.analytics_api_endpoint,
+        description=selected_row.description,
+        prompt_instructions=selected_row.prompt_instructions,
+        methodology=selected_row.methodology,
+        cautions=selected_row.cautions,
+        function_usage_notes=selected_row.function_usage_notes,
+        citation=selected_row.citation,
+        content_date=selected_row.content_date,
+        selection_hints=selected_row.selection_hints,
+        code_instructions=selected_row.code_instructions,
+        presentation_instructions=selected_row.presentation_instructions,
+        context_layers=context_layers,
+    )
+    return dataset_result
+
+
 class DatasetSelector:
     """Dataset-selection subagent: resolves a request to the best dataset.
 
@@ -892,48 +951,8 @@ class DatasetSelector:
             f"Reason: {option.reason}"
         )
 
-        selected_row = candidate_datasets[
-            candidate_datasets.dataset_id == option.dataset_id
-        ].iloc[0]
-
-        effective_start_date, effective_end_date, _ = await revise_date_range(
-            start_date,
-            end_date,
-            selected_row.dataset_id,
-            option.context_layer,
-        )
-        dataset_tile_url, context_layers, layers = (
-            get_tile_services_for_dataset(
-                option,
-                selected_row,
-                effective_start_date,
-                effective_end_date,
-            )
-        )
-
-        dataset_result = DatasetSelectionResult(
-            dataset_id=selected_row.dataset_id,
-            dataset_name=selected_row.dataset_name,
-            context_layer=option.context_layer,
-            selected_layer=option.selected_layer,
-            parameters=option.parameters,
-            start_date=effective_start_date,
-            end_date=effective_end_date,
-            reason=option.reason,
-            tile_url=dataset_tile_url,
-            layers=layers,
-            analytics_api_endpoint=selected_row.analytics_api_endpoint,
-            description=selected_row.description,
-            prompt_instructions=selected_row.prompt_instructions,
-            methodology=selected_row.methodology,
-            cautions=selected_row.cautions,
-            function_usage_notes=selected_row.function_usage_notes,
-            citation=selected_row.citation,
-            content_date=selected_row.content_date,
-            selection_hints=selected_row.selection_hints,
-            code_instructions=selected_row.code_instructions,
-            presentation_instructions=selected_row.presentation_instructions,
-            context_layers=context_layers,
+        dataset_result = await build_dataset_result(
+            option, start_date, end_date, candidate_datasets
         )
 
         layer = dataset_result.context_layer
@@ -966,6 +985,7 @@ class DatasetSelector:
             available_layers = displayed_layer = "none"
 
         tool_message = f"""# About the selection
+    Dataset reference (pass to pull_data as dataset_ref): {format_dataset_ref(dataset_result.model_dump())}
     Selected dataset name: {dataset_result.dataset_name}
     Selected context layer: {dataset_result.context_layer}
     Map layers available: {available_layers}
@@ -1047,7 +1067,7 @@ async def pick_dataset(
     )
     return await DatasetSelector().resolve(
         query,
-        aoi_selection=state.get("aoi_selection"),
+        aoi_selection=display_state(state).get("aoi_selection"),
         start_date=start_date,
         end_date=end_date,
         tool_call_id=tool_call_id,

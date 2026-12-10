@@ -38,8 +38,14 @@ from src.shared.database import (
 )
 from src.shared.logging_config import get_logger
 from src.shared.version import get_version
+from src.zeno_mcp.server import ExactMountPath, mcp_server
+from src.zeno_mcp.server import build_app as build_mcp_app
 
 logger = get_logger(__name__)
+
+# The MCP server of the analysis chain (src/zeno_mcp). The agent calls its
+# tools over HTTP; its session manager runs in the API's lifespan.
+mcp_app = build_mcp_app()
 
 
 def _add_cors_headers_for_error(request: Request, response: Response) -> None:
@@ -78,7 +84,8 @@ async def lifespan(app: FastAPI):
     await initialize_global_pool()
     await _warn_if_aois_empty()
     await get_checkpointer_pool()
-    yield
+    async with mcp_server.session_manager.run():
+        yield
     await close_global_pool()
     await close_checkpointer_pool()
 
@@ -212,3 +219,6 @@ app.include_router(metadata.router)
 app.include_router(admin.router)
 app.include_router(traces.router)
 app.include_router(zap.router)
+
+app.mount("/mcp", mcp_app)
+app.add_middleware(ExactMountPath, path="/mcp")

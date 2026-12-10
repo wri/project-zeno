@@ -21,12 +21,14 @@ from src.agent.agent_config import (
 )
 from src.agent.llms import FALLBACK_MODELS, MODEL
 from src.agent.middleware import (
+    DisplayArtifactMiddleware,
     OneStateWriterMiddleware,
     SessionContextMiddleware,
 )
 from src.agent.prompts import INLINE_SKILLS, build_prompt
 from src.agent.state import AgentState
 from src.agent.tool_spec import set_bound_availability
+from src.agent.tools.chain_mcp import set_agent_profile, with_chain_tools
 from src.agent.view_pages import prompt_section
 from src.shared.config import SharedSettings
 from src.shared.logging_config import get_logger
@@ -172,6 +174,10 @@ def _build_middleware():
 
     5. OneStateWriterMiddleware: keeps one state-writing tool call in each
        model step, so two tools never write the same state key in one step
+
+    DisplayArtifactMiddleware runs inside handle_tool_errors: it copies the
+    display keys of a tool's state update onto its message's artifact, which
+    the frontend reads (docs/selection-ids-plan.md, D5).
     """
     middleware = [
         ModelRetryMiddleware(
@@ -184,6 +190,7 @@ def _build_middleware():
     if FALLBACK_MODELS:
         middleware.append(ModelFallbackMiddleware(*FALLBACK_MODELS))
     middleware.append(handle_tool_errors)
+    middleware.append(DisplayArtifactMiddleware())
     middleware.append(SessionContextMiddleware())
     middleware.append(OneStateWriterMiddleware())
     return middleware
@@ -217,12 +224,15 @@ async def fetch_zeno(
     if config is None:
         config = registry.resolve(ff)
     set_bound_availability(config.availability())
+    set_agent_profile(config.name)
     logger.info("Agent profile set", profile=config.name)
     if checkpointer is _CHECKPOINTER_UNSET:
         checkpointer = await fetch_checkpointer()
     zeno_agent = create_agent(
         model=MODEL,
-        tools=config.bound_tools(),
+        # The analysis chain runs behind MCP (src/zeno_mcp) and writes no
+        # agent state; its results carry their display payload as artifacts.
+        tools=await with_chain_tools(config.bound_tools()),
         state_schema=AgentState,
         system_prompt=config.system_prompt or get_prompt(config, page=page),
         middleware=_build_middleware(),

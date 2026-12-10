@@ -17,6 +17,7 @@ from langgraph.prebuilt import InjectedState
 from langgraph.types import Command
 from sqlalchemy import select
 
+from src.agent.display_state import display_state
 from src.agent.tool_spec import ToolCategory, ToolSpec
 from src.agent.tools.common import (
     dashboard_updated_command,
@@ -83,7 +84,7 @@ async def add_to_dashboard(
     """
     state = state or {}
 
-    target_insight = insight_id or state.get("insight_id")
+    target_insight = insight_id or display_state(state).get("insight_id")
     if not target_insight:
         return error_command(
             "No insight to add. Generate or recall an insight first, or "

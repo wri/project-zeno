@@ -20,7 +20,10 @@ from src.api.data_models import UserOrm, UserType
 from src.api.schemas import UserModel
 from src.shared.database import get_session_from_pool_dependency
 from src.shared.logging_config import bind_request_logging_context, get_logger
-from src.shared.request_context import set_current_user_id
+from src.shared.request_context import (
+    set_current_bearer,
+    set_current_user_id,
+)
 
 logger = get_logger(__name__)
 
@@ -41,6 +44,7 @@ async def fetch_user_from_rw_api(
         return None
 
     token = authorization.credentials
+    set_current_bearer(token)
 
     if is_machine_user_token(token):
         return await validate_machine_user_token(token, session, request)

@@ -332,21 +332,20 @@ async def test_pull_data_refuses_two_areas_for_curated_only_dataset():
         async def pull_data(self, **kwargs):
             raise AssertionError("handler must not run")
 
-    with patch(
-        "src.agent.tools.pull_data.data_pull_orchestrator", Orchestrator()
+    async def resolve_aois(refs):
+        return [BRAZIL, PERU]
+
+    with (
+        patch(
+            "src.agent.tools.pull_data.data_pull_orchestrator", Orchestrator()
+        ),
+        patch("src.agent.tools.pull_data.resolve_aois", resolve_aois),
     ):
         command = await pull_data.coroutine(
             query="compare Brazil and Peru",
-            state={
-                "dataset": {
-                    "dataset_id": LAND_GHG_INVENTORY_ID,
-                    "dataset_name": LGMS_NAME,
-                },
-                "aoi_selection": {
-                    "name": "Brazil, Peru",
-                    "aois": [BRAZIL, PERU],
-                },
-            },
+            aoi_ids=["gadm:BRA", "gadm:PER"],
+            dataset_ref=str(LAND_GHG_INVENTORY_ID),
+            state={},
             tool_call_id="call-1",
         )
 

@@ -13,6 +13,7 @@ from langfuse.langchain import CallbackHandler
 from src.agent.agent_config import AgentConfigRegistry, default_registry
 from src.agent.datasets.config import catalog_layers, resolve_selected_layer
 from src.agent.datasets.tiles import to_dataset_layers
+from src.agent.display_state import DISPLAY_KWARG
 from src.agent.graph import fetch_zeno
 from src.agent.language import resolve_language
 from src.agent.llms import resilient_output
@@ -219,7 +220,23 @@ async def stream_chat(
 
     ui_action_content = "\n".join(ui_action_message).strip()
     if ui_action_content:
-        messages.append(HumanMessage(content=ui_action_content))
+        # The selection rides on its message too, so display_state orders
+        # it against the tool results of the thread (the chain tools write
+        # no state). The state keys stay for the frontend's replay of the
+        # human message.
+        ui_display = {
+            key: state_updates[key]
+            for key in ("aoi_selection", "dataset", "start_date", "end_date")
+            if key in state_updates
+        }
+        messages.append(
+            HumanMessage(
+                content=ui_action_content,
+                additional_kwargs=(
+                    {DISPLAY_KWARG: ui_display} if ui_display else {}
+                ),
+            )
+        )
 
     if not ui_action_only and query:
         messages.append(HumanMessage(content=query))

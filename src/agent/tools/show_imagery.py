@@ -14,6 +14,7 @@ from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
 from langgraph.types import Command
 
+from src.agent.display_state import display_state
 from src.agent.i18n import t
 from src.agent.imagery import (
     ImageryProviderResult,
@@ -79,7 +80,7 @@ async def build_request(
     Returning the failure as a Command keeps both tools' happy paths flat.
     """
     language = (state or {}).get("language") or DEFAULT_LANGUAGE
-    aois = ((state or {}).get("aoi_selection") or {}).get("aois") or []
+    aois = (display_state(state).get("aoi_selection") or {}).get("aois") or []
     if not aois:
         return feedback(await t("show_imagery.no_aoi", language), tool_call_id)
 

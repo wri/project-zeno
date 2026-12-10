@@ -21,6 +21,7 @@ from src.agent.datasets.handlers.analytics_handler import (
     merge_lgms_sections,
 )
 from src.agent.datasets.palette import get_dataset_palette
+from src.agent.display_state import display_state
 from src.agent.i18n import t
 from src.agent.language import DEFAULT_LANGUAGE, language_name
 from src.agent.subagents.analyst.charts import (
@@ -40,6 +41,10 @@ from src.agent.tool_spec import ToolCategory, ToolSpec
 from src.agent.tools.inspect_view_context import format_chart_data
 from src.agent.tools.pull_data import fetch_statistics_from_url
 from src.api.repositories.insight_writer import persist_insight
+from src.api.repositories.statistics_reader import (
+    StatisticsNotFound,
+    load_statistics,
+)
 from src.api.services.analysis_inputs import inputs_from_statistics
 from src.shared.logging_config import get_logger
 from src.shared.request_context import current_user_id
@@ -926,22 +931,49 @@ async def _build_curated_insight(
     return insight, message
 
 
-async def _generate(
+def catalog_dataset(statistics: list[dict]) -> dict:
+    """The dataset fields the analyst reads, from the catalog entry of the
+    latest pull, with that pull's context layer.
+
+    Taken from the pull and not from ``state["dataset"]``: the user can pick
+    another dataset after the pull, and the analysis of the pull must keep
+    the instructions of its own dataset."""
+    if not statistics:
+        return {}
+    latest = statistics[-1]
+    entry = next(
+        (d for d in DATASETS if d["dataset_id"] == latest.get("dataset_id")),
+        None,
+    )
+    if entry is None:
+        return {}
+    return {**entry, "context_layer": latest.get("context_layer")}
+
+
+async def generate(
+    *,
     query: str,
-    state: Optional[Dict],
-    tool_call_id: Optional[str],
-    chart: Optional[ChartRoute] = None,
+    statistics_ids: list[str],
+    chart: Optional[ChartRoute] = "standard",
+    language: str = DEFAULT_LANGUAGE,
+    tool_call_id: Optional[str] = None,
 ) -> Command:
-    if not state or "statistics" not in state:
-        error_msg = "No statistics available yet. Please pull data first."
-        logger.error(error_msg)
-        return _error_command(error_msg, tool_call_id)
+    """Analyse the stored pulls ``statistics_ids``. Reads no agent state.
+
+    The agent tool and the MCP server both call it."""
+    try:
+        statistics = await load_statistics(statistics_ids, current_user_id())
+    except StatisticsNotFound as e:
+        return _error_command(
+            f"{e}. Use the statistics_id that pull_data returned.",
+            tool_call_id,
+        )
     return await Analyst().analyze(
         query,
-        statistics=state["statistics"],
-        dataset=state.get("dataset") or {},
+        statistics=statistics,
+        dataset=catalog_dataset(statistics),
         tool_call_id=tool_call_id,
-        language=state.get("language") or DEFAULT_LANGUAGE,
+        language=language,
         chart=chart,
     )
 
@@ -949,18 +981,43 @@ async def _generate(
 @tool("generate_insights")
 async def generate_insights(
     query: str,
+    statistics_ids: Optional[list[str]] = None,
     chart: ChartRoute = "standard",
     state: Annotated[Optional[Dict], InjectedState] = None,
     tool_call_id: Annotated[Optional[str], InjectedToolCallId] = None,
 ) -> Command:
     """Analyze pulled data and produce one chart insight.
 
+    Pass the statistics_id of each pull to analyse in `statistics_ids`, as
+    pull_data returned it. A comparison of two datasets needs both ids.
+
     chart="standard" (the default) shows the standard chart of the dataset
     when one fits the pull, and returns its rows and facts to answer from;
     when none fits, it draws a custom chart. chart="custom" always draws a
     custom chart.
     """
-    return await _generate(query, state, tool_call_id, chart)
+    state = state or {}
+    language = state.get("language") or DEFAULT_LANGUAGE
+    if not statistics_ids:
+        # Transition fallback (one release): the latest pull of the thread.
+        latest = (display_state(state).get("statistics") or [])[-1:]
+        statistics_ids = [s["id"] for s in latest if s.get("id")]
+        logger.warning(
+            "generate_insights_without_statistics_ids",
+            fallback=statistics_ids,
+        )
+        if not statistics_ids:
+            return _error_command(
+                "No statistics available yet. Please pull data first.",
+                tool_call_id,
+            )
+    return await generate(
+        query=query,
+        statistics_ids=statistics_ids,
+        chart=chart,
+        language=language,
+        tool_call_id=tool_call_id,
+    )
 
 
 # The generate_insights tool: curated charts first (docs/curated-charts-first-plan.md).
@@ -968,9 +1025,10 @@ SPEC = ToolSpec(
     tool=generate_insights,
     category=ToolCategory.SUBAGENT,
     prompt_fragment=(
-        '- generate_insights(query, chart="standard"|"custom"): analyst '
-        "subagent. Turns pulled data into one chart insight. Requires "
-        'pull_data to have run first. chart="standard" (the default) shows '
+        '- generate_insights(query, statistics_ids, chart="standard"|"custom"): '
+        "analyst subagent. Turns pulled data into one chart insight. Pass "
+        "the statistics_id of each pull to analyse, as pull_data returned "
+        'it. chart="standard" (the default) shows '
         "the standard chart of the dataset when one fits the pull, and "
         "returns its figures; when none fits, it draws a custom chart. Use "
         '"standard" for a first analysis of an area and a dataset, and when '

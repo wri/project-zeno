@@ -9,24 +9,34 @@ This restores harness idea #2 ("current state auto-loads every turn").
 """
 
 from datetime import date
+from typing import Optional
 
 from langchain.agents.middleware.types import AgentMiddleware, ModelRequest
-from langchain_core.messages import SystemMessage
+from langchain_core.messages import SystemMessage, ToolMessage
+from langgraph.types import Command
 
 from src.agent.datasets.curated_only import (
     CURATED_ONLY_SESSION_NOTE,
     is_curated_only,
 )
+from src.agent.display_state import DISPLAY_KEYS, display_state
 from src.agent.language import DEFAULT_LANGUAGE, language_name
+from src.agent.selection_refs import dataset_ref_or_none, format_aoi_ref
 from src.agent.view_pages import get_page, on_screen_counts
+
+# A subregion selection can hold up to 1000 areas. The session block is sent
+# with every model call, so it lists the first ones only.
+MAX_SESSION_AOI_IDS = 100
 
 
 def format_session_block(state: dict) -> str:
     """Render a short text block summarizing the current session state.
 
-    Reads the current AgentState (see src/agent/state.py): aoi_selection,
-    dataset, start_date/end_date, statistics, insight_id.
+    Reads the current selection from the messages' display payloads
+    (src/agent/display_state.py): aoi_selection, dataset, start_date/end_date,
+    statistics, imagery, insight_id.
     """
+    state = display_state(state)
     today = date.today().isoformat()
     lines = [f"[Session — {today}]"]
 
@@ -43,6 +53,18 @@ def format_session_block(state: dict) -> str:
     if name:
         suffix = f" ({len(aois)} area(s))" if aois else ""
         lines.append(f"AOI: {name}{suffix}")
+        if aois:
+            refs = [format_aoi_ref(a) for a in aois[:MAX_SESSION_AOI_IDS]]
+            more = len(aois) - len(refs)
+            lines.append(
+                "  aoi_ids: "
+                + ", ".join(refs)
+                + (
+                    f" (and {more} more: see the pick_aoi result)"
+                    if more
+                    else ""
+                )
+            )
     else:
         lines.append("AOI: none")
 
@@ -70,6 +92,9 @@ def format_session_block(state: dict) -> str:
         if is_curated_only(dataset.get("dataset_id")):
             line += f" — {CURATED_ONLY_SESSION_NOTE}"
         lines.append(line)
+        ref = dataset_ref_or_none(dataset)
+        if ref:
+            lines.append(f"  dataset_ref: {ref}")
     else:
         lines.append("Dataset: none")
 
@@ -82,10 +107,18 @@ def format_session_block(state: dict) -> str:
     stats = state.get("statistics") or []
     if stats:
         labels = []
-        for s in stats:
-            label = s.get("id") or s.get("dataset_name") or "?"
-            labels.append(str(label))
-        lines.append(f"Pulled data: {len(stats)} ({', '.join(labels)})")
+        # The latest pulls, with what each holds, so the model can pass the
+        # right statistics_ids to generate_insights.
+        for s in stats[-5:]:
+            areas = ", ".join(s.get("aoi_names") or [])
+            if len(areas) > 60:
+                areas = areas[:57] + "..."
+            labels.append(
+                f"{s.get('id') or '?'} = {s.get('dataset_name') or '?'}, "
+                f"{areas}, {s.get('start_date')} to {s.get('end_date')}"
+            )
+        lines.append(f"Pulled data: {len(stats)} (latest last)")
+        lines.extend(f"  statistics_id {label}" for label in labels)
     else:
         lines.append("Pulled data: none")
 
@@ -207,3 +240,49 @@ class OneStateWriterMiddleware(AgentMiddleware):
         if len(kept) == len(tool_calls):
             return None
         return {"messages": [last.model_copy(update={"tool_calls": kept})]}
+
+
+def with_display_artifact(result, tool_call_id: Optional[str]):
+    """Copy the display keys of a tool's state update onto the artifact of
+    its own message.
+
+    One copy for every tool, so the artifact and the state update cannot
+    differ. The model never reads an artifact: LangChain sends only the
+    message content to the model. A message that already has an artifact
+    keeps it."""
+    if not isinstance(result, Command) or not isinstance(result.update, dict):
+        return result
+    update = result.update
+    payload = {key: update[key] for key in DISPLAY_KEYS if key in update}
+    if not payload:
+        return result
+    messages = list(update.get("messages") or [])
+    for index, message in enumerate(messages):
+        if (
+            isinstance(message, ToolMessage)
+            and message.tool_call_id == tool_call_id
+            and message.artifact is None
+        ):
+            messages[index] = message.model_copy(update={"artifact": payload})
+            return Command(
+                graph=result.graph,
+                update={**update, "messages": messages},
+                resume=result.resume,
+                goto=result.goto,
+            )
+    return result
+
+
+class DisplayArtifactMiddleware(AgentMiddleware):
+    """Put each tool's display payload on its message (see
+    ``with_display_artifact``)."""
+
+    def wrap_tool_call(self, request, handler):
+        return with_display_artifact(
+            handler(request), request.tool_call.get("id")
+        )
+
+    async def awrap_tool_call(self, request, handler):
+        return with_display_artifact(
+            await handler(request), request.tool_call.get("id")
+        )
