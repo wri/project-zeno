@@ -23,9 +23,9 @@ LEVEL_SERIES = {
 # Provisional until the VIIRS map layer sets its legend colours, which the
 # bars should match.
 SERIES_COLORS = {
-    HIGH_SERIES: "#BD0026",
-    NOMINAL_SERIES: "#F03B20",
-    LOW_SERIES: "#FD8D3C",
+    HIGH_SERIES: "#B11509",
+    NOMINAL_SERIES: "#F14600",
+    LOW_SERIES: "#FF9203",
 }
 
 
