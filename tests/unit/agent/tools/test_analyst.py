@@ -51,10 +51,7 @@ def _executor(*code_blocks):
                 f"- input_file_{i}.csv" for i in range(len(dataframes))
             )
 
-        async def prepare_dataframes(self, dataframes):
-            return []
-
-        async def execute(self, prompt, file_refs):
+        async def execute(self, prompt, dataframes):
             return ExecutionResult(
                 parts=[
                     CodeActPart(type=PartType.CODE_BLOCK, content=code)
@@ -100,7 +97,7 @@ def run():
             patch.object(analyst_tool, "persist_insight", persist),
             patch.object(analyst_tool, "current_user_id", return_value="u"),
             patch.object(
-                analyst_tool, "GeminiCodeExecutor", _executor(*code_blocks)
+                analyst_tool, "make_code_executor", _executor(*code_blocks)
             ),
             patch.object(
                 analyst_tool, "InsightTextGenerator", FakeTextGenerator

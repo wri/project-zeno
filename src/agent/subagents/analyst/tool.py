@@ -28,7 +28,7 @@ from src.agent.subagents.analyst.charts import (
     InsightChart,
     resolve_chart_colors,
 )
-from src.agent.subagents.analyst.code_executors import GeminiCodeExecutor
+from src.agent.subagents.analyst.code_executors import make_code_executor
 from src.agent.subagents.analyst.code_executors.base import (
     ChartInsight,
     MultiChartInsight,
@@ -528,7 +528,7 @@ class Analyst:
             else None
         )
 
-        executor = GeminiCodeExecutor()
+        executor = make_code_executor()
         analysis_prompt = build_analysis_prompt(
             query,
             executor.build_file_references(dataframes),
@@ -541,8 +541,7 @@ class Analyst:
         )
         logger.debug(f"Analysis prompt:\n{analysis_prompt}")
 
-        file_refs = await executor.prepare_dataframes(dataframes)
-        result = await executor.execute(analysis_prompt, file_refs)
+        result = await executor.execute(analysis_prompt, dataframes)
 
         text_output = " ".join(
             part.content
