@@ -57,8 +57,9 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "need those details to answer."
     ),
     "show_imagery": (
-        "Show Sentinel-2 imagery of the AOI in state (pick_aoi first; its "
-        f"bounding box must be {MAX_AREA_KM2:,} km² or less, else an error). "
+        "Show Sentinel-2 imagery of the AOI in state (pick_aoi first; the "
+        f"bounding box of all AOIs in state together must be {MAX_AREA_KM2:,} "
+        "km² or less, else an error). "
         "Global, any date. "
         "`target_date` (YYYY-MM-DD) centres a search of ±`window_days` "
         "(default 7, max 183); null means about the past two weeks. With "
@@ -78,8 +79,9 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "gives the latest month (tell the user that it is the most recent "
         'available Planet imagery). For other places or for "latest" or '
         '"recent" imagery, use show_imagery. Outside its footprint the tool '
-        "falls back to Sentinel-2 by itself and says so. Regional areas "
-        "up to about 50,000 km²."
+        "falls back to Sentinel-2 by itself and says so. "
+        "Regional areas only: the bounding box of all AOIs together must be "
+        f"{MAX_AREA_KM2:,} km² or less."
     ),
     "search_blogs": (
         "Research subagent: searches the WRI and LCL Insights articles and "

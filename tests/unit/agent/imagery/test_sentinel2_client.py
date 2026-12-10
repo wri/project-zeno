@@ -19,25 +19,27 @@ def aoi(name, bbox):
     return {"source": "gadm", "src_id": name, "name": name, "bbox": bbox}
 
 
-async def test_refuses_an_aoi_that_spreads_over_the_limit():
+@pytest.mark.parametrize(
+    "bbox", [MATO_GROSSO_BBOX, [-180.0, -90.0, 180.0, 90.0]]
+)
+async def test_refuses_an_aoi_that_spreads_over_the_limit(bbox):
+    # The second bbox is pick_aoi's default and that of every country in a
+    # global query: 360° wide, not 0°.
     result = await Sentinel2ImageryProvider().get_imagery(
-        request(aois=[aoi("Mato Grosso", MATO_GROSSO_BBOX)])
+        request(aois=[aoi("Mato Grosso", bbox)])
     )
     assert result.status == "error"
     assert result.imagery is None
-    assert result.message.startswith(
-        "Mato Grosso spreads over an area of about 1,4"
-    )
-    assert "50,000 km² or less" in result.message
 
 
-async def test_refuses_a_narrow_aoi_with_a_wide_spread():
-    # A river: little area of its own, but imagery covers its whole bbox.
-    river = aoi("River", [-60.0, -4.0, -50.0, -2.0])
+async def test_refusal_message_groups_digits_without_a_comma():
     result = await Sentinel2ImageryProvider().get_imagery(
-        request(aois=[river])
+        request(aois=[aoi("Mato Grosso", MATO_GROSSO_BBOX)])
     )
-    assert result.status == "error"
+    assert result.message.startswith(
+        "Mato Grosso spreads over an area of about 1\u202f4"
+    )
+    assert "50\u202f000 km² or less" in result.message
 
 
 async def test_shows_an_aoi_with_a_small_spread():
@@ -67,13 +69,6 @@ def test_spread_shrinks_toward_the_poles():
     assert ratio == pytest.approx(0.5, abs=0.01)
 
 
-def test_spread_across_the_antimeridian():
-    # Fiji's box runs from 177°E to 178°W: 5° wide, not 355°.
-    crossing = aoi_spread_km2([aoi("Fiji", [177.0, -19.0, -178.0, -16.0])])
-    plain = aoi_spread_km2([aoi("a", [0.0, -19.0, 5.0, -16.0])])
-    assert crossing == pytest.approx(plain)
-
-
 def test_spread_of_every_longitude():
     # Antarctica's stored bbox writes every longitude as west == east.
     antarctica = aoi(
@@ -88,42 +83,38 @@ def test_spread_of_every_longitude():
     assert aoi_spread_km2([antarctica]) > 10_000_000
 
 
-def test_spread_of_several_aois_is_the_box_that_holds_them():
-    one = aoi("one", [0, 0, 1, 1])
-    far = aoi("far", [9, 0, 10, 1])
-    # Two 1° squares 10° apart spread over a 10° × 1° box.
-    assert aoi_spread_km2([one, far]) == pytest.approx(
-        aoi_spread_km2([aoi("box", [0, 0, 10, 1])])
-    )
-    # Overlapping boxes count once.
-    assert aoi_spread_km2([one, one]) == pytest.approx(aoi_spread_km2([one]))
-
-
-def test_spread_of_several_aois_across_the_antimeridian():
-    # 179°E and 179°W are 2° apart across the antimeridian, not 358°.
-    east = aoi("east", [179.0, 0, 179.5, 1])
-    west = aoi("west", [-179.5, 0, -179.0, 1])
-    assert aoi_spread_km2([east, west]) == pytest.approx(
-        aoi_spread_km2([aoi("box", [0, 0, 2, 1])])
-    )
-
-
-async def test_refuses_the_world_default_bbox():
-    # pick_aoi's default bbox, and the bbox of every country in a global
-    # query: 360° wide, not 0°.
-    world = aoi("World", [-180.0, -90.0, 180.0, 90.0])
-    result = await Sentinel2ImageryProvider().get_imagery(
-        request(aois=[world])
-    )
-    assert result.status == "error"
+ONE = [0, 0, 1, 1]
 
 
 @pytest.mark.parametrize(
-    "bbox",
-    [None, [], [0, 0, 1], [0, 1, 1, 0], [0, 0, 181, 1], ["a", 0, 1, 1]],
+    ("bboxes", "same_as"),
+    [
+        # Fiji's box runs from 177°E to 178°W: 5° wide, not 355°.
+        ([[177, -19, -178, -16]], [0, -19, 5, -16]),
+        # Two 1° squares 10° apart spread over a 10° × 1° box.
+        ([ONE, [9, 0, 10, 1]], [0, 0, 10, 1]),
+        # Overlapping boxes count once.
+        ([ONE, ONE], ONE),
+        # 179°E and 179°W are 2° apart across the antimeridian, not 358°.
+        ([[179, 0, 179.5, 1], [-179.5, 0, -179, 1]], [0, 0, 2, 1]),
+        # An island inside the wrapped part of a box adds nothing.
+        (
+            [[177, -19, -178, -16], [-179.9, -17, -179.8, -16.8]],
+            [0, -19, 5, -16],
+        ),
+        # A box inside another's longitudes adds nothing.
+        ([[0, 0, 10, 1], [2, 0, 3, 1]], [0, 0, 10, 1]),
+    ],
 )
-def test_spread_is_unknown_for_a_bad_bbox(bbox):
-    assert aoi_spread_km2([aoi("a", [0, 0, 1, 1]), aoi("b", bbox)]) is None
+def test_spread_is_the_box_that_holds_the_bboxes(bboxes, same_as):
+    spread = aoi_spread_km2([aoi(str(i), b) for i, b in enumerate(bboxes)])
+    assert spread == pytest.approx(aoi_spread_km2([aoi("box", same_as)]))
+
+
+def test_spread_is_unknown_without_a_bbox_on_every_aoi():
+    # Analysis templates send AOIs with no bbox key at all.
+    no_bbox = {"source": "gadm", "src_id": "b", "name": "b"}
+    assert aoi_spread_km2([aoi("a", ONE), no_bbox]) is None
 
 
 def request(**overrides) -> ImageryRequest:

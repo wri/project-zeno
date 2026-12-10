@@ -11,7 +11,7 @@ exists only in the browser; it reports it in ``view_context.visible_imagery``.
 
 import math
 from datetime import date, timedelta
-from typing import Any, Optional
+from typing import Optional
 
 from src.agent.i18n import t
 from src.agent.imagery.base import ImageryProviderResult, ImageryRequest
@@ -56,50 +56,31 @@ def resolve_recipe(request: ImageryRequest) -> ImageryRecipe:
 _AUTHALIC_RADIUS_KM = 6371.0072
 
 
-Box = tuple[float, float, float, float]
+def _lon_spans(west: float, east: float) -> list[tuple[float, float]]:
+    """A bbox's longitudes as arcs (west, east) that do not cross ±180.
 
-
-def _parse_bbox(bbox: Any) -> Optional[Box]:
-    """[west, south, east, north] in degrees, or None for a bad value."""
-    try:
-        west, south, east, north = (float(value) for value in bbox)
-    except (TypeError, ValueError):
-        return None
-    if not -90 <= south <= north <= 90:
-        return None
-    if not (-180 <= west <= 180 and -180 <= east <= 180):
-        return None
-    return west, south, east, north
-
-
-def _lon_span(west: float, east: float) -> tuple[float, float]:
-    """A bbox's longitudes as (start, width) on the circle.
-
-    west > east crosses the antimeridian. west == east is every longitude:
-    the antimeridian-aware bbox of Antarctica is [0, -90, 0, -59.6].
+    west == east is every longitude: the antimeridian-aware bbox of
+    Antarctica is [0, -90, 0, -59.6]. west > east crosses the antimeridian.
     """
     if west == east:
-        return -180.0, 360.0
-    # [-180, ..., 180, ...] is 360° wide: not a modulo, which gives 0.
-    return west, east - west if east > west else east - west + 360
+        return [(-180.0, 180.0)]
+    if west > east:
+        return [(west, 180.0), (-180.0, east)]
+    return [(west, east)]
 
 
 def _combined_width(spans: list[tuple[float, float]]) -> float:
     """Degrees of longitude of the smallest arc that holds every span: 360
-    less the largest gap between them."""
-    if any(width >= 360 for _, width in spans):
-        return 360.0
-    ordered = sorted(spans)
+    less the largest gap between them, the wrap gap included."""
     merged: list[list[float]] = []
-    for start, width in ordered:
-        end = start + width
-        if merged and start <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], end)
+    for west, east in sorted(spans):
+        if merged and west <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], east)
         else:
-            merged.append([start, end])
+            merged.append([west, east])
     gaps = [b[0] - a[1] for a, b in zip(merged, merged[1:])]
     gaps.append(merged[0][0] + 360 - merged[-1][1])
-    return 360 - max(0.0, max(gaps))
+    return 360 - max(gaps)
 
 
 def aoi_spread_km2(aois: list[dict]) -> Optional[float]:
@@ -107,13 +88,15 @@ def aoi_spread_km2(aois: list[dict]) -> Optional[float]:
 
     This is the area the imagery covers, not the area of the shapes: a
     river or a group of islands spreads over far more than its own area.
-    None when an AOI has no usable bbox; the browser checks again.
+    None when an AOI has no bbox; the browser checks again.
     """
-    parsed = [_parse_bbox(aoi.get("bbox")) for aoi in aois]
-    boxes: list[Box] = [box for box in parsed if box is not None]
-    if not boxes or len(boxes) < len(parsed):
+    boxes: list[list[float]] = [b for aoi in aois if (b := aoi.get("bbox"))]
+    # No bbox to measure (analysis-template AOIs carry none).
+    if not aois or len(boxes) < len(aois):
         return None
-    width = _combined_width([_lon_span(box[0], box[2]) for box in boxes])
+    width = _combined_width(
+        [span for west, _, east, _ in boxes for span in _lon_spans(west, east)]
+    )
     south = min(box[1] for box in boxes)
     north = max(box[3] for box in boxes)
     return (
@@ -121,6 +104,13 @@ def aoi_spread_km2(aois: list[dict]) -> Optional[float]:
         * math.radians(width)
         * (math.sin(math.radians(north)) - math.sin(math.radians(south)))
     )
+
+
+def _grouped(value: float) -> str:
+    """Whole units grouped with a narrow no-break space, the rule of
+    hectares() in src/api/services/charts/facts.py. A comma would read as a
+    decimal mark in some of the languages the message is translated to."""
+    return f"{round(value):,}".replace(",", "\u202f")
 
 
 class Sentinel2ImageryProvider:
@@ -140,8 +130,8 @@ class Sentinel2ImageryProvider:
                     "show_imagery.aoi_too_large",
                     request.language,
                     aois=", ".join(aoi_names),
-                    area_km2=f"{area:,.0f}",
-                    limit_km2=f"{MAX_AREA_KM2:,}",
+                    area_km2=_grouped(area),
+                    limit_km2=_grouped(MAX_AREA_KM2),
                 ),
             )
 
