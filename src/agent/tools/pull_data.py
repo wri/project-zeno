@@ -1,5 +1,6 @@
 import asyncio
-from typing import Annotated, Any, Dict, Optional
+from dataclasses import dataclass
+from typing import Annotated, Dict, Optional
 
 import httpx
 import structlog
@@ -9,16 +10,20 @@ from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
 from langgraph.types import Command
 
+from src.agent.datasets.config import DATASETS
 from src.agent.datasets.curated_only import is_curated_only
-from src.agent.datasets.dates import revise_date_range
 from src.agent.datasets.handlers.analytics_handler import (
     AnalyticsHandler,
     analytics_api_headers,
 )
 from src.agent.datasets.handlers.base import DataPullResult
-from src.agent.datasets.tiles import with_date_range
 from src.agent.i18n import t
 from src.agent.language import DEFAULT_LANGUAGE
+from src.agent.selection_refs import (
+    SelectionRefError,
+    parse_dataset_ref,
+    resolve_aois,
+)
 from src.agent.tool_spec import (
     ToolCategory,
     ToolSpec,
@@ -131,104 +136,119 @@ def _human_feedback(content: str, tool_call_id: Optional[str]) -> Command:
     )
 
 
-# English-only (guidance for the model, not user-facing prose). A pending
-# *_choice nudge records the offered options, never a selection — the user's
-# reply still has to go through pick_aoi/pick_dataset to reach state.
-_PENDING_CHOICE_NOTE = (
-    "\n\n(A {nudge_type} nudge is still pending, offering: {options}. The "
-    "user's last message is their pick among these — pass it to {resolver} "
-    "to resolve it, then call pull_data again.)"
-)
+def selection_label(aois: list[dict], selection_name: Optional[str]) -> str:
+    """The display name of a selection: the name pick_aoi gave it, else one
+    built from the AOI names."""
+    if selection_name:
+        return selection_name
+    names = [aoi["name"] for aoi in aois]
+    if len(names) <= 3:
+        return ", ".join(names)
+    return f"{names[0]}, {names[1]} and {len(names) - 2} other areas"
 
 
-def _pending_choice_note(state: Dict, nudge_type: str, resolver: str) -> str:
-    nudge = state.get("nudge") or {}
-    options = nudge.get("options") or []
-    if nudge.get("type") != nudge_type or not options:
-        return ""
-    return _PENDING_CHOICE_NOTE.format(
-        nudge_type=nudge_type,
-        options="; ".join(str(o) for o in options),
-        resolver=resolver,
-    )
+@dataclass
+class PullOutcome:
+    """What one pull gives, with no agent state: the message for the model,
+    and the values the caller shows or stores.
+
+    ``feedback`` is True for a refusal or a failure that the user must see.
+    Then only ``message`` is set."""
+
+    message: str
+    feedback: bool = False
+    statistics: Optional[dict] = None
+    aoi_selection: Optional[dict] = None
+    dataset: Optional[dict] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
 
 
-@tool("pull_data")
-async def pull_data(
-    query: str,
-    state: Annotated[Dict, InjectedState],
+async def pull(
+    *,
+    aoi_ids: list[str],
+    dataset_ref: str,
+    query: str = "",
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
     change_over_time_query: bool = False,
-    tool_call_id: Annotated[Optional[str], InjectedToolCallId] = None,
-) -> Command:
-    """Pull data for the selected AOIs and dataset between start_date and end_date (YYYY-MM-DD)."""
-    language = state.get("language") or DEFAULT_LANGUAGE
+    selection_name: Optional[str] = None,
+    language: str = DEFAULT_LANGUAGE,
+    thread_id: Optional[str] = None,
+) -> PullOutcome:
+    """Pull the statistics of the AOIs ``aoi_ids`` for the dataset selection
+    ``dataset_ref``, store the pull, and return it.
 
-    # Selection guards. pick_aoi/pick_dataset can end a turn with a *_choice
-    # nudge instead of a selection, and the user's click comes back as plain
-    # message text — so the model can reach this tool while state holds no
-    # AOI/dataset. Answer with feedback instead of a KeyError, which the
-    # model would see as an opaque failure and retry blind.
-    dataset = state.get("dataset") or {}
-    if not dataset:
-        return _human_feedback(
-            await t("pull_data.no_dataset", language)
-            + _pending_choice_note(state, "dataset_choice", "pick_dataset"),
-            tool_call_id,
-        )
+    Reads no agent state. The agent tool and the MCP server both call it."""
+    try:
+        selection = parse_dataset_ref(dataset_ref)
+    except SelectionRefError as e:
+        return PullOutcome(message=str(e), feedback=True)
 
-    # Data-layer guard: never pull a dataset the current agent profile hides,
-    # even if it reaches this tool by a path that bypassed pick_dataset's
-    # candidate filter (re-pick, /analyze, dataset persisted in state).
-    if dataset.get("dataset_name") in bound_availability().excluded_datasets:
-        return _human_feedback(
-            await t(
+    # Data-layer guard: never pull a dataset the current agent profile hides.
+    entry_name = next(
+        (
+            d["dataset_name"]
+            for d in DATASETS
+            if d["dataset_id"] == selection["dataset_id"]
+        ),
+        "",
+    )
+    if entry_name in bound_availability().excluded_datasets:
+        return PullOutcome(
+            message=await t(
                 "pull_data.dataset_not_available",
                 language,
-                dataset_name=dataset["dataset_name"],
+                dataset_name=entry_name,
             ),
-            tool_call_id,
+            feedback=True,
         )
 
-    if not (state.get("aoi_selection") or {}).get("aois"):
-        return _human_feedback(
-            await t("pull_data.no_aoi", language)
-            + _pending_choice_note(state, "aoi_choice", "pick_aoi"),
-            tool_call_id,
-        )
+    try:
+        aois = await resolve_aois(aoi_ids)
+    except SelectionRefError as e:
+        return PullOutcome(message=str(e), feedback=True)
 
     # A curated-only dataset has no comparison view: its charts add up every
     # row of a year, so two areas would show as one silent sum.
-    if (
-        is_curated_only(dataset.get("dataset_id"))
-        and len(state["aoi_selection"]["aois"]) > 1
-    ):
-        return _human_feedback(
-            await t(
+    if is_curated_only(selection["dataset_id"]) and len(aois) > 1:
+        return PullOutcome(
+            message=await t(
                 "pull_data.single_area_only",
                 language,
-                dataset_name=dataset.get("dataset_name", ""),
+                dataset_name=entry_name,
             ),
-            tool_call_id,
+            feedback=True,
         )
 
-    aoi_names = [a["name"] for a in state["aoi_selection"]["aois"]]
-    logger.info(
-        f"PULL-DATA-TOOL: AOI: {aoi_names}, Dataset: {dataset.get('dataset_name', '')}, Start Date: {start_date}, End Date: {end_date}"
-    )
+    # Deferred: the subagents package imports the analyst, which imports
+    # this module.
+    from src.agent.subagents.pick_dataset.schema import DatasetOption
+    from src.agent.subagents.pick_dataset.tool import build_dataset_result
 
-    effective_start, effective_end, range_clamped = await revise_date_range(
-        start_date,
-        end_date,
-        dataset["dataset_id"],
-        dataset.get("context_layer"),
+    option = DatasetOption(
+        dataset_id=selection["dataset_id"],
+        context_layer=selection["context_layer"],
+        selected_layer=selection["selected_layer"],
+        parameters=selection["parameters"],
+        reason="Given as a dataset reference.",
     )
+    dataset_result = await build_dataset_result(option, start_date, end_date)
+    dataset = dataset_result.model_dump()
+    # build_dataset_result always clamps both dates to the dataset's range.
+    if dataset_result.start_date is None or dataset_result.end_date is None:
+        raise ValueError("The dataset selection has no date range.")
+    effective_start: str = dataset_result.start_date
+    effective_end: str = dataset_result.end_date
+    range_clamped = (
+        start_date is not None and start_date != effective_start
+    ) or (end_date is not None and end_date != effective_end)
+
     if (end_date is not None and end_date < effective_start) or (
         start_date is not None and start_date > effective_end
     ):
-        return _human_feedback(
-            await t(
+        return PullOutcome(
+            message=await t(
                 "pull_data.date_out_of_range",
                 language,
                 start_date=start_date,
@@ -237,52 +257,41 @@ async def pull_data(
                 available_start=effective_start,
                 available_end=effective_end,
             ),
-            tool_call_id,
+            feedback=True,
         )
 
-    tool_messages = []
+    aoi_names = [a["name"] for a in aois]
+    logger.info(
+        f"PULL-DATA-TOOL: AOI: {aoi_names}, Dataset: {dataset['dataset_name']}, Start Date: {effective_start}, End Date: {effective_end}"
+    )
+
     result = await data_pull_orchestrator.pull_data(
         query=query,
         dataset=dataset,
         start_date=effective_start,
         end_date=effective_end,
         change_over_time_query=change_over_time_query,
-        aois=state["aoi_selection"]["aois"],
+        aois=aois,
     )
-
-    # Create tool message
-    tool_messages.append(result.message)
     logger.debug(f"Pull data tool message: {result.message}")
 
     if not result.success:
         # Keep the handler's reason, so the agent can explain the failure.
         # The reason can hold a full API response with the AOI geometry, so
         # it is cut short.
-        return _human_feedback(
-            await t(
+        return PullOutcome(
+            message=await t(
                 "pull_data.no_data",
                 language,
                 dataset_name=dataset["dataset_name"],
             )
             + f"\n\n{(result.message or '')[:500]}",
-            tool_call_id,
+            feedback=True,
         )
-
-    if range_clamped:
-        tool_messages.append(
-            f"Date range was adjusted to the dataset's available range: {effective_start} to {effective_end} "
-            f"(requested: {start_date} to {end_date}). Warn the user about this adjustment."
-        )
-
-    tool_message = ToolMessage(
-        content="|".join(tool_messages) if tool_messages else "No data pulled",
-        tool_call_id=tool_call_id,
-    )
 
     raw = result.data if isinstance(result.data, dict) else {}
     aoi_id_to_name = dict(zip(raw.get("aoi_id", []), raw.get("name", [])))
 
-    aois = state["aoi_selection"]["aois"]
     statistics = {
         "dataset_name": dataset["dataset_name"],
         "dataset_id": dataset.get("dataset_id"),
@@ -292,7 +301,7 @@ async def pull_data(
         # ID-backed statistics keep state light; fetch data from source_url when needed.
         "data": {},
         "aoi_id_to_name": aoi_id_to_name,
-        "aoi_names": [aoi["name"] for aoi in aois],
+        "aoi_names": aoi_names,
         # src_id is only unique per source, so sources are kept parallel to ids.
         "aoi_ids": [aoi["src_id"] for aoi in aois],
         "aoi_sources": [aoi["source"] for aoi in aois],
@@ -300,8 +309,6 @@ async def pull_data(
         "context_layer": dataset.get("context_layer"),
         "canopy_cover": result.canopy_cover,
     }
-
-    ctx = structlog.contextvars.get_contextvars()
     statistics["id"] = await persist_statistics(
         PulledStatistics(
             dataset_id=statistics["dataset_id"],
@@ -314,40 +321,94 @@ async def pull_data(
                     "name": a["name"],
                     "source": a["source"],
                     "src_id": a["src_id"],
+                    "subtype": a["subtype"],
                 }
                 for a in aois
             ],
             parameters=statistics["parameters"],
             context_layer=statistics["context_layer"],
             canopy_cover=statistics["canopy_cover"],
+            aoi_id_to_name=aoi_id_to_name,
         ),
         user_id=current_user_id(),
-        thread_id=ctx.get("thread_id"),
+        thread_id=thread_id,
     )
 
-    update: dict[str, Any] = {
-        "statistics": [statistics],
-        "start_date": effective_start,
-        "end_date": effective_end,
-        "messages": [tool_message],
-    }
-    # The map shows the dataset's dates, which can differ from the range analysed.
-    if (dataset.get("start_date"), dataset.get("end_date")) != (
-        effective_start,
-        effective_end,
-    ):
-        try:
-            update["dataset"] = with_date_range(
-                dataset, effective_start, effective_end
-            )
-        except Exception:
-            logger.exception("Could not move the map tiles to the new range")
+    label = selection_label(aois, selection_name)
+    parts = [result.message] if result.message else []
+    if range_clamped:
+        parts.append(
+            f"Date range was adjusted to the dataset's available range: {effective_start} to {effective_end} "
+            f"(requested: {start_date} to {end_date}). Warn the user about this adjustment."
+        )
+    parts.append(
+        f"Pulled {dataset['dataset_name']} for {label} "
+        f"({len(aois)} area(s)), {effective_start} to {effective_end}. "
+        f"statistics_id: {statistics['id']} (pass it to generate_insights "
+        "in statistics_ids)."
+    )
+    return PullOutcome(
+        message="|".join(parts),
+        statistics=statistics,
+        aoi_selection={"name": label, "aois": aois},
+        dataset=dataset,
+        start_date=effective_start,
+        end_date=effective_end,
+    )
 
-    return Command(update=update)
+
+@tool("pull_data")
+async def pull_data(
+    query: str,
+    aoi_ids: list[str],
+    dataset_ref: str,
+    state: Annotated[Dict, InjectedState],
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    change_over_time_query: bool = False,
+    selection_name: Optional[str] = None,
+    tool_call_id: Annotated[Optional[str], InjectedToolCallId] = None,
+) -> Command:
+    """Pull data for the AOIs `aoi_ids` and the dataset `dataset_ref` between
+    start_date and end_date (YYYY-MM-DD).
+
+    Copy `aoi_ids` and `selection_name` from the pick_aoi result and
+    `dataset_ref` from the pick_dataset result (or from the session block).
+    The result gives a `statistics_id` for generate_insights."""
+    language = (state or {}).get("language") or DEFAULT_LANGUAGE
+    ctx = structlog.contextvars.get_contextvars()
+    outcome = await pull(
+        aoi_ids=aoi_ids,
+        dataset_ref=dataset_ref,
+        query=query,
+        start_date=start_date,
+        end_date=end_date,
+        change_over_time_query=change_over_time_query,
+        selection_name=selection_name,
+        language=language,
+        thread_id=ctx.get("thread_id"),
+    )
+    if outcome.feedback:
+        return _human_feedback(outcome.message, tool_call_id)
+
+    # The map shows what was pulled: the AOIs and the dataset of this call,
+    # which can come from an earlier turn.
+    return Command(
+        update={
+            "statistics": [outcome.statistics],
+            "aoi_selection": outcome.aoi_selection,
+            "dataset": outcome.dataset,
+            "start_date": outcome.start_date,
+            "end_date": outcome.end_date,
+            "messages": [
+                ToolMessage(content=outcome.message, tool_call_id=tool_call_id)
+            ],
+        }
+    )
 
 
 SPEC = ToolSpec(
     tool=pull_data,
     category=ToolCategory.PRIMITIVE,
-    prompt_fragment="- pull_data(query): fetch data for the AOI and dataset currently in state. Run pick_aoi and pick_dataset first.",
+    prompt_fragment="- pull_data(query, aoi_ids, dataset_ref, selection_name?): fetch data for the given AOI ids and dataset reference. Copy aoi_ids and selection_name from pick_aoi and dataset_ref from pick_dataset (or from the session block). Returns a statistics_id.",
 )

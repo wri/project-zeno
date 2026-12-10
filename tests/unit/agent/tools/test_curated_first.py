@@ -493,11 +493,17 @@ def test_analyze_skill_has_the_chart_guidance():
 
 
 async def test_tool_passes_the_chart_argument():
-    with patch.object(
-        Analyst, "analyze", AsyncMock(return_value="done")
-    ) as analyze:
+    with (
+        patch.object(
+            Analyst, "analyze", AsyncMock(return_value="done")
+        ) as analyze,
+        patch(
+            "src.agent.subagents.analyst.tool.load_statistics",
+            AsyncMock(return_value=[{"id": "s1", "dataset_id": None}]),
+        ),
+    ):
         result = await SPEC.tool.coroutine(
-            "query", chart="custom", state={"statistics": []}
+            "query", statistics_ids=["s1"], chart="custom", state={}
         )
 
     assert result == "done"

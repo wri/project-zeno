@@ -18,7 +18,12 @@ from src.agent.datasets.curated_only import (
     is_curated_only,
 )
 from src.agent.language import DEFAULT_LANGUAGE, language_name
+from src.agent.selection_refs import dataset_ref_or_none, format_aoi_ref
 from src.agent.view_pages import get_page, on_screen_counts
+
+# A subregion selection can hold up to 1000 areas. The session block is sent
+# with every model call, so it lists the first ones only.
+MAX_SESSION_AOI_IDS = 100
 
 
 def format_session_block(state: dict) -> str:
@@ -43,6 +48,18 @@ def format_session_block(state: dict) -> str:
     if name:
         suffix = f" ({len(aois)} area(s))" if aois else ""
         lines.append(f"AOI: {name}{suffix}")
+        if aois:
+            refs = [format_aoi_ref(a) for a in aois[:MAX_SESSION_AOI_IDS]]
+            more = len(aois) - len(refs)
+            lines.append(
+                "  aoi_ids: "
+                + ", ".join(refs)
+                + (
+                    f" (and {more} more: see the pick_aoi result)"
+                    if more
+                    else ""
+                )
+            )
     else:
         lines.append("AOI: none")
 
@@ -70,6 +87,9 @@ def format_session_block(state: dict) -> str:
         if is_curated_only(dataset.get("dataset_id")):
             line += f" — {CURATED_ONLY_SESSION_NOTE}"
         lines.append(line)
+        ref = dataset_ref_or_none(dataset)
+        if ref:
+            lines.append(f"  dataset_ref: {ref}")
     else:
         lines.append("Dataset: none")
 
@@ -82,10 +102,18 @@ def format_session_block(state: dict) -> str:
     stats = state.get("statistics") or []
     if stats:
         labels = []
-        for s in stats:
-            label = s.get("id") or s.get("dataset_name") or "?"
-            labels.append(str(label))
-        lines.append(f"Pulled data: {len(stats)} ({', '.join(labels)})")
+        # The latest pulls, with what each holds, so the model can pass the
+        # right statistics_ids to generate_insights.
+        for s in stats[-5:]:
+            areas = ", ".join(s.get("aoi_names") or [])
+            if len(areas) > 60:
+                areas = areas[:57] + "..."
+            labels.append(
+                f"{s.get('id') or '?'} = {s.get('dataset_name') or '?'}, "
+                f"{areas}, {s.get('start_date')} to {s.get('end_date')}"
+            )
+        lines.append(f"Pulled data: {len(stats)} (latest last)")
+        lines.extend(f"  statistics_id {label}" for label in labels)
     else:
         lines.append("Pulled data: none")
 
