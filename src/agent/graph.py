@@ -21,6 +21,7 @@ from src.agent.agent_config import (
 )
 from src.agent.llms import FALLBACK_MODELS, MODEL
 from src.agent.middleware import (
+    DisplayArtifactMiddleware,
     OneStateWriterMiddleware,
     SessionContextMiddleware,
 )
@@ -172,6 +173,10 @@ def _build_middleware():
 
     5. OneStateWriterMiddleware: keeps one state-writing tool call in each
        model step, so two tools never write the same state key in one step
+
+    DisplayArtifactMiddleware runs inside handle_tool_errors: it copies the
+    display keys of a tool's state update onto its message's artifact, which
+    the frontend reads (docs/selection-ids-plan.md, D5).
     """
     middleware = [
         ModelRetryMiddleware(
@@ -184,6 +189,7 @@ def _build_middleware():
     if FALLBACK_MODELS:
         middleware.append(ModelFallbackMiddleware(*FALLBACK_MODELS))
     middleware.append(handle_tool_errors)
+    middleware.append(DisplayArtifactMiddleware())
     middleware.append(SessionContextMiddleware())
     middleware.append(OneStateWriterMiddleware())
     return middleware

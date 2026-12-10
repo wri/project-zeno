@@ -9,9 +9,11 @@ This restores harness idea #2 ("current state auto-loads every turn").
 """
 
 from datetime import date
+from typing import Optional
 
 from langchain.agents.middleware.types import AgentMiddleware, ModelRequest
-from langchain_core.messages import SystemMessage
+from langchain_core.messages import SystemMessage, ToolMessage
+from langgraph.types import Command
 
 from src.agent.datasets.curated_only import (
     CURATED_ONLY_SESSION_NOTE,
@@ -235,3 +237,72 @@ class OneStateWriterMiddleware(AgentMiddleware):
         if len(kept) == len(tool_calls):
             return None
         return {"messages": [last.model_copy(update={"tool_calls": kept})]}
+
+
+# The state keys a tool writes for the frontend to show (docs/selection-ids-
+# plan.md, D5). The artifact of the tool's message carries the same values,
+# so the frontend reads them from the tool result and not from state.
+DISPLAY_KEYS = (
+    "aoi_selection",
+    "dataset",
+    "nudge",
+    "statistics",
+    "start_date",
+    "end_date",
+    "insight_id",
+    "insight",
+    "charts_data",
+    "codeact_parts",
+    "follow_up_suggestions",
+    "analysis_inputs",
+    "imagery",
+    "boundary_layer",
+    "cited_articles",
+    "dashboard_id",
+)
+
+
+def with_display_artifact(result, tool_call_id: Optional[str]):
+    """Copy the display keys of a tool's state update onto the artifact of
+    its own message.
+
+    One copy for every tool, so the artifact and the state update cannot
+    differ. The model never reads an artifact: LangChain sends only the
+    message content to the model. A message that already has an artifact
+    keeps it."""
+    if not isinstance(result, Command) or not isinstance(result.update, dict):
+        return result
+    update = result.update
+    payload = {key: update[key] for key in DISPLAY_KEYS if key in update}
+    if not payload:
+        return result
+    messages = list(update.get("messages") or [])
+    for index, message in enumerate(messages):
+        if (
+            isinstance(message, ToolMessage)
+            and message.tool_call_id == tool_call_id
+            and message.artifact is None
+        ):
+            messages[index] = message.model_copy(update={"artifact": payload})
+            return Command(
+                graph=result.graph,
+                update={**update, "messages": messages},
+                resume=result.resume,
+                goto=result.goto,
+            )
+    return result
+
+
+class DisplayArtifactMiddleware(AgentMiddleware):
+    """Put each tool's display payload on its message (see
+    ``with_display_artifact``)."""
+
+    def wrap_tool_call(self, request, handler):
+        return with_display_artifact(
+            handler(request), request.tool_call.get("id")
+        )
+
+    async def awrap_tool_call(self, request, handler):
+        return with_display_artifact(
+            await handler(request), request.tool_call.get("id")
+        )
