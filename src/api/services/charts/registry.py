@@ -3,6 +3,7 @@
 from typing import List
 
 from src.api.services.charts.base import ChartGenerator
+from src.api.services.charts.fire_alerts import FireAlertsChartGenerator
 from src.api.services.charts.forest_flux import ForestFluxChartGenerator
 from src.api.services.charts.grasslands import GrasslandsChartGenerator
 from src.api.services.charts.integrated_alerts import (
@@ -23,6 +24,7 @@ from src.api.services.charts.tree_cover_gain import TreeCoverGainChartGenerator
 DETERMINISTIC_GENERATORS: List[ChartGenerator] = [
     TCLChartGenerator(),
     IntegratedAlertsChartGenerator(),
+    FireAlertsChartGenerator(),
     LGMSChartGenerator(),
     LandCoverChangeChartGenerator(),
     ForestFluxChartGenerator(),

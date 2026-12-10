@@ -34,6 +34,7 @@ from src.agent.datasets.handlers.analytics_handler import (
     TREE_COVER_LOSS_BY_DRIVER_ID,
     TREE_COVER_LOSS_BY_FIRES_ID,
     TREE_COVER_LOSS_ID,
+    VIIRS_FIRE_ALERTS_ID,
 )
 
 TITLE_PREFIX = "charts."
@@ -132,6 +133,14 @@ VIEWS: tuple[ChartView, ...] = (
             "detected it. Do not use alerts for area estimates or long-term "
             "trends: for those, recommend annual tree cover loss."
         ),
+    ),
+    ChartView(
+        "fire_alerts.by_confidence",
+        VIIRS_FIRE_ALERTS_ID,
+        "VIIRS fire alert counts (active fire detections) for each day, "
+        "split by confidence (low, nominal, high), as stacked bars.",
+        fact_kinds=("total", "max"),
+        source_columns=("alert_confidence", "alert_count"),
     ),
     ChartView(
         "lgms.annual_average",

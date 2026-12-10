@@ -5,6 +5,7 @@ database writes are real.
 """
 
 from contextlib import contextmanager
+from datetime import date, timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -21,6 +22,7 @@ from src.api.data_models import (
 )
 from src.api.services.analysis_templates import builder
 from src.api.services.analysis_templates.registry import (
+    FiresNrtMonitoringArgs,
     ForestLossDriversArgs,
     NrtMonitoringArgs,
     Post2020ForestLossArgs,
@@ -31,6 +33,7 @@ from src.api.services.dashboard_alerts import AlertsUnavailableError
 from tests.api.test_dashboards import AUTH, _create_dashboard, _create_user
 from tests.conftest import async_session_maker
 from tests.unit.api.analysis_templates.test_builder import _split_pulls
+from tests.unit.api.analysis_templates.viirs_catalog import viirs_in_catalog
 
 ROWS = {
     "alert_date": ["2026-09-10", "2026-09-12"],
@@ -119,6 +122,12 @@ async def test_list_templates(client, auth_override):
             "label": "Near-real-time monitoring",
             "args_schema": NrtMonitoringArgs.model_json_schema(),
             "widgets": ["chart", "alerts", "imagery"],
+        },
+        {
+            "name": "fires-nrt-monitoring",
+            "label": "Fires near-real-time monitoring",
+            "args_schema": FiresNrtMonitoringArgs.model_json_schema(),
+            "widgets": ["chart", "fire_alerts", "imagery"],
         },
         {
             "name": "post-2020-forest-loss",
@@ -508,3 +517,54 @@ async def test_template_section_is_editable(client, auth_override):
     assert len(after["widgets"]) == 3
     assert all(w["section_id"] is None for w in after["widgets"])
     assert await _count(InsightOrm) == 1
+
+
+# The build counts back from today: a day inside its 14-day period.
+FIRE_DAY = (date.today() - timedelta(days=3)).isoformat()
+FIRE_ROWS = {
+    "alert_date": [FIRE_DAY, FIRE_DAY],
+    "alert_confidence": ["nominal", "high"],
+    "alert_count": [4, 1],
+}
+CUSTOM_AREA = {
+    "source": "custom",
+    "src_id": "9f1c2b7e-0000-4000-8000-000000000001",
+    "subtype": "custom-area",
+    "name": "My forest",
+}
+
+
+@pytest.mark.parametrize(
+    "aoi",
+    [None, CUSTOM_AREA],
+    ids=["admin", "custom"],
+)
+@pytest.mark.asyncio
+async def test_apply_fires_nrt_monitoring(client, auth_override, aoi):
+    user = await _create_user(f"fires-owner-{'custom' if aoi else 'admin'}")
+    auth_override(user.id)
+    dashboard = await _create_dashboard(client, aois=[aoi] if aoi else None)
+
+    with (
+        _sources(rows=FIRE_ROWS),
+        viirs_in_catalog(),
+        patch.object(
+            builder.AnalyticsFireAlertsLatestDate,
+            "latest_alert_date",
+            AsyncMock(side_effect=AlertsUnavailableError("offline")),
+        ),
+    ):
+        response = await _apply(
+            client, dashboard["id"], template="fires-nrt-monitoring"
+        )
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["warnings"] == []
+    widgets = body["dashboard"]["widgets"]
+    assert [w["widget_type"] for w in widgets] == ["insight", "alerts", "map"]
+    chart = widgets[0]["insight"]["charts"][0]
+    # 14 days, every one with a count, 0 on the days without fires.
+    assert len(chart["chart_data"]) == 14
+    assert widgets[1]["config"]["dataset"]["dataset_id"] == 13
+    assert widgets[1]["config"]["alerts"]["days"] == 14

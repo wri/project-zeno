@@ -297,6 +297,28 @@ def total_area_ha_by_aoi_id(data: Optional[dict]) -> dict[str, float]:
     return listed.groupby("aoi_id")["area_ha"].sum().to_dict()
 
 
+async def read_latest_alert_date(
+    url: str, transport: Optional[httpx.AsyncBaseTransport]
+) -> date:
+    """Read the latest alert date an analytics API endpoint reports, cached
+    for an hour. Raises ``AlertsUnavailableError`` when it cannot be read."""
+    if (cached := _latest_alert_date_cache.get(url)) is not None:
+        return cached
+    try:
+        async with httpx.AsyncClient(
+            timeout=LATEST_ALERT_DATE_TIMEOUT_SECONDS, transport=transport
+        ) as client:
+            response = await client.get(url, headers=analytics_api_headers())
+            response.raise_for_status()
+        alert_date = date.fromisoformat(response.json()["data"]["alert_date"])
+    except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
+        raise AlertsUnavailableError(
+            f"No latest alert date: {error!r}"
+        ) from error
+    _latest_alert_date_cache[url] = alert_date
+    return alert_date
+
+
 class AnalyticsAlertsSource:
     def __init__(
         self,
@@ -309,27 +331,9 @@ class AnalyticsAlertsSource:
         self.transport = transport
 
     async def latest_alert_date(self) -> date:
-        url = self.base_url + LATEST_ALERT_DATE_PATH
-        if (cached := _latest_alert_date_cache.get(url)) is not None:
-            return cached
-        try:
-            async with httpx.AsyncClient(
-                timeout=LATEST_ALERT_DATE_TIMEOUT_SECONDS,
-                transport=self.transport,
-            ) as client:
-                response = await client.get(
-                    url, headers=analytics_api_headers()
-                )
-                response.raise_for_status()
-            alert_date = date.fromisoformat(
-                response.json()["data"]["alert_date"]
-            )
-        except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
-            raise AlertsUnavailableError(
-                f"No latest alert date: {error!r}"
-            ) from error
-        _latest_alert_date_cache[url] = alert_date
-        return alert_date
+        return await read_latest_alert_date(
+            self.base_url + LATEST_ALERT_DATE_PATH, self.transport
+        )
 
     async def area_ha_by_src_id(
         self, aois: list[dict], start: date, end: date

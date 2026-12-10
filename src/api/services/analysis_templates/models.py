@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.agent.datasets.handlers.analytics_handler import (
     INTEGRATED_ALERTS_ID,
     TREE_COVER_LOSS_ID,
+    VIIRS_FIRE_ALERTS_ID,
 )
 from src.api.services.charts.facts import ChartFact
 
@@ -100,6 +101,17 @@ class AlertsWidgetSpec(_WidgetSpec):
     dataset_id: ClassVar[int] = INTEGRATED_ALERTS_ID
 
 
+class FireAlertsWidgetSpec(_WidgetSpec):
+    """A live list of VIIRS fire alert counts per day next to the fire
+    alerts map of the same period. The widget stores the area, the period
+    length and the map layer; the frontend fetches the rows when it shows
+    them. The detections of the period are a fact for the description."""
+
+    kind: Literal["fire_alerts"] = "fire_alerts"
+    # dataset_ids() reads it for the dataset presentation rules.
+    dataset_id: ClassVar[int] = VIIRS_FIRE_ALERTS_ID
+
+
 class TextWidgetSpec(_WidgetSpec):
     """A fixed markdown note, such as how to read the charts or what the
     data cannot tell. The text model sees it, so the description need not
@@ -116,6 +128,7 @@ WidgetSpec = Annotated[
     | ImageryWidgetSpec
     | NaturalForestLossWidgetSpec
     | AlertsWidgetSpec
+    | FireAlertsWidgetSpec
     | TextWidgetSpec,
     Field(discriminator="kind"),
 ]
@@ -142,11 +155,12 @@ class AnalysisTemplate(BaseModel):
     # Validates the arguments of a request.
     args_model: type[TemplateArgs]
     widgets: tuple[WidgetSpec, ...]
-    # The day the period ends on: today, or the latest integrated alert date
+    # The day the period ends on: today; the latest integrated alert date
     # (today when it cannot be read), the day the alerts list counts back
-    # from. Alerts arrive days after they are detected, so the days before
-    # today are not yet quiet.
-    period_end: Literal["today", "latest_alert"] = "today"
+    # from, since alerts arrive days after they are detected; or the last
+    # complete day of the fire alerts data, whose newest day is still
+    # filling up.
+    period_end: Literal["today", "latest_alert", "latest_fire_alert"] = "today"
 
     def parse_args(self, raw: dict[str, Any] | None) -> TemplateArgs:
         """The validated arguments. Raises ``pydantic.ValidationError``."""
