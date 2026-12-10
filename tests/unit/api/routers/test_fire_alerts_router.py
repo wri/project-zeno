@@ -94,6 +94,7 @@ def test_lists_the_fire_alert_days():
         "latest_alert_date": "2026-12-07",
         "start_date": "2026-12-06",
         "end_date": "2026-12-07",
+        "total_alert_count": 10,
         "rows": [
             {
                 "alert_date": "2026-12-07",

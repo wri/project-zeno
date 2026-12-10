@@ -66,6 +66,10 @@ class FireAlertsList:
     # Every day of the period, newest first.
     rows: list[FireAlertsDay]
 
+    @property
+    def total_alert_count(self) -> int:
+        return sum(row.total for row in self.rows)
+
 
 class FireAlertsListService:
     """One area's daily fire alert counts over a period, from one analytics

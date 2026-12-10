@@ -1399,8 +1399,17 @@ class FireAlertsListResponse(BaseModel):
             "up. Null when it could not be read."
         )
     )
-    start_date: date
-    end_date: date
+    start_date: date = Field(
+        description="Start of the period, clamped to the data."
+    )
+    end_date: date = Field(
+        description=(
+            "End of the period, clamped to the last complete day in the data."
+        )
+    )
+    total_alert_count: int = Field(
+        description="Fire alerts of every confidence in the period."
+    )
     rows: List[FireAlertsDayResponse] = Field(
         description=(
             "Every day of the period, newest first; a day without fire "
