@@ -13,6 +13,8 @@ instructions, ...) can never leak into the database.
 
 from typing import Optional
 
+from src.agent.display_state import display_state
+
 # Render-relevant fields of the imagery state (ImageryState) — all of it.
 IMAGERY_KEYS = (
     "provider",
@@ -61,6 +63,7 @@ def dataset_config(state: dict) -> Optional[dict]:
     `selected_layer` (or `layers[0]`) via `default_layer` when the
     dataset's own `tile_url` field is empty.
     """
+    state = display_state(state)
     dataset = state.get("dataset") or {}
     layers = dataset.get("layers")
     fallback_layer = default_layer(layers, dataset.get("selected_layer"))
@@ -122,6 +125,7 @@ def imagery_config(state: dict) -> Optional[dict]:
     Returns None when no imagery was shown this conversation or the state
     lacks what the frontend renders from (see is_renderable_imagery).
     """
+    state = display_state(state)
     imagery = state.get("imagery") or {}
     if not imagery.get("mosaic_id") or not is_renderable_imagery(imagery):
         return None

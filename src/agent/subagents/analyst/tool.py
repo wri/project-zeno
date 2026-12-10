@@ -21,6 +21,7 @@ from src.agent.datasets.handlers.analytics_handler import (
     merge_lgms_sections,
 )
 from src.agent.datasets.palette import get_dataset_palette
+from src.agent.display_state import display_state
 from src.agent.i18n import t
 from src.agent.language import DEFAULT_LANGUAGE, language_name
 from src.agent.subagents.analyst.charts import (
@@ -999,7 +1000,7 @@ async def generate_insights(
     language = state.get("language") or DEFAULT_LANGUAGE
     if not statistics_ids:
         # Transition fallback (one release): the latest pull of the thread.
-        latest = (state.get("statistics") or [])[-1:]
+        latest = (display_state(state).get("statistics") or [])[-1:]
         statistics_ids = [s["id"] for s in latest if s.get("id")]
         logger.warning(
             "generate_insights_without_statistics_ids",

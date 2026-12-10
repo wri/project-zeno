@@ -19,6 +19,7 @@ from src.agent.datasets.curated_only import (
     CURATED_ONLY_SESSION_NOTE,
     is_curated_only,
 )
+from src.agent.display_state import DISPLAY_KEYS, display_state
 from src.agent.language import DEFAULT_LANGUAGE, language_name
 from src.agent.selection_refs import dataset_ref_or_none, format_aoi_ref
 from src.agent.view_pages import get_page, on_screen_counts
@@ -31,9 +32,11 @@ MAX_SESSION_AOI_IDS = 100
 def format_session_block(state: dict) -> str:
     """Render a short text block summarizing the current session state.
 
-    Reads the current AgentState (see src/agent/state.py): aoi_selection,
-    dataset, start_date/end_date, statistics, insight_id.
+    Reads the current selection from the messages' display payloads
+    (src/agent/display_state.py): aoi_selection, dataset, start_date/end_date,
+    statistics, imagery, insight_id.
     """
+    state = display_state(state)
     today = date.today().isoformat()
     lines = [f"[Session — {today}]"]
 
@@ -237,29 +240,6 @@ class OneStateWriterMiddleware(AgentMiddleware):
         if len(kept) == len(tool_calls):
             return None
         return {"messages": [last.model_copy(update={"tool_calls": kept})]}
-
-
-# The state keys a tool writes for the frontend to show (docs/selection-ids-
-# plan.md, D5). The artifact of the tool's message carries the same values,
-# so the frontend reads them from the tool result and not from state.
-DISPLAY_KEYS = (
-    "aoi_selection",
-    "dataset",
-    "nudge",
-    "statistics",
-    "start_date",
-    "end_date",
-    "insight_id",
-    "insight",
-    "charts_data",
-    "codeact_parts",
-    "follow_up_suggestions",
-    "analysis_inputs",
-    "imagery",
-    "boundary_layer",
-    "cited_articles",
-    "dashboard_id",
-)
 
 
 def with_display_artifact(result, tool_call_id: Optional[str]):

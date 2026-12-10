@@ -21,6 +21,7 @@ from src.agent.datasets.config import (
 )
 from src.agent.datasets.dates import revise_date_range
 from src.agent.datasets.tiles import get_tile_services_for_dataset
+from src.agent.display_state import display_state
 from src.agent.i18n import t
 from src.agent.language import (
     DEFAULT_LANGUAGE,
@@ -1066,7 +1067,7 @@ async def pick_dataset(
     )
     return await DatasetSelector().resolve(
         query,
-        aoi_selection=state.get("aoi_selection"),
+        aoi_selection=display_state(state).get("aoi_selection"),
         start_date=start_date,
         end_date=end_date,
         tool_call_id=tool_call_id,

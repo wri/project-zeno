@@ -20,6 +20,7 @@ from typing import Optional
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 
+from src.agent.display_state import display_state
 from src.agent.subagents.analyst.charts.model import Insight
 from src.api.data_models import DashboardOrm
 from src.api.repositories import dashboard_writer
@@ -75,7 +76,11 @@ def resolve_dashboard_id(
     argument, the dashboard touched earlier this thread (state), then the
     one the user is looking at (view_context)."""
     view = state.get("view_context") or {}
-    return explicit or state.get("dashboard_id") or view.get("dashboard_id")
+    return (
+        explicit
+        or display_state(state).get("dashboard_id")
+        or view.get("dashboard_id")
+    )
 
 
 async def load_editable_dashboard(
