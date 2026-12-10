@@ -6,7 +6,7 @@ here, so each tool stays a thin adapter over the provider classes.
 """
 
 from datetime import date
-from typing import Annotated, Dict, Optional, Union
+from typing import Annotated, Any, Dict, Optional, Union
 
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import tool
@@ -56,9 +56,14 @@ def provider_command(
         if result.status == "error"
         else {},
     )
-    update = {"messages": [message]}
+    update: Dict[str, Any] = {"messages": [message]}
     if result.imagery is not None:
         update["imagery"] = result.imagery.model_dump()
+    elif result.status == "error":
+        # Clear the previous imagery, so that add_map_widget does not
+        # snapshot another area's imagery after a refusal. The frontend
+        # ignores a null imagery and keeps the layers on the map.
+        update["imagery"] = None
     return Command(update=update)
 
 

@@ -119,6 +119,8 @@ def _patches(
         pull=AsyncMock(return_value=pull or _pull()),
         latest=AsyncMock(side_effect=latest.latest_alert_date),
         imagery=AsyncMock(return_value=imagery or _imagery()),
+        # A bbox well under the imagery area limit (about Curitiba).
+        bbox=AsyncMock(return_value=[-49.4, -25.6, -49.1, -25.3]),
         write=AsyncMock(return_value=written),
         text=AsyncMock(return_value=("Alerts in Paraná", "What it shows.")),
     )
@@ -140,6 +142,7 @@ def _patches(
             builder.AnalyticsAlertsSource, "latest_alert_date", mocks.latest
         ),
         patch.object(builder._IMAGERY_PROVIDER, "get_imagery", mocks.imagery),
+        patch.object(builder, "fetch_aoi_bbox_or_none", mocks.bbox),
         patch.object(
             builder.dashboard_writer, "add_section_with_widgets", mocks.write
         ),
@@ -1248,6 +1251,50 @@ async def test_template_imagery_is_a_client_recipe_with_no_search():
     assert snapshot["tile_url"] is None
     recipe = decode_recipe(snapshot["mosaic_id"])
     assert (recipe.target_date, recipe.window_days) == (TODAY, 30)
+
+
+@pytest.mark.asyncio
+async def test_template_imagery_sends_the_bbox_of_the_area():
+    """The dashboard AOI has no bbox, so the build looks it up for the
+    provider's area check."""
+    mocks, stack = _patches(written=("section-1", ["w1", "w2", "w3"]))
+    mocks.pull.side_effect = _split_pulls()
+    _with_fallback_text(mocks)
+    await _apply(stack, template=POST_2020)
+
+    (request,) = mocks.imagery.await_args.args
+    assert request.aois[0]["bbox"] == [-49.4, -25.6, -49.1, -25.3]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("bbox", "refused"),
+    [
+        # Brazil: far over the limit, so the widget is refused.
+        ([-74.0, -33.8, -34.8, 5.3], True),
+        # A missing bbox skips the check; the browser checks again.
+        (None, False),
+    ],
+)
+async def test_template_imagery_area_check(bbox, refused):
+    """The real Sentinel-2 provider (unpatched) refuses a large area."""
+    mocks, stack = _patches(written=("section-1", ["w1", "w2", "w3"]))
+    mocks.pull.side_effect = _split_pulls()
+    mocks.imagery.side_effect = Sentinel2ImageryProvider().get_imagery
+    mocks.bbox.return_value = bbox
+    _with_fallback_text(mocks)
+    result = await _apply(stack, template=POST_2020)
+
+    widget_types = [
+        w.widget_type for w in mocks.write.await_args.kwargs["widgets"]
+    ]
+    if refused:
+        (warning,) = result.warnings
+        assert "km²" in warning
+        assert widget_types.count("map") == 1
+    else:
+        assert result.warnings == []
+        assert widget_types.count("map") == 2
 
 
 @pytest.mark.asyncio

@@ -92,6 +92,7 @@ from src.api.services.widget_configs import (
     imagery_config,
     widget_config,
 )
+from src.shared.geocoding_helpers import fetch_aoi_bbox_or_none
 from src.shared.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -621,9 +622,14 @@ _IMAGERY_PROVIDER = Sentinel2ImageryProvider()
 async def _build_imagery(
     spec: ImageryWidgetSpec, context: BuildContext
 ) -> BuiltWidget:
+    # The dashboard AOI has no bbox, and the provider needs one to refuse an
+    # area that is too large. Without a bbox the provider skips that check,
+    # so a missing bbox does not refuse a small area with a wrong number.
+    aoi = dict(context.aoi)
+    aoi["bbox"] = await fetch_aoi_bbox_or_none(aoi["source"], aoi["src_id"])
     result = await _IMAGERY_PROVIDER.get_imagery(
         ImageryRequest(
-            aois=[dict(context.aoi)],
+            aois=[aoi],
             target_date=context.end,
             language=context.language,
             window_days=spec.window_days,

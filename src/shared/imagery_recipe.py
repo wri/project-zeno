@@ -20,6 +20,11 @@ import json
 from dataclasses import dataclass
 from datetime import date
 
+# The largest area, in km², that Sentinel-2 imagery spreads over: the bbox
+# that holds all the AOIs. Keep equal to SCENE_LIMITS.maxAreaKm2 in
+# project-zeno-next (src/features/imagery/model/scenes.ts).
+MAX_AREA_KM2 = 50_000
+
 
 class InvalidRecipeError(ValueError):
     pass

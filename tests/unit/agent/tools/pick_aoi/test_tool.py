@@ -17,7 +17,10 @@ from src.shared import geocoding_helpers
 from src.shared.aoi_search import EXACT_TIER
 from src.shared.decisions import Answer as DecisionAnswer
 from src.shared.decisions import DecisionError
-from src.shared.geocoding_helpers import fetch_aoi_bbox
+from src.shared.geocoding_helpers import (
+    fetch_aoi_bbox,
+    fetch_aoi_bbox_or_none,
+)
 from tests.unit.agent.tools.pick_aoi.conftest import (
     _lookup,
     _patch_search,
@@ -156,6 +159,28 @@ async def test_fetch_aoi_bbox_null_bbox_returns_default(monkeypatch):
     )
 
     assert await fetch_aoi_bbox("gadm", "BRA") == [-180.0, -90.0, 180.0, 90.0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("row", [None, (None,)], ids=["no_row", "null_bbox"])
+async def test_fetch_aoi_bbox_or_none_returns_none_for_a_missing_bbox(
+    monkeypatch, row
+):
+    """The imagery area check must not measure the world bbox."""
+
+    def fake_pool():
+        return _fake_conn_context({}, row)
+
+    monkeypatch.setattr(
+        geocoding_helpers, "get_connection_from_pool", fake_pool
+    )
+
+    assert await fetch_aoi_bbox_or_none("gadm", "BRA") is None
+
+
+@pytest.mark.asyncio
+async def test_fetch_aoi_bbox_or_none_unknown_source_returns_none():
+    assert await fetch_aoi_bbox_or_none("unknown_source", "some_id") is None
 
 
 # ---------------------------------------------------------------------------
