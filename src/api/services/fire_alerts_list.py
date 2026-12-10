@@ -91,6 +91,15 @@ class FireAlertsListService:
                 "fire_alerts_list_latest_date_unavailable", error=str(error)
             )
             return None
+        # The nightly run catches only the start of its newest day; the next
+        # run fills it in, and the day does not change after that. Global
+        # detections per day in the daily versions of December 2026:
+        #
+        #   day     as the newest day   a day later
+        #   6 Dec               2,466        35,702
+        #   7 Dec               4,706        43,996
+        #   8 Dec               2,191        55,831
+        #   9 Dec               3,007        50,337
         return min(newest, today) - timedelta(days=1)
 
     async def list(
