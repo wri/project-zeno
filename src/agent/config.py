@@ -27,6 +27,22 @@ class _AgentSettings(BaseSettings):
         default="gemini-flash-lite", alias="SMALL_FALLBACK_MODELS"
     )
 
+    # Code executor for generate_insights (docs/external-code-sandbox-plan.md).
+    # "gemini": Gemini native code execution with CODING_MODEL as a Gemini
+    # model ID. "sandbox": CODING_MODEL is a MODEL_REGISTRY slug that writes
+    # the code, and an E2B sandbox runs it, loading the pulls from the
+    # analytics API. Needs E2B_API_KEY.
+    code_executor: str = Field(default="gemini", alias="CODE_EXECUTOR")
+    sandbox_max_tool_calls: int = Field(
+        default=8, alias="SANDBOX_MAX_TOOL_CALLS"
+    )
+    sandbox_cell_timeout_s: float = Field(
+        default=30.0, alias="SANDBOX_CELL_TIMEOUT_S"
+    )
+    sandbox_session_timeout_s: int = Field(
+        default=180, alias="SANDBOX_SESSION_TIMEOUT_S"
+    )
+
     # OpenRouter backend. Comma-separated OpenRouter model IDs
     # ("deepseek/deepseek-v4-pro,z-ai/glm-5.3"); each is registered in
     # MODEL_REGISTRY under an "or:" slug. Empty means no OpenRouter models.

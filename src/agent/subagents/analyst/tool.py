@@ -82,6 +82,18 @@ async def _load_statistics_data(data: dict) -> dict | None:
     return None
 
 
+def _display_name(data: dict) -> str:
+    """How the analysis prompt names one pull."""
+    param_parts = []
+    if data.get("context_layer"):
+        param_parts.append(f"context_layer={data['context_layer']}")
+    for param in data.get("parameters") or []:
+        values = ", ".join(str(v) for v in param["values"])
+        param_parts.append(f"{param['name']}={values}")
+    param_suffix = f" [{', '.join(param_parts)}]" if param_parts else ""
+    return f"{', '.join(data['aoi_names'])} — {data['dataset_name']} ({data['start_date']} to {data['end_date']}){param_suffix}"
+
+
 async def prepare_dataframes(
     statistics: list[dict],
 ) -> tuple[List[tuple[pd.DataFrame, str]], List, List[dict]]:
@@ -113,14 +125,7 @@ async def prepare_dataframes(
             )
             df = df.drop(columns=df.columns[constants])
 
-        param_parts = []
-        if data.get("context_layer"):
-            param_parts.append(f"context_layer={data['context_layer']}")
-        for param in data.get("parameters") or []:
-            values = ", ".join(str(v) for v in param["values"])
-            param_parts.append(f"{param['name']}={values}")
-        param_suffix = f" [{', '.join(param_parts)}]" if param_parts else ""
-        display_name = f"{', '.join(data['aoi_names'])} — {data['dataset_name']} ({data['start_date']} to {data['end_date']}){param_suffix}"
+        display_name = _display_name(data)
         dataframes.append((df, display_name))
         source_urls.append(data.get("source_url", ""))
         loaded.append(data)
@@ -236,6 +241,7 @@ def build_analysis_prompt(
     context_layer: Optional[str] = None,
     language: str = DEFAULT_LANGUAGE,
     category_slug_hints: Optional[str] = None,
+    workflow: str = EXECUTOR_WORKFLOW,
 ) -> str:
     """
     Build the analysis prompt for the code executor.
@@ -313,7 +319,7 @@ regardless of language.
 {slug_hints_section}
 {cautions_section}
 
-{EXECUTOR_WORKFLOW}
+{workflow}
 
    Here is the JSON schema for the insight:
    {MultiChartInsight.model_json_schema()}
@@ -502,7 +508,17 @@ class Analyst:
         non-empty and error is None. On failure `charts` is None and a
         user-facing error message is returned.
         """
-        dataframes, source_urls, loaded = await prepare_dataframes(statistics)
+        executor = make_code_executor()
+        # An executor that loads the pulls itself (the sandbox executor)
+        # gets references, not DataFrames; it returns None for inline data.
+        pull_inputs = getattr(executor, "pull_inputs", None)
+        pulls = pull_inputs(statistics, _display_name) if pull_inputs else None
+        if pulls is not None:
+            dataframes, source_urls, loaded = pulls
+        else:
+            dataframes, source_urls, loaded = await prepare_dataframes(
+                statistics
+            )
         logger.info(f"Prepared {len(dataframes)} dataframes for analysis")
 
         # When a dataset provides code_instructions, use those and drop
@@ -528,7 +544,6 @@ class Analyst:
             else None
         )
 
-        executor = make_code_executor()
         analysis_prompt = build_analysis_prompt(
             query,
             executor.build_file_references(dataframes),
@@ -538,6 +553,11 @@ class Analyst:
             context_layer=dataset.get("context_layer"),
             language=language,
             category_slug_hints=category_slug_hints,
+            workflow=(
+                executor.adapt_workflow(EXECUTOR_WORKFLOW)
+                if hasattr(executor, "adapt_workflow")
+                else EXECUTOR_WORKFLOW
+            ),
         )
         logger.debug(f"Analysis prompt:\n{analysis_prompt}")
 
