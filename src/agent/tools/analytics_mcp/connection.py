@@ -6,7 +6,7 @@ from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.tools import load_mcp_tools
 
 from src.agent.datasets.handlers.analytics_handler import analytics_api_headers
-from src.agent.tools.analytics_mcp.server_tools import AnalyticsServerTools
+from src.agent.tools.analytics_mcp.server_tools import AnalyticsMcpServerTools
 
 
 def analytics_mcp_url() -> str:
@@ -38,4 +38,4 @@ async def load_analytics_tools() -> list[BaseTool]:
     )
 
 
-analytics_server_tools = AnalyticsServerTools(load_analytics_tools)
+analytics_mcp_server_tools = AnalyticsMcpServerTools(load_analytics_tools)

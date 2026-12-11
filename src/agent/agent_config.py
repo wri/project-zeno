@@ -191,7 +191,11 @@ LGMS_PROFILE = "lgms"
 # tools, to answer questions about the alerts in the areas the user monitors.
 MONITORING_PROFILE = "monitoring"
 MONITORING_TOOLS = (list_monitored_dashboards_spec, get_dashboard_spec)
-MONITORING_SERVER_TOOLS = ("describe_dataset", "run_analysis", "get_analysis")
+MONITORING_MCP_SERVER_TOOLS = (
+    "describe_dataset",
+    "run_analysis",
+    "get_analysis",
+)
 
 # The tool specs that a flag puts in place of the spec of the same name.
 # No flag swaps a tool at the moment.
@@ -232,7 +236,7 @@ class AgentConfig:
     flags: frozenset[str] = field(default_factory=frozenset)
     # Tools of the analytics API's MCP server, by name, bound with the
     # server's own descriptions and arguments. Not inherited.
-    server_tools: tuple[str, ...] = ()
+    mcp_server_tools: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         unknown_flags = self.flags - FLAG_TOOL_VARIANTS.keys()
@@ -370,8 +374,8 @@ class AgentConfig:
                 if s.category is ToolCategory.PRIMITIVE
             ],
         )
-        if self.server_tools:
-            section("server tools", list(self.server_tools))
+        if self.mcp_server_tools:
+            section("MCP server tools", list(self.mcp_server_tools))
         return "\n".join(lines)
 
 
@@ -485,6 +489,6 @@ default_registry.register(
         extends=DEFAULT_PROFILE,
         tools=MONITORING_TOOLS,
         excluded_datasets=DEFAULT_EXCLUDED_DATASETS,
-        server_tools=MONITORING_SERVER_TOOLS,
+        mcp_server_tools=MONITORING_MCP_SERVER_TOOLS,
     )
 )

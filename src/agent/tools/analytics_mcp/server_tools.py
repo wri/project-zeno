@@ -9,7 +9,7 @@ logger = get_logger(__name__)
 LoadTools = Callable[[], Awaitable[list[BaseTool]]]
 
 
-class AnalyticsServerTools:
+class AnalyticsMcpServerTools:
     """Tools of the analytics API's MCP server, bound with the server's own
     names, descriptions and arguments. The server is asked for its tools
     once, the first time a profile needs one, since they only change when it
@@ -21,6 +21,8 @@ class AnalyticsServerTools:
         self.tools: Optional[list[BaseTool]] = None
 
     async def named(self, names: Iterable[str]) -> list[BaseTool]:
+        """The server's tools whose names are in `names`, loading the
+        server's tools on the first call."""
         wanted = set(names)
         if not wanted:
             return []

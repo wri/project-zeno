@@ -1,5 +1,5 @@
 from src.api.repositories import dashboard_writer
-from src.api.repositories.monitored_dashboards_repository import (
+from src.api.repositories.postgres_monitored_dashboards import (
     PostgresMonitoredDashboards,
 )
 from src.api.repositories.subscription_repository import (

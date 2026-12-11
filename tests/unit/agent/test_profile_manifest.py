@@ -143,7 +143,7 @@ def test_monitoring_profile_manifest():
             "  - send_nudge",
             "  - send_nudge\n  - list_monitored_dashboards\n  - get_dashboard",
         )
-        + "\nserver tools:\n  - describe_dataset\n  - run_analysis"
+        + "\nMCP server tools:\n  - describe_dataset\n  - run_analysis"
         + "\n  - get_analysis"
     )
     assert default_registry.resolve(MONITORING_PROFILE).describe() == expected

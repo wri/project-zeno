@@ -1,6 +1,6 @@
 from langchain_core.tools import tool
 
-from src.agent.tools.analytics_mcp.server_tools import AnalyticsServerTools
+from src.agent.tools.analytics_mcp.server_tools import AnalyticsMcpServerTools
 
 
 @tool
@@ -26,7 +26,7 @@ class Server:
 
 async def test_binds_only_the_named_tools_and_lists_them_once():
     server = Server()
-    tools = AnalyticsServerTools(server.load)
+    tools = AnalyticsMcpServerTools(server.load)
 
     first = await tools.named(("search_areas",))
     second = await tools.named(("search_areas",))
@@ -36,10 +36,10 @@ async def test_binds_only_the_named_tools_and_lists_them_once():
     assert server.loads == 1
 
 
-async def test_profiles_without_server_tools_never_reach_the_server():
+async def test_profiles_without_mcp_server_tools_never_reach_the_server():
     server = Server()
 
-    assert await AnalyticsServerTools(server.load).named(()) == []
+    assert await AnalyticsMcpServerTools(server.load).named(()) == []
     assert server.loads == 0
 
 
@@ -53,7 +53,7 @@ class UnreachableThenUpServer(Server):
 
 async def test_an_unreachable_server_binds_no_tools_and_is_asked_again():
     server = UnreachableThenUpServer()
-    tools = AnalyticsServerTools(server.load)
+    tools = AnalyticsMcpServerTools(server.load)
 
     assert await tools.named(("run_analysis",)) == []
     assert [t.name for t in await tools.named(("run_analysis",))] == [

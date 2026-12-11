@@ -5,7 +5,7 @@ from langchain_core.tools import tool
 
 from src.agent.tool_spec import ToolCategory, ToolSpec
 from src.agent.tools.common import require_current_user_id
-from src.api.repositories.monitored_dashboards_repository import (
+from src.api.repositories.postgres_monitored_dashboards import (
     PostgresMonitoredDashboards,
 )
 from src.api.services.monitored_dashboards import MonitoredDashboards
