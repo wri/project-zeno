@@ -32,6 +32,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import select
 
 from src.agent.agent_config import default_registry
+from src.agent.feature_flags import FeatureFlagError, parse_ff
 from src.agent.graph import (
     close_checkpointer_pool,
     fetch_zeno,
@@ -620,17 +621,18 @@ async def _fetch_agent(
     ff: Optional[str] = None,
 ):
     if ff:
-        config = default_registry.resolve(ff)
+        config = default_registry.resolve(parse_ff(ff).profile)
     else:
         # The production default profile, with only the prompt overridden —
         # so the CLI always binds the same surface as the server.
         config = replace(
             default_registry.resolve(), system_prompt=system_prompt
         )
+    # ``ff`` goes to fetch_zeno too, for its model token.
     if use_postgres:
-        return await fetch_zeno(config=config)
+        return await fetch_zeno(ff=ff, config=config)
     checkpointer = InMemorySaver() if use_memory else None
-    return await fetch_zeno(config=config, checkpointer=checkpointer)
+    return await fetch_zeno(ff=ff, config=config, checkpointer=checkpointer)
 
 
 async def _interactive_loop(
@@ -775,7 +777,11 @@ async def _async_main(
 )
 @click.option(
     "--ff",
-    help="Feature flag: load a named agent profile from the registry (e.g. 'cat').",
+    help=(
+        "Feature flags, comma-separated: a named agent profile from the "
+        "registry (e.g. 'experimental') and/or 'model-<name>' to drive the "
+        "agent with a registered model (e.g. 'experimental,model-sonnet')."
+    ),
 )
 @click.option(
     "--show-prompt",
@@ -848,6 +854,11 @@ def main(
         raise click.UsageError(
             "Use only one of --ff or --prompt/--prompt-file."
         )
+    if ff:
+        try:
+            parse_ff(ff)
+        except FeatureFlagError as e:
+            raise click.UsageError(str(e))
 
     system_prompt = _resolve_system_prompt(prompt, prompt_file)
     view_context = _resolve_view_context(view_context_arg)

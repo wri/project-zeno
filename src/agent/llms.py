@@ -130,14 +130,17 @@ def _fallbacks_for(primary: str, raw: str):
     return models
 
 
-def get_fallback_models():
+def get_fallback_models(primary: Optional[str] = None):
     """Get the configured fallback models from environment.
 
-    Returns a list of BaseChatModel instances, filtering out the primary model.
-    Returns empty list if FALLBACK_MODELS is empty.
+    Returns a list of BaseChatModel instances, filtering out the primary
+    model: ``primary`` when given (a model chosen per request with ``ff``),
+    else MODEL. Returns empty list if FALLBACK_MODELS is empty.
     Raises ValueError if any model name is unknown.
     """
-    return _fallbacks_for(AgentSettings.model, AgentSettings.fallback_models)
+    return _fallbacks_for(
+        primary or AgentSettings.model, AgentSettings.fallback_models
+    )
 
 
 def get_small_fallback_models():
