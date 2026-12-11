@@ -590,12 +590,18 @@ class ChatRequest(BaseModel):
     # Pure UI actions - no query
     ui_action_only: Optional[bool] = False
 
-    # Feature flag: selects the agent tool profile for this request.
+    # Feature flags: the agent tool profile and, for admins, the agent model
+    # for this request (see src/agent/feature_flags.py).
     ff: Optional[str] = Field(
         None,
-        max_length=64,
-        pattern=r"^[a-z0-9][a-z0-9-]*$",
-        description="Feature flag selecting the agent profile (slug: lowercase, digits, hyphens)",
+        max_length=128,
+        pattern=r"^[a-z0-9][a-z0-9._:-]*(,[a-z0-9][a-z0-9._:-]*)*$",
+        description=(
+            "Comma-separated feature flags: at most one agent profile name "
+            "and at most one 'model-<name>' token that selects a registered "
+            "model to drive the agent (admin, superuser and machine users only). "
+            "Example: 'experimental,model-sonnet'."
+        ),
     )
 
     # Chat info

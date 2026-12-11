@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.agent.agent_config import PUBLIC_PROFILES
+from src.agent.feature_flags import FeatureFlagError, parse_ff
 from src.api.auth.dependencies import require_auth
 from src.api.config import APISettings
 from src.api.data_models import ThreadOrm, UserType
@@ -20,6 +21,12 @@ from src.shared.logging_config import bind_request_logging_context, get_logger
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+# Users who may select a non-public agent profile, or the agent model with
+# a ``model-<name>`` token, with ``ff``.
+_ADMIN_FLAG_USER_TYPES = frozenset(
+    {UserType.ADMIN, UserType.SUPERUSER, UserType.MACHINE}
+)
 
 
 @router.get("/api/quota", response_model=QuotaModel)
@@ -44,19 +51,25 @@ async def chat(
     Accepts a chat query and returns a streamed response. Tracks quota usage
     and includes quota information in response headers when quota checking is enabled.
     """
+    try:
+        flags = parse_ff(chat_request.ff)
+    except FeatureFlagError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if (
-        chat_request.ff
-        and chat_request.ff not in PUBLIC_PROFILES
-        and user.user_type
-        not in {
-            UserType.ADMIN,
-            UserType.SUPERUSER,
-            UserType.MACHINE,
-        }
+        flags.profile
+        and flags.profile not in PUBLIC_PROFILES
+        and user.user_type not in _ADMIN_FLAG_USER_TYPES
     ):
         raise HTTPException(
             status_code=403,
-            detail=f"Feature flag {chat_request.ff!r} requires admin access",
+            detail=f"Feature flag {flags.profile!r} requires admin access",
+        )
+    if flags.model and user.user_type not in _ADMIN_FLAG_USER_TYPES:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"Feature flag 'model-{flags.model}' requires admin access"
+            ),
         )
     bind_request_logging_context(
         thread_id=chat_request.thread_id,
