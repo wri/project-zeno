@@ -15,6 +15,9 @@ Row verdicts (``row_verdict``), in order of precedence:
 
 - error: the trial errored or a judge call failed. Never counted as a fail.
 - uncovered: no gating check produced a score. Never counted as a pass.
+
+A row whose case sets ``graded_on`` is judged on those checks only, whether
+or not they are info-only.
 - fail: a gating check scored 0.0.
 - pass: otherwise.
 
@@ -118,11 +121,16 @@ def row_verdict(entry: dict[str, Any]) -> str:
     """pass | fail | error | uncovered, per the rules above."""
     if entry.get("error") or entry.get("judge_errors"):
         return "error"
-    evaluated = {
-        name: value
-        for name, value in entry.get("checks", {}).items()
-        if not is_info_only(name) and value is not None
-    }
+    graded_on = set(entry.get("graded_on") or ())
+    evaluated = {}
+    for name, value in entry.get("checks", {}).items():
+        if value is None:
+            continue
+        counts = (
+            base_check_name(name) in graded_on if graded_on else not is_info_only(name)
+        )
+        if counts:
+            evaluated[name] = value
     if not evaluated:
         return "uncovered"
     return "fail" if any(value == 0.0 for value in evaluated.values()) else "pass"

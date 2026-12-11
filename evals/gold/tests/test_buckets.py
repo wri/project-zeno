@@ -131,3 +131,20 @@ def test_reconcile_itemises_every_hole():
         {"id": "1-001", "uid": "u1", "check": "chart_produced"}
     ]
     assert report["rows_not_in_store"] == 1
+
+
+def test_a_row_graded_on_named_checks_counts_only_those():
+    checks = {"aoi_id_match": 0.0, "ground_truth_answer": 1.0}
+
+    assert row_verdict({"checks": checks, "graded_on": ["ground_truth_answer"]}) == (
+        "pass"
+    )
+    failed = {**checks, "ground_truth_answer": 0.0}
+    assert row_verdict({"checks": failed, "graded_on": ["ground_truth_answer"]}) == (
+        "fail"
+    )
+    unscored = {**checks, "ground_truth_answer": None}
+    assert (
+        row_verdict({"checks": unscored, "graded_on": ["ground_truth_answer"]})
+        == "uncovered"
+    )

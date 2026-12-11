@@ -1,5 +1,7 @@
 """Prefetch: resolve ground truth before any trial, and fail loudly."""
 
+import json
+
 import httpx
 import pytest
 
@@ -290,3 +292,60 @@ def test_analytics_header_is_always_production():
     from goldset.groundtruth.client import analytics_headers
 
     assert analytics_headers("t")["X-environment"] == "production"
+
+
+ALERTS_CASE = Case(
+    id="1-148",
+    status="done",
+    group="alerts",
+    query="Which two of my monitored areas had the most alerts in the past week?",
+    expected={
+        "aoi_ids": "BRA.14_1;BRA.12_1;BRA.4_1",
+        "aoi_names": "Pará;Mato Grosso;Amazonas",
+        "aoi_source": "gadm",
+        "dataset_id": "11",
+        "period": "latest_week",
+        "ground_truth": "sum(area_ha) WHERE alert_confidence=high,highest",
+        "top_areas": "2",
+        "text": "Names {top_areas} as the two areas with the most alerts",
+    },
+)
+
+ALERTS_RESULT = {
+    "aoi_id": ["BRA.14", "BRA.14", "BRA.14", "BRA.12", "BRA.12", "BRA.4"],
+    "alert_confidence": ["low", "high", "highest", "high", "highest", "highest"],
+    "area_ha": [900.0, 10.0, 20.0, 5.0, 5.0, 40.0],
+}
+
+
+def _alerts_handler(posted: list):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/latest"):
+            return httpx.Response(
+                200, json={"data": {"alert_date": "2026-11-27", "version": "v1"}}
+            )
+        if request.method == "POST":
+            posted.append(json.loads(request.content))
+            return httpx.Response(
+                200, json={"status": "saved", "data": {"link": "http://a/x/res-1"}}
+            )
+        return httpx.Response(200, json={"data": {"result": ALERTS_RESULT}})
+
+    return handler
+
+
+def test_latest_week_ends_on_the_latest_alert_date():
+    posted: list = []
+    prefetch([ALERTS_CASE], _client(_alerts_handler(posted)))
+    assert posted[0]["start_date"] == "2026-11-21"
+    assert posted[0]["end_date"] == "2026-11-27"
+
+
+def test_a_filter_can_match_several_values():
+    got = prefetch([ALERTS_CASE], _client(_alerts_handler([])))
+    assert got[ALERTS_CASE.uid].values == pytest.approx([80.0])
+
+
+def test_top_areas_ranks_areas_by_the_selected_figure():
+    got = prefetch([ALERTS_CASE], _client(_alerts_handler([])))
+    assert got[ALERTS_CASE.uid].top_areas == ["Amazonas", "Pará"]

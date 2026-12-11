@@ -33,24 +33,44 @@ def normalize_text(value: object) -> str:
     return text.strip()
 
 
-def canonical_payload(query: str, expected: Mapping[str, object]) -> str:
+def clean_mapping(values: Mapping[str, object]) -> dict[str, str]:
+    """Values normalised for hashing, with empty ones dropped."""
+    clean = {key: normalize_text(value) for key, value in values.items()}
+    return {key: value for key, value in clean.items() if value}
+
+
+def canonical_payload(
+    query: str,
+    expected: Mapping[str, object],
+    view_context: Mapping[str, object] | None = None,
+) -> str:
     """Deterministic JSON string a case uid is computed over.
 
     Empty expectations are dropped, so adding an empty key to a case never
-    changes its identity. Key order never matters.
+    changes its identity. Key order never matters. A view context, the page
+    the question is asked from, is part of the test; a case without one keeps
+    the uid it had before view contexts existed.
     """
-    clean = {key: normalize_text(value) for key, value in expected.items()}
-    clean = {key: value for key, value in clean.items() if value}
-    payload = {"expected": clean, "query": normalize_text(query)}
+    payload: dict[str, object] = {
+        "expected": clean_mapping(expected),
+        "query": normalize_text(query),
+    }
+    context = clean_mapping(view_context or {})
+    if context:
+        payload["view_context"] = context
     return json.dumps(
         payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
     )
 
 
-def case_uid(query: str, expected: Mapping[str, object]) -> str:
+def case_uid(
+    query: str,
+    expected: Mapping[str, object],
+    view_context: Mapping[str, object] | None = None,
+) -> str:
     """uid = sha256(canonical payload), truncated to UID_LENGTH hex chars."""
     digest = hashlib.sha256(
-        canonical_payload(query, expected).encode("utf-8")
+        canonical_payload(query, expected, view_context).encode("utf-8")
     ).hexdigest()
     return digest[:UID_LENGTH]
 

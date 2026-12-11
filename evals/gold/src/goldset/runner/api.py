@@ -132,6 +132,7 @@ class APITestRunner(BaseTestRunner):
         expected_data: ExpectedData,
         artifact_sink: Callable[[dict[str, Any]], Any] | None = None,
         thread_id: str | None = None,
+        view_context: dict[str, str] | None = None,
     ) -> TestResult:
         """Send one query to the agent and score the final state.
 
@@ -142,6 +143,8 @@ class APITestRunner(BaseTestRunner):
                 runner/artifacts.py); a failure in it never fails the trial.
             thread_id: an existing thread to continue (a later turn of a
                 multi-turn case); omit it to start a fresh thread.
+            view_context: the page the query is asked from, sent as the
+                agent's view context.
 
         Returns:
             A TestResult with scores and diagnostics. Any exception, including
@@ -168,6 +171,8 @@ class APITestRunner(BaseTestRunner):
             }
             if self.ff:
                 payload["ff"] = self.ff
+            if view_context:
+                payload["view_context"] = view_context
 
             headers = {}
             if self.api_token:
@@ -250,6 +255,19 @@ class APITestRunner(BaseTestRunner):
                                 f"{dashboard_error}",
                             )
                             dashboard = None
+                        # Graded from the fetched copy, so it is deleted now:
+                        # otherwise every run leaves dashboards on the eval user.
+                        try:
+                            delete_response = await client.delete(
+                                f"{self.api_base_url}/api/dashboards/{dashboard_id}",
+                                headers=headers,
+                            )
+                            delete_response.raise_for_status()
+                        except Exception as delete_error:
+                            print(
+                                f"Warning: failed to delete dashboard {dashboard_id}: "
+                                f"{delete_error}",
+                            )
 
                     # Carried on agent_state rather than as a fifth evaluator
                     # argument: it is the bag every evaluator already reads, and

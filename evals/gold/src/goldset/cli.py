@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import dataclasses
 import os
 import subprocess
@@ -285,6 +286,41 @@ def select_cases(args: argparse.Namespace) -> list[Case]:
     return sorted(cases, key=lambda c: (not c.is_multiturn, c.id))
 
 
+@contextlib.asynccontextmanager
+async def seeded_dashboards(args: argparse.Namespace, cases: list[Case]):
+    """The seeded dashboards, from ``fixtures/seeded_dashboards.yaml``, for a
+    run with a case about the user's dashboards (the ``alerts`` group). They
+    are deleted when the run ends, however it ends."""
+    import httpx
+
+    from goldset.runner.seeded_dashboards import (
+        DashboardSeeder,
+        SeededDashboards,
+        read_seed_file,
+    )
+
+    if not any(case.group == "alerts" for case in cases):
+        yield SeededDashboards({})
+        return
+    seed_file = read_seed_file(
+        args.cases_dir.parents[1] / "fixtures" / "seeded_dashboards.yaml"
+    )
+    headers = {"Authorization": f"Bearer {args.api_token}"} if args.api_token else {}
+    async with httpx.AsyncClient(
+        base_url=args.resolved_url, headers=headers, timeout=60.0
+    ) as client:
+        seeder = DashboardSeeder(client, seed_file.alerts_layer)
+        seeded = await seeder.seed(seed_file.dashboards)
+        print(f"seeded {len(seed_file.dashboards)} dashboard(s)", flush=True)
+        try:
+            yield seeded
+        finally:
+            await seeder.remove(seeded)
+            print(
+                f"removed {len(seed_file.dashboards)} seeded dashboard(s)", flush=True
+            )
+
+
 async def run_cases(
     args: argparse.Namespace,
     cases: list[Case],
@@ -365,10 +401,13 @@ async def run_cases(
                         resolved.query,
                         case_to_expected(case, args.ground_truth.get(case.uid)),
                         artifact_sink=lambda a, c=case, t=trial: writer(c.uid, t, a),
+                        view_context=seeded.view_context(case.view_context),
                     )
                     trials.append(result_to_entry(result, original_uid))
                     agent_values.append(result.agent_ground_truth_values)
             entry = merge_trials(trials)
+            if case.graded_on:
+                entry["graded_on"] = list(case.graded_on)
             # One fetch serves every trial, so the record sits on the merged
             # entry; attached before entry_sink so a resume keeps it.
             ground_truth = args.ground_truth.get(original_uid)
@@ -400,7 +439,8 @@ async def run_cases(
             )
             return entry
 
-    return list(await asyncio.gather(*(run_one(case) for case in cases)))
+    async with seeded_dashboards(args, cases) as seeded:
+        return list(await asyncio.gather(*(run_one(case) for case in cases)))
 
 
 def build_run_record(

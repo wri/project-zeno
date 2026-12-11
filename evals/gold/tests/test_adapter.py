@@ -133,3 +133,29 @@ def test_cases_without_ground_truth_are_built_exactly_as_before():
     # ...and the pre-existing expectations still parse identically.
     assert dumped["expected_aoi_ids"] == ["BRA.25_1", "BRA.14_1"]
     assert dumped["expected_answer"] == "1,319,600 hectares"
+
+
+def test_top_areas_fill_the_expected_text():
+    from goldset.groundtruth.fetch import GroundTruth
+
+    case = Case(
+        id="1-148",
+        status="done",
+        group="alerts",
+        query="q",
+        expected={"text": "Names {top_areas} as the two areas with the most alerts"},
+    )
+    ground_truth = GroundTruth(
+        uid=case.uid,
+        case_id=case.id,
+        selector="sum(area_ha)",
+        values=[1.0],
+        digest="d",
+        request=None,
+        resource_id="r",
+        top_areas=["Amazonas", "Pará"],
+    )
+    expected = case_to_expected(case, ground_truth)
+    assert expected.expected_text == (
+        "Names Amazonas and Pará as the two areas with the most alerts"
+    )

@@ -1,0 +1,41 @@
+# Dashboards each run creates for its user before any trial, when a selected
+# case is in the alerts group. Cases name them by key in view_context, or by
+# name in their query. Areas use the agent API's dashboard area shape.
+
+# The integrated alerts map layer given to dashboards with an alerts chart.
+alerts_layer:
+  dataset_id: 11
+  dataset_name: Integrated alerts
+  tile_url: https://tiles.globalforestwatch.org/gfw_integrated_alerts/latest/default/{z}/{x}/{y}.png
+
+dashboards:
+  para:
+    name: Pará
+    aoi: {source: gadm, src_id: BRA.14_1, subtype: state-province, name: "Pará, Brazil"}
+    alerts_chart: true
+    monitored: true
+  mato_grosso:
+    name: Mato Grosso
+    aoi: {source: gadm, src_id: BRA.12_1, subtype: state-province, name: "Mato Grosso, Brazil"}
+    alerts_chart: true
+    monitored: true
+  amazonas:
+    name: Amazonas
+    aoi: {source: gadm, src_id: BRA.4_1, subtype: state-province, name: "Amazonas, Brazil"}
+    alerts_chart: true
+    monitored: true
+  maranhao:
+    name: Maranhão
+    aoi: {source: gadm, src_id: BRA.10_1, subtype: state-province, name: "Maranhão, Brazil"}
+    alerts_chart: true
+    monitored: true
+  rondonia:
+    name: Rondônia
+    aoi: {source: gadm, src_id: BRA.22_1, subtype: state-province, name: "Rondônia, Brazil"}
+    alerts_chart: true
+    monitored: true
+  acre:
+    name: Acre
+    aoi: {source: gadm, src_id: BRA.1_1, subtype: state-province, name: "Acre, Brazil"}
+    alerts_chart: false
+    monitored: false

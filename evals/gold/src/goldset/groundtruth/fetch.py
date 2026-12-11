@@ -19,6 +19,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from goldset.groundtruth.client import AnalyticsClient, AnalyticsError, AnalyticsResult
+from goldset.groundtruth.period import PeriodError, with_period
+from goldset.groundtruth.ranking import top_areas
 from goldset.groundtruth.request import AnalyticsRequest, RequestError, build_request
 from goldset.groundtruth.selector import SelectorError, apply_selector, parse_selector
 
@@ -57,6 +59,8 @@ class GroundTruth:
     # Set when the response was fine but the selector found no such metric.
     # Becomes a row error at scoring time, never a silent pass.
     unresolved: str | None = None
+    # For a case asking which areas lead: their names, largest figure first.
+    top_areas: list[str] = field(default_factory=list)
 
     def to_ledger(self) -> dict[str, Any]:
         """The per-entry ``ground_truth`` block written to the run record.
@@ -78,6 +82,8 @@ class GroundTruth:
         }
         if self.metadata:
             record["metadata"] = self.metadata
+        if self.top_areas:
+            record["top_areas"] = self.top_areas
         if self.unresolved:
             record["unresolved"] = self.unresolved
             # digest([]) is one constant for every unresolved case; two runs
@@ -95,13 +101,18 @@ def _resolve(case: Any, client: AnalyticsClient) -> GroundTruth:
     """Fetch and resolve one case. Raises on anything that should abort a run."""
     selector_text = case.expected[GROUND_TRUTH_FIELD].strip()
     selector = parse_selector(selector_text)  # malformed selector: abort
-    request = build_request(case)  # unbuildable case: abort
+    # Keyed by the stored case's uid, which resolved dates would change.
+    dated = with_period(case, client)  # unresolvable period: abort
+    request = build_request(dated)  # unbuildable case: abort
     result: AnalyticsResult = client.fetch(request.endpoint, request.payload)
 
     values: list[float] = []
+    ranked: list[str] = []
     unresolved: str | None = None
     try:
         values = [apply_selector(selector, result.result)]
+        if case.expected.get("top_areas"):
+            ranked = top_areas(selector, result.result, case.expected)
     except SelectorError as exc:
         # The fetch succeeded; this case's metric is absent from the data.
         unresolved = str(exc)
@@ -117,6 +128,7 @@ def _resolve(case: Any, client: AnalyticsClient) -> GroundTruth:
         metadata=result.metadata,
         fetched_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         unresolved=unresolved,
+        top_areas=ranked,
     )
 
 
@@ -154,7 +166,7 @@ def prefetch(
                         else ", ".join(f"{v:,.2f}" for v in ground_truth.values)
                     )
                     print(f"    {case.id}  {ground_truth.selector} -> {detail}")
-        except (RequestError, AnalyticsError, SelectorError):
+        except (RequestError, AnalyticsError, SelectorError, PeriodError):
             for future in futures:
                 future.cancel()
             raise

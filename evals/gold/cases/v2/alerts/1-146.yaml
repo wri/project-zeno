@@ -1,0 +1,22 @@
+id: 1-146
+uid: a9429c6e180cf5ca
+status: not doing
+group: alerts
+query: How many hectares of highest confidence alerts did my Mato Grosso dashboard have in
+  the past week?
+expected:
+  aoi_ids: BRA.12_1
+  aoi_source: gadm
+  dataset_id: '11'
+  period: latest_week
+  ground_truth: sum(area_ha) WHERE alert_confidence=highest
+  scope: analyse
+graded_on:
+- ground_truth_answer
+notes:
+  scenario: Names one of the seeded dashboards from no particular page, so the agent must
+    find it among the user's dashboards.
+  env_gated: Needs the monitoring profile (`--ff monitoring`), which binds the dashboard and
+    analytics MCP tools.
+  status_reason: '2026-12-03: not doing while gold runs target the default profile. Needs
+    a 3-trial ff=monitoring pass before promoting.'

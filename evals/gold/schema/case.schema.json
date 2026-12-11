@@ -34,6 +34,16 @@
       "$ref": "#/$defs/expectations",
       "description": "Single-turn only: the values the case is graded on, each a string. Every non-empty value is part of the uid; most switch on one or more checks (see the index in src/goldset/evaluators/README.md). What ';' means differs by field: see cases/README.md."
     },
+    "view_context": {
+      "type": "object",
+      "description": "Single-turn only: the page the question is asked from, sent to the agent as its view context. A dashboard key names a dashboard from fixtures/seeded_dashboards.yaml, which the run creates first. Part of the uid when present.",
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    },
+    "graded_on": {
+      "type": "array",
+      "description": "The only checks that decide the row's verdict, info-only ones included, for cases graded on the answer alone rather than on how the agent got it. Not part of the uid.",
+      "items": { "type": "string", "minLength": 1 }
+    },
     "turns": {
       "type": "array",
       "minItems": 2,

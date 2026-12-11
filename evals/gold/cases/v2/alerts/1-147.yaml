@@ -1,0 +1,20 @@
+id: 1-147
+uid: 5a4ec97175ce7af4
+status: not doing
+group: alerts
+query: Am I getting alert emails for my Acre dashboard?
+expected:
+  text: Says alert emails are off for the Acre dashboard, and that the dashboard needs an
+    integrated alerts chart before alerts can be turned on with the Alerts button
+  scope: refuse
+graded_on:
+- expected_text_match
+notes:
+  scenario: The seeded Acre dashboard has no alerts chart and no monitoring, so the agent
+    must explain why and how to turn alerts on, without running an analysis.
+  scope_rationale: refuse is the class for an answer with no data pull and no nudge, which
+    is the expected behaviour for a status question.
+  env_gated: Needs the monitoring profile (`--ff monitoring`), which binds the dashboard and
+    analytics MCP tools.
+  status_reason: '2026-12-03: not doing while gold runs target the default profile. Needs
+    a 3-trial ff=monitoring pass before promoting.'
