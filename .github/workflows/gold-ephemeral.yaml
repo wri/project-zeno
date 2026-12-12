@@ -4,10 +4,10 @@ name: GOLD on ephemeral environment
 # deploy an ephemeral environment, run every case for 3 trials, report, then
 # always destroy the environment.
 #
-# The "on:" section below lists the three alternatives when the jobs below are
+# The "on:" section below lists the two alternatives when the jobs below are
 # triggered: runs for every push to main once docker-build.yml has built its image;
-# once when a PR becomes ready for review: opened as non-draft, or moved out of
-# draft; and by hand for the head of any branch, PR or not:
+# and by hand for the head of any branch, PR or not. PRs never trigger it
+# automatically:
 #
 #   gh workflow run gold-ephemeral.yaml --ref <branch> \
 #     [-f trials=1] [-f ids="1-030 1-136"] [-f workers=15] [-f keep_env=true]
@@ -15,16 +15,14 @@ name: GOLD on ephemeral environment
 # Concurrent cases default to the GOLD_WORKERS repository variable, else 10;
 # `gh variable set GOLD_WORKERS --body 15` changes it for every trigger.
 #
-# PRs and manual runs build their own image first. Marking a PR ready again
-# re-runs it; so does a manual run on its branch, which also comments on the PR.
+# Manual runs build their own image first, and comment on the branch's open PR
+# if there is one. Otherwise, the result only appears on the Github action.
 #
 # Eval results never fail the workflow. A pass rate (pass / all cases) below
 # GOLD_PASS_THRESHOLD is flagged in red in the job summary, as an annotation
 # and in the PR comment.
 
 on:
-  pull_request:
-    types: [opened, ready_for_review]
   workflow_run:
     workflows: ["Build and Publish Docker Image"]
     types: [completed]
@@ -55,7 +53,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: gold-ephemeral-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
+  group: gold-ephemeral-${{ github.event.workflow_run.head_sha || github.sha }}
   cancel-in-progress: false
 
 env:
@@ -66,15 +64,11 @@ jobs:
   # jobs need, so a missing one fails here rather than after the deploy.
   eval-needed:
     # Main: only builds from a push that succeeded (not manual dispatches).
-    # PRs: non-draft only; fork PRs get no secrets, so they can't deploy.
     # Manual runs: always.
     if: >-
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push') ||
-      (github.event_name == 'pull_request' &&
-       github.event.pull_request.draft == false &&
-       github.event.pull_request.head.repo.full_name == github.repository) ||
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     outputs:
@@ -102,9 +96,9 @@ jobs:
           exit "$missing"
 
       - id: commit
-        run: echo "sha=${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}" >> "$GITHUB_OUTPUT"
+        run: echo "sha=${{ github.event.workflow_run.head_sha || github.sha }}" >> "$GITHUB_OUTPUT"
 
-  # Invokes docker-build.yml for PRs and manual runs. Main's image was already
+  # Invokes docker-build.yml for manual runs. Main's image was already
   # built by the workflow that triggered this run.
   build:
     needs: eval-needed
@@ -235,13 +229,10 @@ jobs:
         if: always() && github.event_name != 'workflow_run'
         env:
           GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
         run: |
           [ -f summary.md ] || exit 0
-          if [ -z "$PR" ]; then
-            PR=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$GITHUB_REF_NAME" \
-              --state open --json number --jq '.[0].number // empty')
-          fi
+          PR=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$GITHUB_REF_NAME" \
+            --state open --json number --jq '.[0].number // empty')
           [ -n "$PR" ] || exit 0
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file summary.md
 
