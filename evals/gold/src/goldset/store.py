@@ -22,6 +22,7 @@ from pathlib import Path
 
 import yaml
 
+from goldset.buckets import known_checks
 from goldset.canonical import (
     case_uid,
     caseset_version,
@@ -130,6 +131,9 @@ class Case:
             problems += self._validate_turns()
         elif not normalize_text(self.query):
             problems.append(f"{self.id or '?'}: empty query")
+        unknown = sorted(set(self.graded_on) - known_checks())
+        if unknown:
+            problems.append(f"{self.id or '?'}: unknown graded_on checks {unknown}")
         if self.is_multiturn and self.view_context:
             problems.append(
                 f"{self.id or '?'}: multi-turn cases cannot set view_context"

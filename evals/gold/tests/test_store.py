@@ -110,3 +110,8 @@ def test_graded_on_survives_a_round_trip_without_changing_the_uid(tmp_path):
 
     assert loaded == graded
     assert stored_uid == case.uid
+
+
+def test_an_unknown_graded_on_check_is_a_problem():
+    case = dataclasses.replace(CASE, graded_on=("agent_answr",))
+    assert any("agent_answr" in problem for problem in case.validate())

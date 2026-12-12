@@ -1,7 +1,7 @@
 """The areas of a case ranked by their ground-truth figure.
 
-A case with ``top_areas: N`` asks which areas lead, so the expectation is the
-names of the N areas with the largest figure, not one number. ``aoi_names``
+A case with ``top_areas: N`` asks which areas lead, so its expected text names
+the N areas with the largest figure, filled in at run time. ``aoi_names``
 gives each of the case's ``aoi_ids`` its name, in the same order.
 """
 
@@ -31,16 +31,22 @@ def area_figure(selector: Selector, result: dict[str, Any], aoi_id: str) -> floa
         return 0.0
 
 
-def top_areas(
-    selector: Selector, result: dict[str, Any], expected: dict[str, str]
-) -> list[str]:
-    ids = [part.strip() for part in expected["aoi_ids"].split(";")]
-    names = [part.strip() for part in expected["aoi_names"].split(";")]
-    if len(ids) != len(names):
-        raise SelectorError("aoi_names must name each of the aoi_ids, in order")
-    figures = {
-        name: area_figure(selector, result, normalise_aoi_id(aoi_id, "admin"))
-        for aoi_id, name in zip(ids, names)
-    }
-    ranked = sorted(figures, key=figures.get, reverse=True)
-    return ranked[: int(expected["top_areas"])]
+class TopAreas:
+    """``{top_areas}``: the names of the leading areas, largest first."""
+
+    def derive(
+        self, case: Any, selector: Selector, result: dict[str, Any]
+    ) -> dict[str, str]:
+        count = case.expected.get("top_areas")
+        if not count:
+            return {}
+        ids = [part.strip() for part in case.expected["aoi_ids"].split(";")]
+        names = [part.strip() for part in case.expected["aoi_names"].split(";")]
+        if len(ids) != len(names):
+            raise SelectorError("aoi_names must name each of the aoi_ids, in order")
+        figures = {
+            name: area_figure(selector, result, normalise_aoi_id(aoi_id, "admin"))
+            for aoi_id, name in zip(ids, names)
+        }
+        ranked = sorted(figures, key=figures.get, reverse=True)
+        return {"top_areas": " and ".join(ranked[: int(count)])}

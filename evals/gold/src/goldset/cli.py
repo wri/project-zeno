@@ -287,37 +287,38 @@ def select_cases(args: argparse.Namespace) -> list[Case]:
 
 
 @contextlib.asynccontextmanager
-async def seeded_dashboards(args: argparse.Namespace, cases: list[Case]):
-    """The seeded dashboards, from ``fixtures/seeded_dashboards.yaml``, for a
-    run with a case about the user's dashboards (the ``alerts`` group). They
-    are deleted when the run ends, however it ends."""
+async def run_dashboards(args: argparse.Namespace, cases: list[Case], runner):
+    """Dashboards the run owns: the seeds from ``fixtures/seeded_dashboards.yaml``
+    for a run with a case about the user's dashboards (the ``alerts`` group),
+    and any the agent makes during trials. All are deleted when the run ends,
+    however it ends."""
     import httpx
 
     from goldset.runner.seeded_dashboards import (
+        DashboardRemover,
         DashboardSeeder,
         SeededDashboards,
         read_seed_file,
+        remove_run_dashboards,
     )
 
-    if not any(case.group == "alerts" for case in cases):
-        yield SeededDashboards({})
-        return
-    seed_file = read_seed_file(
-        args.cases_dir.parents[1] / "fixtures" / "seeded_dashboards.yaml"
-    )
     headers = {"Authorization": f"Bearer {args.api_token}"} if args.api_token else {}
     async with httpx.AsyncClient(
         base_url=args.resolved_url, headers=headers, timeout=60.0
     ) as client:
-        seeder = DashboardSeeder(client, seed_file.alerts_layer)
-        seeded = await seeder.seed(seed_file.dashboards)
-        print(f"seeded {len(seed_file.dashboards)} dashboard(s)", flush=True)
+        seeded = SeededDashboards({})
         try:
+            if any(case.group == "alerts" for case in cases):
+                seed_file = read_seed_file(
+                    args.cases_dir.parents[1] / "fixtures" / "seeded_dashboards.yaml"
+                )
+                seeder = DashboardSeeder(client, seed_file.alerts_layer)
+                await seeder.seed(seed_file.dashboards, seeded)
+                print(f"seeded {len(seeded.ids())} dashboard(s)", flush=True)
             yield seeded
         finally:
-            await seeder.remove(seeded)
-            print(
-                f"removed {len(seed_file.dashboards)} seeded dashboard(s)", flush=True
+            await remove_run_dashboards(
+                DashboardRemover(client), seeded, runner.created_dashboards
             )
 
 
@@ -439,7 +440,7 @@ async def run_cases(
             )
             return entry
 
-    async with seeded_dashboards(args, cases) as seeded:
+    async with run_dashboards(args, cases, runner) as seeded:
         return list(await asyncio.gather(*(run_one(case) for case in cases)))
 
 
@@ -536,6 +537,13 @@ def prefetch_ground_truth(args: argparse.Namespace, cases: list[Case]) -> bool:
     )
     from goldset.groundtruth.client import BASE_URL, AnalyticsClient
     from goldset.groundtruth.fetch import is_ground_truth
+    from goldset.groundtruth.period import (
+        LATEST_WEEK,
+        LatestWeek,
+        PeriodDates,
+        PeriodError,
+    )
+    from goldset.groundtruth.ranking import TopAreas
 
     args.ground_truth = {}
     args.analytics_base_url = getattr(args, "analytics_base_url", None) or BASE_URL
@@ -553,8 +561,14 @@ def prefetch_ground_truth(args: argparse.Namespace, cases: list[Case]) -> bool:
     )
     started_fetch = time.monotonic()
     try:
-        args.ground_truth = prefetch(targets, client, verbose=args.verbose)
-    except (RequestError, AnalyticsError, SelectorError) as error:
+        args.ground_truth = prefetch(
+            targets,
+            client,
+            verbose=args.verbose,
+            case_steps=[PeriodDates({LATEST_WEEK: LatestWeek(client)})],
+            result_steps=[TopAreas()],
+        )
+    except (RequestError, AnalyticsError, SelectorError, PeriodError) as error:
         print(f"  ABORT — ground-truth prefetch failed: {error}", flush=True)
         return False
     elapsed = round(time.monotonic() - started_fetch, 1)

@@ -106,6 +106,11 @@ def base_check_name(check: str) -> str:
     return _TURN_PREFIX.sub("", check)
 
 
+def known_checks() -> set[str]:
+    """Every check name a row can carry."""
+    return set(DEDICATED) | set(SHARED) | set(INFO_ONLY)
+
+
 def is_info_only(check: str) -> bool:
     return base_check_name(check) in INFO_ONLY
 

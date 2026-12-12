@@ -135,7 +135,7 @@ def test_cases_without_ground_truth_are_built_exactly_as_before():
     assert dumped["expected_answer"] == "1,319,600 hectares"
 
 
-def test_top_areas_fill_the_expected_text():
+def test_derived_values_fill_the_expected_text():
     from goldset.groundtruth.fetch import GroundTruth
 
     case = Case(
@@ -153,7 +153,7 @@ def test_top_areas_fill_the_expected_text():
         digest="d",
         request=None,
         resource_id="r",
-        top_areas=["Amazonas", "Pará"],
+        derived={"top_areas": "Amazonas and Pará"},
     )
     expected = case_to_expected(case, ground_truth)
     assert expected.expected_text == (

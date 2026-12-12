@@ -1,5 +1,6 @@
 """Prefetch: resolve ground truth before any trial, and fail loudly."""
 
+import dataclasses
 import json
 
 import httpx
@@ -7,6 +8,8 @@ import pytest
 
 from goldset.groundtruth.client import AnalyticsClient, AnalyticsError
 from goldset.groundtruth.fetch import digest, is_ground_truth, prefetch
+from goldset.groundtruth.period import LATEST_WEEK, LatestWeek, PeriodDates, PeriodError
+from goldset.groundtruth.ranking import TopAreas
 from goldset.groundtruth.request import RequestError
 from goldset.store import Case
 
@@ -334,18 +337,36 @@ def _alerts_handler(posted: list):
     return handler
 
 
+def _alerts_prefetch(posted: list, case=ALERTS_CASE):
+    client = _client(_alerts_handler(posted))
+    return prefetch(
+        [case],
+        client,
+        case_steps=[PeriodDates({LATEST_WEEK: LatestWeek(client)})],
+        result_steps=[TopAreas()],
+    )
+
+
 def test_latest_week_ends_on_the_latest_alert_date():
     posted: list = []
-    prefetch([ALERTS_CASE], _client(_alerts_handler(posted)))
+    _alerts_prefetch(posted)
     assert posted[0]["start_date"] == "2026-11-21"
     assert posted[0]["end_date"] == "2026-11-27"
 
 
+def test_an_unknown_period_aborts_the_run():
+    case = dataclasses.replace(
+        ALERTS_CASE, expected={**ALERTS_CASE.expected, "period": "last_fortnight"}
+    )
+    with pytest.raises(PeriodError):
+        _alerts_prefetch([], case)
+
+
 def test_a_filter_can_match_several_values():
-    got = prefetch([ALERTS_CASE], _client(_alerts_handler([])))
+    got = _alerts_prefetch([])
     assert got[ALERTS_CASE.uid].values == pytest.approx([80.0])
 
 
 def test_top_areas_ranks_areas_by_the_selected_figure():
-    got = prefetch([ALERTS_CASE], _client(_alerts_handler([])))
-    assert got[ALERTS_CASE.uid].top_areas == ["Amazonas", "Pará"]
+    got = _alerts_prefetch([])
+    assert got[ALERTS_CASE.uid].derived == {"top_areas": "Amazonas and Pará"}

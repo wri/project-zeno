@@ -63,6 +63,9 @@ class APITestRunner(BaseTestRunner):
         # own `source_url` to see the table it actually pulled.
         self.analytics_token = analytics_token
         self.analytics_environment = analytics_environment
+        # Dashboards the agent made during trials, deleted when the run ends:
+        # a later turn of the same conversation may still edit one.
+        self.created_dashboards: set[str] = set()
 
     async def _fetch_pulled_data(
         self, client: httpx.AsyncClient, agent_state: dict[str, Any]
@@ -255,19 +258,7 @@ class APITestRunner(BaseTestRunner):
                                 f"{dashboard_error}",
                             )
                             dashboard = None
-                        # Graded from the fetched copy, so it is deleted now:
-                        # otherwise every run leaves dashboards on the eval user.
-                        try:
-                            delete_response = await client.delete(
-                                f"{self.api_base_url}/api/dashboards/{dashboard_id}",
-                                headers=headers,
-                            )
-                            delete_response.raise_for_status()
-                        except Exception as delete_error:
-                            print(
-                                f"Warning: failed to delete dashboard {dashboard_id}: "
-                                f"{delete_error}",
-                            )
+                        self.created_dashboards.add(dashboard_id)
 
                     # Carried on agent_state rather than as a fifth evaluator
                     # argument: it is the bag every evaluator already reads, and

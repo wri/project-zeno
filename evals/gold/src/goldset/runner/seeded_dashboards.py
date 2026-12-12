@@ -2,12 +2,13 @@
 the user's own dashboards (``fixtures/seeded_dashboards.yaml``).
 
 Each run creates them through the agent API and deletes them when it ends,
-so a case's expected figures never depend on what an earlier run left behind. A case refers to one
-by its key, in its ``view_context``.
+so a case's expected figures never depend on what an earlier run left
+behind. A case refers to one by its key, in its ``view_context``.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -58,6 +59,9 @@ class SeededDashboards:
     def __init__(self, dashboards: dict[str, tuple[str, str]]):
         self.dashboards = dashboards
 
+    def ids(self) -> set[str]:
+        return {dashboard_id for dashboard_id, _name in self.dashboards.values()}
+
     def view_context(self, case_view_context: dict[str, str]) -> dict[str, str]:
         """A case's view context as the agent API takes it: a ``dashboard`` key
         becomes that seeded dashboard's id and name."""
@@ -74,16 +78,14 @@ class DashboardSeeder:
         self.client = client
         self.alerts_layer = alerts_layer
 
-    async def seed(self, dashboards: list[SeedDashboard]) -> SeededDashboards:
-        seeded = {}
+    async def seed(
+        self, dashboards: list[SeedDashboard], seeded: SeededDashboards
+    ) -> None:
+        """Adds each dashboard to ``seeded`` as soon as it exists, so a failure
+        part way still leaves the earlier ones to remove."""
         for dashboard in dashboards:
-            seeded[dashboard.key] = (await self.create(dashboard), dashboard.name)
-        return SeededDashboards(seeded)
-
-    async def remove(self, seeded: SeededDashboards) -> None:
-        for dashboard_id, _name in seeded.dashboards.values():
-            response = await self.client.delete(f"/api/dashboards/{dashboard_id}")
-            response.raise_for_status()
+            dashboard_id = await self.create(dashboard)
+            seeded.dashboards[dashboard.key] = (dashboard_id, dashboard.name)
 
     async def create(self, dashboard: SeedDashboard) -> str:
         response = await self.client.post(
@@ -105,3 +107,25 @@ class DashboardSeeder:
             )
             response.raise_for_status()
         return dashboard_id
+
+
+class DashboardRemover:
+    def __init__(self, client: httpx.AsyncClient):
+        self.client = client
+
+    async def remove(self, dashboard_ids: Iterable[str]) -> None:
+        """Deletes each dashboard; one failed delete does not stop the rest."""
+        for dashboard_id in dashboard_ids:
+            try:
+                response = await self.client.delete(f"/api/dashboards/{dashboard_id}")
+                response.raise_for_status()
+            except httpx.HTTPError as error:
+                print(f"Warning: failed to delete dashboard {dashboard_id}: {error}")
+
+
+async def remove_run_dashboards(
+    remover: DashboardRemover, seeded: SeededDashboards, created: set[str]
+) -> None:
+    """The run's cleanup: dashboards the agent made, then the seeds."""
+    await remover.remove(sorted(created - seeded.ids()))
+    await remover.remove(sorted(seeded.ids()))

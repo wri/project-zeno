@@ -4,9 +4,11 @@ import httpx
 import pytest
 
 from goldset.runner.seeded_dashboards import (
+    DashboardRemover,
     DashboardSeeder,
     SeedDashboard,
     SeededDashboards,
+    remove_run_dashboards,
 )
 
 ALERTS_LAYER = {"dataset_id": 11, "tile_url": "https://tiles/alerts/{z}/{x}/{y}.png"}
@@ -46,7 +48,8 @@ def recording_client():
 async def test_seeds_each_dashboard_with_its_alerts_chart_and_monitoring():
     client, requests = recording_client()
 
-    seeded = await DashboardSeeder(client, ALERTS_LAYER).seed([PARA, ACRE])
+    seeded = SeededDashboards({})
+    await DashboardSeeder(client, ALERTS_LAYER).seed([PARA, ACRE], seeded)
 
     calls = [(r.method, r.url.path) for r in requests]
     assert calls == [
@@ -70,14 +73,62 @@ def test_a_view_context_naming_no_seeded_dashboard_is_an_error():
         seeded.view_context({"page": "dashboard", "dashboard": "para"})
 
 
+MATO_GROSSO = SeedDashboard(
+    key="mato_grosso",
+    name="Mato Grosso",
+    aoi={"source": "gadm", "src_id": "BRA.12_1", "subtype": "state-province"},
+    alerts_chart=False,
+    monitored=False,
+)
+
+
 @pytest.mark.anyio
-async def test_removes_every_seeded_dashboard():
+async def test_a_failed_seed_keeps_the_dashboards_already_made_for_removal():
+    def handler(request):
+        body = json.loads(request.content) if request.content else {}
+        if body.get("name") == "Mato Grosso":
+            return httpx.Response(500)
+        return httpx.Response(201, json={"id": f"id-{body.get('name')}"})
+
+    client = httpx.AsyncClient(
+        base_url="http://zeno", transport=httpx.MockTransport(handler)
+    )
+    seeded = SeededDashboards({})
+
+    with pytest.raises(httpx.HTTPStatusError):
+        await DashboardSeeder(client, ALERTS_LAYER).seed(
+            [PARA, MATO_GROSSO, ACRE], seeded
+        )
+
+    assert seeded.ids() == {"id-Pará"}
+
+
+@pytest.mark.anyio
+async def test_removal_goes_on_past_a_failed_delete():
+    requests = []
+
+    def handler(request):
+        requests.append(request.url.path)
+        status = 500 if request.url.path.endswith("id-1") else 204
+        return httpx.Response(status)
+
+    client = httpx.AsyncClient(
+        base_url="http://zeno", transport=httpx.MockTransport(handler)
+    )
+
+    await DashboardRemover(client).remove(["id-1", "id-2"])
+
+    assert requests == ["/api/dashboards/id-1", "/api/dashboards/id-2"]
+
+
+@pytest.mark.anyio
+async def test_run_cleanup_removes_trial_dashboards_and_seeds_once_each():
     client, requests = recording_client()
-    seeded = SeededDashboards({"para": ("id-1", "Pará"), "acre": ("id-2", "Acre")})
+    seeded = SeededDashboards({"para": ("id-1", "Pará")})
 
-    await DashboardSeeder(client, ALERTS_LAYER).remove(seeded)
+    await remove_run_dashboards(
+        DashboardRemover(client), seeded, created={"id-1", "id-9"}
+    )
 
-    assert [(r.method, r.url.path) for r in requests] == [
-        ("DELETE", "/api/dashboards/id-1"),
-        ("DELETE", "/api/dashboards/id-2"),
-    ]
+    deleted = sorted(r.url.path for r in requests if r.method == "DELETE")
+    assert deleted == ["/api/dashboards/id-1", "/api/dashboards/id-9"]
