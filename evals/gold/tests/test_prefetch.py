@@ -1,10 +1,15 @@
 """Prefetch: resolve ground truth before any trial, and fail loudly."""
 
+import dataclasses
+import json
+
 import httpx
 import pytest
 
 from goldset.groundtruth.client import AnalyticsClient, AnalyticsError
 from goldset.groundtruth.fetch import digest, is_ground_truth, prefetch
+from goldset.groundtruth.period import LATEST_WEEK, LatestWeek, PeriodDates, PeriodError
+from goldset.groundtruth.ranking import TopAreas
 from goldset.groundtruth.request import RequestError
 from goldset.store import Case
 
@@ -290,3 +295,78 @@ def test_analytics_header_is_always_production():
     from goldset.groundtruth.client import analytics_headers
 
     assert analytics_headers("t")["X-environment"] == "production"
+
+
+ALERTS_CASE = Case(
+    id="1-148",
+    status="done",
+    group="alerts",
+    query="Which two of my monitored areas had the most alerts in the past week?",
+    expected={
+        "aoi_ids": "BRA.14_1;BRA.12_1;BRA.4_1",
+        "aoi_names": "Pará;Mato Grosso;Amazonas",
+        "aoi_source": "gadm",
+        "dataset_id": "11",
+        "period": "latest_week",
+        "ground_truth": "sum(area_ha) WHERE alert_confidence=high,highest",
+        "top_areas": "2",
+        "text": "Names {top_areas} as the two areas with the most alerts",
+    },
+)
+
+ALERTS_RESULT = {
+    "aoi_id": ["BRA.14", "BRA.14", "BRA.14", "BRA.12", "BRA.12", "BRA.4"],
+    "alert_confidence": ["low", "high", "highest", "high", "highest", "highest"],
+    "area_ha": [900.0, 10.0, 20.0, 5.0, 5.0, 40.0],
+}
+
+
+def _alerts_handler(posted: list):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/latest"):
+            return httpx.Response(
+                200, json={"data": {"alert_date": "2026-11-27", "version": "v1"}}
+            )
+        if request.method == "POST":
+            posted.append(json.loads(request.content))
+            return httpx.Response(
+                200, json={"status": "saved", "data": {"link": "http://a/x/res-1"}}
+            )
+        return httpx.Response(200, json={"data": {"result": ALERTS_RESULT}})
+
+    return handler
+
+
+def _alerts_prefetch(posted: list, case=ALERTS_CASE):
+    client = _client(_alerts_handler(posted))
+    return prefetch(
+        [case],
+        client,
+        case_steps=[PeriodDates({LATEST_WEEK: LatestWeek(client)})],
+        result_steps=[TopAreas()],
+    )
+
+
+def test_latest_week_ends_on_the_latest_alert_date():
+    posted: list = []
+    _alerts_prefetch(posted)
+    assert posted[0]["start_date"] == "2026-11-21"
+    assert posted[0]["end_date"] == "2026-11-27"
+
+
+def test_an_unknown_period_aborts_the_run():
+    case = dataclasses.replace(
+        ALERTS_CASE, expected={**ALERTS_CASE.expected, "period": "last_fortnight"}
+    )
+    with pytest.raises(PeriodError):
+        _alerts_prefetch([], case)
+
+
+def test_a_filter_can_match_several_values():
+    got = _alerts_prefetch([])
+    assert got[ALERTS_CASE.uid].values == pytest.approx([80.0])
+
+
+def test_top_areas_ranks_areas_by_the_selected_figure():
+    got = _alerts_prefetch([])
+    assert got[ALERTS_CASE.uid].derived == {"top_areas": "Amazonas and Pará"}

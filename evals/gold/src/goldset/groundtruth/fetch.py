@@ -14,11 +14,13 @@ from __future__ import annotations
 import concurrent.futures
 import hashlib
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
 from goldset.groundtruth.client import AnalyticsClient, AnalyticsError, AnalyticsResult
+from goldset.groundtruth.period import PeriodError
 from goldset.groundtruth.request import AnalyticsRequest, RequestError, build_request
 from goldset.groundtruth.selector import SelectorError, apply_selector, parse_selector
 
@@ -57,6 +59,9 @@ class GroundTruth:
     # Set when the response was fine but the selector found no such metric.
     # Becomes a row error at scoring time, never a silent pass.
     unresolved: str | None = None
+    # Named values read from the response, filled into the case's expected
+    # text wherever it says ``{name}``.
+    derived: dict[str, str] = field(default_factory=dict)
 
     def to_ledger(self) -> dict[str, Any]:
         """The per-entry ``ground_truth`` block written to the run record.
@@ -78,6 +83,8 @@ class GroundTruth:
         }
         if self.metadata:
             record["metadata"] = self.metadata
+        if self.derived:
+            record["derived"] = self.derived
         if self.unresolved:
             record["unresolved"] = self.unresolved
             # digest([]) is one constant for every unresolved case; two runs
@@ -91,17 +98,33 @@ def is_ground_truth(case: Any) -> bool:
     return bool(str(expected.get(GROUND_TRUTH_FIELD) or "").strip())
 
 
-def _resolve(case: Any, client: AnalyticsClient) -> GroundTruth:
-    """Fetch and resolve one case. Raises on anything that should abort a run."""
+def _resolve(
+    case: Any,
+    client: AnalyticsClient,
+    case_steps: Sequence[Any] = (),
+    result_steps: Sequence[Any] = (),
+) -> GroundTruth:
+    """Fetch and resolve one case. Raises on anything that should abort a run.
+
+    ``case_steps`` adjust the case before its request is built (``apply``);
+    ``result_steps`` read named values from the response (``derive``).
+    """
     selector_text = case.expected[GROUND_TRUTH_FIELD].strip()
     selector = parse_selector(selector_text)  # malformed selector: abort
-    request = build_request(case)  # unbuildable case: abort
+    # Keyed by the stored case's uid, which adjusted expectations would change.
+    adjusted = case
+    for step in case_steps:
+        adjusted = step.apply(adjusted)
+    request = build_request(adjusted)  # unbuildable case: abort
     result: AnalyticsResult = client.fetch(request.endpoint, request.payload)
 
     values: list[float] = []
+    derived: dict[str, str] = {}
     unresolved: str | None = None
     try:
         values = [apply_selector(selector, result.result)]
+        for step in result_steps:
+            derived |= step.derive(case, selector, result.result)
     except SelectorError as exc:
         # The fetch succeeded; this case's metric is absent from the data.
         unresolved = str(exc)
@@ -117,6 +140,7 @@ def _resolve(case: Any, client: AnalyticsClient) -> GroundTruth:
         metadata=result.metadata,
         fetched_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         unresolved=unresolved,
+        derived=derived,
     )
 
 
@@ -125,6 +149,8 @@ def prefetch(
     client: AnalyticsClient,
     max_workers: int = MAX_WORKERS,
     verbose: bool = False,
+    case_steps: Sequence[Any] = (),
+    result_steps: Sequence[Any] = (),
 ) -> dict[str, GroundTruth]:
     """Resolve every ground-truth case, keyed by uid.
 
@@ -141,7 +167,10 @@ def prefetch(
     with concurrent.futures.ThreadPoolExecutor(
         max_workers=max(1, min(max_workers, len(targets)))
     ) as pool:
-        futures = {pool.submit(_resolve, case, client): case for case in targets}
+        futures = {
+            pool.submit(_resolve, case, client, case_steps, result_steps): case
+            for case in targets
+        }
         try:
             for future in concurrent.futures.as_completed(futures):
                 case = futures[future]
@@ -154,7 +183,7 @@ def prefetch(
                         else ", ".join(f"{v:,.2f}" for v in ground_truth.values)
                     )
                     print(f"    {case.id}  {ground_truth.selector} -> {detail}")
-        except (RequestError, AnalyticsError, SelectorError):
+        except (RequestError, AnalyticsError, SelectorError, PeriodError):
             for future in futures:
                 future.cancel()
             raise

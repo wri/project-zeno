@@ -27,6 +27,7 @@ from src.agent.middleware import (
 from src.agent.prompts import INLINE_SKILLS, build_prompt
 from src.agent.state import AgentState
 from src.agent.tool_spec import set_bound_availability
+from src.agent.tools.analytics_mcp.connection import analytics_mcp_server_tools
 from src.agent.view_pages import prompt_section
 from src.shared.config import SharedSettings
 from src.shared.logging_config import get_logger
@@ -220,9 +221,12 @@ async def fetch_zeno(
     logger.info("Agent profile set", profile=config.name)
     if checkpointer is _CHECKPOINTER_UNSET:
         checkpointer = await fetch_checkpointer()
+    mcp_server_tools = await analytics_mcp_server_tools.named(
+        config.mcp_server_tools
+    )
     zeno_agent = create_agent(
         model=MODEL,
-        tools=config.bound_tools(),
+        tools=[*config.bound_tools(), *mcp_server_tools],
         state_schema=AgentState,
         system_prompt=config.system_prompt or get_prompt(config, page=page),
         middleware=_build_middleware(),

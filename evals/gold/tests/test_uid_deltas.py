@@ -196,7 +196,7 @@ def test_resolved_multiturn_case_keeps_the_store_rule(tmp_path, monkeypatch):
 
     class FakeRunner:
         def __init__(self, **kwargs):
-            pass
+            self.created_dashboards = set()
 
     monkeypatch.setattr("goldset.runner.multiturn.run_conversation", fake_conversation)
     monkeypatch.setattr("goldset.runner.api.APITestRunner", FakeRunner)

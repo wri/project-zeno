@@ -63,6 +63,9 @@ class APITestRunner(BaseTestRunner):
         # own `source_url` to see the table it actually pulled.
         self.analytics_token = analytics_token
         self.analytics_environment = analytics_environment
+        # Dashboards the agent made during trials, deleted when the run ends:
+        # a later turn of the same conversation may still edit one.
+        self.created_dashboards: set[str] = set()
 
     async def _fetch_pulled_data(
         self, client: httpx.AsyncClient, agent_state: dict[str, Any]
@@ -132,6 +135,7 @@ class APITestRunner(BaseTestRunner):
         expected_data: ExpectedData,
         artifact_sink: Callable[[dict[str, Any]], Any] | None = None,
         thread_id: str | None = None,
+        view_context: dict[str, str] | None = None,
     ) -> TestResult:
         """Send one query to the agent and score the final state.
 
@@ -142,6 +146,8 @@ class APITestRunner(BaseTestRunner):
                 runner/artifacts.py); a failure in it never fails the trial.
             thread_id: an existing thread to continue (a later turn of a
                 multi-turn case); omit it to start a fresh thread.
+            view_context: the page the query is asked from, sent as the
+                agent's view context.
 
         Returns:
             A TestResult with scores and diagnostics. Any exception, including
@@ -168,6 +174,8 @@ class APITestRunner(BaseTestRunner):
             }
             if self.ff:
                 payload["ff"] = self.ff
+            if view_context:
+                payload["view_context"] = view_context
 
             headers = {}
             if self.api_token:
@@ -250,6 +258,7 @@ class APITestRunner(BaseTestRunner):
                                 f"{dashboard_error}",
                             )
                             dashboard = None
+                        self.created_dashboards.add(dashboard_id)
 
                     # Carried on agent_state rather than as a fifth evaluator
                     # argument: it is the bag every evaluator already reads, and

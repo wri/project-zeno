@@ -1,5 +1,7 @@
 """Round-trip and validation semantics of the on-disk store."""
 
+import dataclasses
+
 import pytest
 
 from goldset.store import (
@@ -76,3 +78,40 @@ def test_load_store_sorted_and_manifest_deterministic(tmp_path):
     assert [c["id"] for c in manifest["cases"]] == ["1-001", "1-002"]
     again = build_manifest([CASE, other], "test")
     assert manifest == again
+
+
+def test_a_view_context_survives_a_round_trip(tmp_path):
+    case = Case(
+        id="1-200",
+        status="ready",
+        group="alerts",
+        query="How many hectares of alerts were there?",
+        expected={"aoi_ids": "BRA.14_1"},
+        view_context={"page": "dashboard", "dashboard": "para"},
+    )
+
+    loaded, stored_uid = read_case(write_case(tmp_path, case))
+
+    assert loaded == case
+    assert stored_uid == case.uid
+
+
+def test_graded_on_survives_a_round_trip_without_changing_the_uid(tmp_path):
+    case = Case(
+        id="1-200",
+        status="ready",
+        group="alerts",
+        query="How many hectares of alerts were there?",
+        expected={"aoi_ids": "BRA.14_1"},
+    )
+    graded = dataclasses.replace(case, graded_on=("ground_truth_answer",))
+
+    loaded, stored_uid = read_case(write_case(tmp_path, graded))
+
+    assert loaded == graded
+    assert stored_uid == case.uid
+
+
+def test_an_unknown_graded_on_check_is_a_problem():
+    case = dataclasses.replace(CASE, graded_on=("agent_answr",))
+    assert any("agent_answr" in problem for problem in case.validate())
