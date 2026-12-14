@@ -39,6 +39,11 @@ def _to_expected(
         # "" rather than None so the field keeps its declared str type; an
         # unresolved selector becomes a row error when the check is built.
         payload["ground_truth_unresolved"] = ground_truth.unresolved or ""
+        text = payload.get("expected_text") or ""
+        for name, value in getattr(ground_truth, "derived", {}).items():
+            text = text.replace("{" + name + "}", value)
+        if text:
+            payload["expected_text"] = text
     return ExpectedData(
         test_id=case.id,
         test_group=case.group or "unknown",

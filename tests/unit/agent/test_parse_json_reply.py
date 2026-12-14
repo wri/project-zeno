@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from src.agent import llms
 from src.agent.llms import JsonReplyFormatError, parse_json_reply
 from src.agent.subagents.analyst.text_generator import InsightText
+from tests.conftest import logged
 from tests.unit.agent.fake_gemini import MODEL_VERSION, ScriptedGemini
 
 
@@ -128,61 +129,37 @@ def test_the_error_message_says_where_but_never_quotes_the_reply():
     assert "Secret" not in message
 
 
-class _RecordingLogger:
-    """Collect each warning as (event, fields). Every other call does nothing.
-
-    The module logger is swapped rather than using capture_logs, because
-    cache_logger_on_first_use binds the logger on its first call and capture
-    then misses the record (see tests/api/test_aoi_lookup.py).
-    """
-
-    def __init__(self):
-        self.warnings = []
-
-    def warning(self, event, **fields):
-        self.warnings.append((event, fields))
-
-    def __getattr__(self, name):
-        return lambda *args, **kwargs: None
-
-
-@pytest.fixture
-def warnings(monkeypatch):
-    recorder = _RecordingLogger()
-    monkeypatch.setattr(llms, "logger", recorder)
-    return recorder.warnings
-
-
 async def _fail_with(reply: str):
     model = ScriptedGemini.create(reply)
     with pytest.raises(JsonReplyFormatError):
-        await llms.resilient_json_output(_Pick, model).ainvoke("q")
+        await llms.resilient_output(_Pick, model).ainvoke("q")
 
 
 @pytest.mark.asyncio
 async def test_a_format_error_logs_schema_model_version_errors_and_length(
-    warnings,
+    captured_logs,
 ):
     reply = '{"pick": "Paraná"}'
 
     await _fail_with(reply)
 
-    assert warnings == [
-        (
-            "json_reply_format_error",
-            {
-                "schema": "_Pick",
-                "model_version": MODEL_VERSION,
-                "errors": [("choice", "missing")],
-                "reply_length": len(reply),
-            },
-        )
+    assert logged(captured_logs, "warning") == [
+        {
+            "event": "json_reply_format_error",
+            "log_level": "warning",
+            "schema": "_Pick",
+            "model_version": MODEL_VERSION,
+            "errors": [("choice", "missing")],
+            "reply_length": len(reply),
+        }
     ]
 
 
 @pytest.mark.asyncio
-async def test_the_format_error_log_never_contains_the_reply_text(warnings):
+async def test_the_format_error_log_never_contains_the_reply_text(
+    captured_logs,
+):
     await _fail_with('{"choice": ["Secret Paraná text"]}')
 
-    ((_, fields),) = warnings
+    (fields,) = logged(captured_logs, "warning", "json_reply_format_error")
     assert "Secret" not in repr(fields)

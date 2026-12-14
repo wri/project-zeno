@@ -27,8 +27,8 @@ class RequestSpyGemini(ChatGoogleGenerativeAI):
     _requests: list = PrivateAttr(default_factory=list)
 
     @classmethod
-    def create(cls) -> "RequestSpyGemini":
-        return cls(model=_MODEL, api_key="test-key", max_retries=0)
+    def create(cls, model: str = _MODEL) -> "RequestSpyGemini":
+        return cls(model=model, api_key="test-key", max_retries=0)
 
     @property
     def requests(self) -> list[dict]:

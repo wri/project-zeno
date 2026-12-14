@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import delete, func, select
 
 from src.agent.datasets.handlers.base import DataPullResult
+from src.agent.imagery import Sentinel2ImageryProvider
 from src.agent.imagery.base import ImageryProviderResult
 from src.agent.models import ImageryState
 from src.api.data_models import (
@@ -300,23 +301,35 @@ async def test_apply_forest_loss_drivers(client, auth_override):
 async def test_post_2020_forest_loss_without_imagery_for_a_large_area(
     client, auth_override
 ):
-    """The mosaic service refuses an area over its size limit; the section
-    is then built without the imagery."""
+    """The real Sentinel-2 provider refuses an area over its size limit; the
+    section is then built without the imagery."""
     user = await _create_user("template-post-2020-large")
     auth_override(user.id)
     dashboard = await _create_dashboard(client)
-    too_large = ImageryProviderResult(
-        status="error", message="The area is too large for imagery."
-    )
 
-    with _sources(pulls=_split_pulls(), imagery=too_large):
+    with (
+        _sources(pulls=_split_pulls()),
+        # Undo the mock of _sources, so the provider's area check runs.
+        patch.object(
+            builder._IMAGERY_PROVIDER,
+            "get_imagery",
+            Sentinel2ImageryProvider().get_imagery,
+        ),
+        # Paraná's bbox: about 311,000 km².
+        patch.object(
+            builder,
+            "fetch_aoi_bbox_or_none",
+            AsyncMock(return_value=[-54.6, -26.7, -48.0, -22.5]),
+        ),
+    ):
         response = await _apply(
             client, dashboard["id"], template="post-2020-forest-loss"
         )
 
     assert response.status_code == 201
     body = response.json()
-    assert body["warnings"] == ["The area is too large for imagery."]
+    (warning,) = body["warnings"]
+    assert "50\u202f000 km²" in warning
     assert [w["widget_type"] for w in body["dashboard"]["widgets"]] == [
         "insight",
         "map",

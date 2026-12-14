@@ -64,7 +64,7 @@ async def test_a_transient_503_is_retried_on_the_same_model(monkeypatch):
     fallback = _ScriptedModel("fallback")
     _use_models(monkeypatch, small, fallback)
 
-    result = await llms.resilient_structured_output(_Pick).ainvoke("q")
+    result = await llms.resilient_output(_Pick).ainvoke("q")
 
     assert result == _Pick(choice="small")
     assert small.calls == 2
@@ -77,7 +77,7 @@ async def test_persistent_503s_fall_back_to_the_next_model(monkeypatch):
     fallback = _ScriptedModel("fallback")
     _use_models(monkeypatch, small, fallback)
 
-    result = await llms.resilient_structured_output(_Pick).ainvoke("q")
+    result = await llms.resilient_output(_Pick).ainvoke("q")
 
     assert result == _Pick(choice="fallback")
     assert small.calls == llms.RETRY_ATTEMPTS
@@ -89,7 +89,7 @@ async def test_a_non_transient_error_falls_back_without_a_retry(monkeypatch):
     fallback = _ScriptedModel("fallback")
     _use_models(monkeypatch, small, fallback)
 
-    result = await llms.resilient_structured_output(_Pick).ainvoke("q")
+    result = await llms.resilient_output(_Pick).ainvoke("q")
 
     assert result == _Pick(choice="fallback")
     assert small.calls == 1
@@ -102,7 +102,7 @@ async def test_the_error_surfaces_once_every_model_has_failed(monkeypatch):
     _use_models(monkeypatch, small, fallback)
 
     with pytest.raises(ServerError):
-        await llms.resilient_structured_output(_Pick).ainvoke("q")
+        await llms.resilient_output(_Pick).ainvoke("q")
 
     assert fallback.calls == llms.RETRY_ATTEMPTS
 
@@ -114,7 +114,7 @@ async def test_a_model_passed_in_is_retried_but_used_alone(monkeypatch):
     own = _ScriptedModel(_unavailable(), ValueError("still broken"))
 
     with pytest.raises(ValueError):
-        await llms.resilient_structured_output(_Pick, own).ainvoke("q")
+        await llms.resilient_output(_Pick, own).ainvoke("q")
 
     assert own.calls == 2
     assert small.calls == 0
@@ -142,6 +142,6 @@ def test_an_unknown_small_fallback_is_rejected(monkeypatch):
 async def test_control_characters_are_stripped_from_the_reply(monkeypatch):
     _use_models(monkeypatch, _ScriptedModel("Piau\x00"))
 
-    result = await llms.resilient_structured_output(_Pick).ainvoke("q")
+    result = await llms.resilient_output(_Pick).ainvoke("q")
 
     assert result == _Pick(choice="Piau")

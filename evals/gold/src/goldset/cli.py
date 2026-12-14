@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import dataclasses
 import os
 import subprocess
@@ -285,6 +286,42 @@ def select_cases(args: argparse.Namespace) -> list[Case]:
     return sorted(cases, key=lambda c: (not c.is_multiturn, c.id))
 
 
+@contextlib.asynccontextmanager
+async def run_dashboards(args: argparse.Namespace, cases: list[Case], runner):
+    """Dashboards the run owns: the seeds from ``fixtures/seeded_dashboards.yaml``
+    for a run with a case about the user's dashboards (the ``alerts`` group),
+    and any the agent makes during trials. All are deleted when the run ends,
+    however it ends."""
+    import httpx
+
+    from goldset.runner.seeded_dashboards import (
+        DashboardRemover,
+        DashboardSeeder,
+        SeededDashboards,
+        read_seed_file,
+        remove_run_dashboards,
+    )
+
+    headers = {"Authorization": f"Bearer {args.api_token}"} if args.api_token else {}
+    async with httpx.AsyncClient(
+        base_url=args.resolved_url, headers=headers, timeout=60.0
+    ) as client:
+        seeded = SeededDashboards({})
+        try:
+            if any(case.group == "alerts" for case in cases):
+                seed_file = read_seed_file(
+                    args.cases_dir.parents[1] / "fixtures" / "seeded_dashboards.yaml"
+                )
+                seeder = DashboardSeeder(client, seed_file.alerts_layer)
+                await seeder.seed(seed_file.dashboards, seeded)
+                print(f"seeded {len(seeded.ids())} dashboard(s)", flush=True)
+            yield seeded
+        finally:
+            await remove_run_dashboards(
+                DashboardRemover(client), seeded, runner.created_dashboards
+            )
+
+
 async def run_cases(
     args: argparse.Namespace,
     cases: list[Case],
@@ -365,10 +402,13 @@ async def run_cases(
                         resolved.query,
                         case_to_expected(case, args.ground_truth.get(case.uid)),
                         artifact_sink=lambda a, c=case, t=trial: writer(c.uid, t, a),
+                        view_context=seeded.view_context(case.view_context),
                     )
                     trials.append(result_to_entry(result, original_uid))
                     agent_values.append(result.agent_ground_truth_values)
             entry = merge_trials(trials)
+            if case.graded_on:
+                entry["graded_on"] = list(case.graded_on)
             # One fetch serves every trial, so the record sits on the merged
             # entry; attached before entry_sink so a resume keeps it.
             ground_truth = args.ground_truth.get(original_uid)
@@ -400,7 +440,8 @@ async def run_cases(
             )
             return entry
 
-    return list(await asyncio.gather(*(run_one(case) for case in cases)))
+    async with run_dashboards(args, cases, runner) as seeded:
+        return list(await asyncio.gather(*(run_one(case) for case in cases)))
 
 
 def build_run_record(
@@ -496,6 +537,13 @@ def prefetch_ground_truth(args: argparse.Namespace, cases: list[Case]) -> bool:
     )
     from goldset.groundtruth.client import BASE_URL, AnalyticsClient
     from goldset.groundtruth.fetch import is_ground_truth
+    from goldset.groundtruth.period import (
+        LATEST_WEEK,
+        LatestWeek,
+        PeriodDates,
+        PeriodError,
+    )
+    from goldset.groundtruth.ranking import TopAreas
 
     args.ground_truth = {}
     args.analytics_base_url = getattr(args, "analytics_base_url", None) or BASE_URL
@@ -513,8 +561,14 @@ def prefetch_ground_truth(args: argparse.Namespace, cases: list[Case]) -> bool:
     )
     started_fetch = time.monotonic()
     try:
-        args.ground_truth = prefetch(targets, client, verbose=args.verbose)
-    except (RequestError, AnalyticsError, SelectorError) as error:
+        args.ground_truth = prefetch(
+            targets,
+            client,
+            verbose=args.verbose,
+            case_steps=[PeriodDates({LATEST_WEEK: LatestWeek(client)})],
+            result_steps=[TopAreas()],
+        )
+    except (RequestError, AnalyticsError, SelectorError, PeriodError) as error:
         print(f"  ABORT — ground-truth prefetch failed: {error}", flush=True)
         return False
     elapsed = round(time.monotonic() - started_fetch, 1)

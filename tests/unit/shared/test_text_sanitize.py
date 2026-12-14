@@ -3,39 +3,11 @@
 Built up one test at a time, ordered by the transformation priority premise.
 """
 
-import pytest
-
-from src.shared import text_sanitize
 from src.shared.text_sanitize import (
     strip_control_chars,
     strip_control_chars_deep,
 )
-
-
-class _RecordingLogger:
-    """Collect each warning as (event, fields). Every other call does nothing.
-
-    The module logger is swapped rather than using
-    ``structlog.testing.capture_logs``, because ``cache_logger_on_first_use``
-    binds the logger on its first call and capture then misses the record
-    (see tests/api/test_aoi_lookup.py).
-    """
-
-    def __init__(self):
-        self.warnings = []
-
-    def warning(self, event, **fields):
-        self.warnings.append((event, fields))
-
-    def __getattr__(self, name):
-        return lambda *args, **kwargs: None
-
-
-@pytest.fixture
-def warnings(monkeypatch):
-    recorder = _RecordingLogger()
-    monkeypatch.setattr(text_sanitize, "logger", recorder)
-    return recorder.warnings
+from tests.conftest import logged
 
 
 def test_accented_text_passes_through_unchanged():
@@ -67,48 +39,50 @@ def test_replacement_character_is_removed():
     assert strip_control_chars("Guam�", field="insight_text") == "Guam"
 
 
-def test_stripping_logs_one_warning_with_field_and_count(warnings):
+def test_stripping_logs_one_warning_with_field_and_count(captured_logs):
     strip_control_chars("Piau\x00 and Maranh\x03o", field="insight_text")
 
-    ((event, fields),) = warnings
-    assert event == "control_chars_stripped"
+    (fields,) = logged(captured_logs, "warning")
+    assert fields["event"] == "control_chars_stripped"
     assert fields["field"] == "insight_text"
     assert fields["count"] == 2
 
 
-def test_warning_lists_removed_codepoints(warnings):
+def test_warning_lists_removed_codepoints(captured_logs):
     strip_control_chars("Piau\x00 and Maranh\x03o", field="insight_text")
 
-    ((_, fields),) = warnings
+    (fields,) = logged(captured_logs, "warning")
     assert fields["codepoints"] == ["U+0000", "U+0003"]
 
 
-def test_repeated_codepoint_is_listed_once_but_counted_each_time(warnings):
+def test_repeated_codepoint_is_listed_once_but_counted_each_time(
+    captured_logs,
+):
     strip_control_chars("Piau\x00 and Piau\x00", field="insight_text")
 
-    ((_, fields),) = warnings
+    (fields,) = logged(captured_logs, "warning")
     assert fields["codepoints"] == ["U+0000"]
     assert fields["count"] == 2
 
 
-def test_snippet_shows_removed_characters_escaped(warnings):
+def test_snippet_shows_removed_characters_escaped(captured_logs):
     strip_control_chars("Paraná and Maranh\x03o", field="insight_text")
 
-    ((_, fields),) = warnings
+    (fields,) = logged(captured_logs, "warning")
     assert fields["snippet"] == "Paraná and Maranh\\x03o"
 
 
-def test_snippet_is_a_window_around_the_first_removed_character(warnings):
+def test_snippet_is_a_window_around_the_first_removed_character(captured_logs):
     strip_control_chars("a" * 30 + "\x00" + "b" * 30, field="insight_text")
 
-    ((_, fields),) = warnings
+    (fields,) = logged(captured_logs, "warning")
     assert fields["snippet"] == "a" * 20 + "\\x00" + "b" * 20
 
 
-def test_clean_text_logs_nothing(warnings):
+def test_clean_text_logs_nothing(captured_logs):
     strip_control_chars("Paraná\tMaranhão\n", field="insight_text")
 
-    assert warnings == []
+    assert logged(captured_logs, "warning") == []
 
 
 def test_deep_cleans_a_plain_string():
@@ -158,12 +132,14 @@ def test_deep_cleans_nested_dicts_and_lists():
     }
 
 
-def test_deep_warnings_carry_the_given_field(warnings):
+def test_deep_warnings_carry_the_given_field(captured_logs):
     strip_control_chars_deep(
         [{"state": "Piau\x00"}, {"lo\x00ss": 5}], field="chart_row:create"
     )
 
-    assert [fields["field"] for _, fields in warnings] == [
+    assert [
+        fields["field"] for fields in logged(captured_logs, "warning")
+    ] == [
         "chart_row:create",
         "chart_row:create",
     ]

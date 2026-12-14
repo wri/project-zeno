@@ -58,6 +58,8 @@ dependencies = [
     "langid==1.1.6",
     # Floor: make_valid(method="structure") and orient_polygons are new in 2.1.
     "shapely>=2.1",
+    "langchain-mcp-adapters==0.3.0",
+    "mcp==1.30.0",
 ]
 
 [dependency-groups]

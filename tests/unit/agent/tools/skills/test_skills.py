@@ -15,6 +15,7 @@ from src.agent.skills import (
 from src.agent.skills.loader import apply_flags, flag_names
 from src.agent.skills.tool import read_skill
 from src.agent.tool_spec import Availability, set_bound_availability
+from tests.conftest import logged
 
 _EMPTY = Availability(skills=frozenset(), tools=frozenset())
 
@@ -181,27 +182,17 @@ def test_read_skill_refuses_everything_when_nothing_is_bound():
 
 
 def test_read_skill_logs_the_refusal_without_exposing_profile_details(
-    monkeypatch,
+    captured_logs,
 ):
     """The model-facing message stays a generic "not found"; the reason is
     only for our own logs."""
-    warnings = []
-
-    class _FakeLogger:
-        def warning(self, event, **kwargs):
-            warnings.append((event, kwargs))
-
-        def info(self, *args, **kwargs):
-            pass
-
-    monkeypatch.setattr("src.agent.skills.tool.logger", _FakeLogger())
     set_bound_availability(_availability("capabilities"))
     result = read_skill.invoke({"name": "analyze"})
 
     assert result == "skill not found: analyze"
-    [(event, kwargs)] = warnings
-    assert event == "read_skill: skill not declared by this profile"
-    assert kwargs["skill_name"] == "analyze"
+    (record,) = logged(captured_logs, "warning")
+    assert record["event"] == "read_skill: skill not declared by this profile"
+    assert record["skill_name"] == "analyze"
 
 
 def test_read_skill_serves_a_declared_skill():

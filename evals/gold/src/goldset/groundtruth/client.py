@@ -114,6 +114,21 @@ class AnalyticsClient:
             raise AnalyticsError(f"{endpoint}: empty result at {link}")
         return AnalyticsResult(result, data.get("metadata") or {}, link)
 
+    def latest(self, endpoint: str) -> dict[str, Any]:
+        """A dataset's latest data date and version."""
+        url = self.base_url + endpoint
+        try:
+            with httpx.Client(
+                timeout=self._timeout, follow_redirects=True, transport=self._transport
+            ) as client:
+                response = client.get(url, headers=self._headers)
+                response.raise_for_status()
+                return response.json().get("data") or {}
+        except httpx.HTTPError as exc:
+            raise AnalyticsError(f"{url}: {exc}") from exc
+        except ValueError as exc:
+            raise AnalyticsError(f"{url}: malformed JSON ({exc})") from exc
+
     def _submit(
         self, client: httpx.Client, url: str, payload: dict[str, Any]
     ) -> dict[str, Any]:

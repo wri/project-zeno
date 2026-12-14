@@ -249,9 +249,9 @@ async def test_summarize_reports_a_failed_request_on_every_dashboard():
     "aoi",
     [
         None,
-        {**PARANA, "source": "wdpa", "subtype": "protected-area"},
+        {**PARANA, "source": "hydrobasins", "subtype": "river-basin"},
     ],
-    ids=["no-aoi", "protected-area"],
+    ids=["no-aoi", "area-type-the-analytics-api-does-not-take"],
 )
 async def test_summarize_leaves_out_unsupported_aois(aoi):
     source = FakeAlertsSource()
@@ -319,6 +319,67 @@ async def test_summarize_pulls_each_admin_area_below_district_alone():
     assert report.dashboards[curitiba] == DashboardAlerts(
         integrated_alerts=1.5
     )
+
+
+@pytest.mark.asyncio
+async def test_summarize_pulls_each_protected_area_kba_and_indigenous_land_alone():
+    tumucumaque = {
+        "source": "wdpa",
+        "src_id": "351784",
+        "subtype": "protected-area",
+        "name": "Montanhas do Tumucumaque",
+    }
+    salonga = {
+        "source": "kba",
+        "src_id": "6060",
+        "subtype": "key-biodiversity-area",
+        "name": "Salonga",
+    }
+    yanomami = {
+        "source": "landmark",
+        "src_id": "BRA1038",
+        "subtype": "indigenous-and-community-land",
+        "name": "Yanomami",
+    }
+    source = FakeAlertsSource({"351784": 7.0, "BRA1038": 6.2})
+    park, site, land = uuid4(), uuid4(), uuid4()
+
+    report = await _service(source).summarize(
+        {park: tumucumaque, site: salonga, land: yanomami}
+    )
+
+    assert _requested_src_ids(source) == [("351784",), ("6060",), ("BRA1038",)]
+    assert report.dashboards == {
+        park: DashboardAlerts(integrated_alerts=7.0),
+        site: DashboardAlerts(integrated_alerts=0.0),
+        land: DashboardAlerts(integrated_alerts=6.2),
+    }
+
+
+@pytest.mark.asyncio
+async def test_summarize_reports_every_area_the_alerts_list_takes():
+    concession = {
+        "source": "logging",
+        "src_id": "cmr-123",
+        "subtype": "logging-concession",
+        "name": "Concession 123",
+    }
+    # Some older dashboards store the GADM source in upper case.
+    upper_case_parana = {**PARANA, "source": "GADM"}
+    source = FakeAlertsSource({"cmr-123": 2.0, "BRA.16_1": 12.5})
+    logging_area, parana, para = uuid4(), uuid4(), uuid4()
+
+    report = await _service(source).summarize(
+        {logging_area: concession, parana: upper_case_parana, para: PARA}
+    )
+
+    assert _requested_src_ids(source) == sorted(
+        [("BRA.16_1", "BRA.14_1"), ("cmr-123",)]
+    )
+    assert report.dashboards[logging_area] == DashboardAlerts(
+        integrated_alerts=2.0
+    )
+    assert report.dashboards[parana] == DashboardAlerts(integrated_alerts=12.5)
 
 
 @pytest.mark.asyncio

@@ -92,6 +92,7 @@ from src.api.services.widget_configs import (
     imagery_config,
     widget_config,
 )
+from src.shared.geocoding_helpers import fetch_aoi_bbox_or_none
 from src.shared.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -621,9 +622,14 @@ _IMAGERY_PROVIDER = Sentinel2ImageryProvider()
 async def _build_imagery(
     spec: ImageryWidgetSpec, context: BuildContext
 ) -> BuiltWidget:
+    # The dashboard AOI has no bbox, and the provider needs one to refuse an
+    # area that is too large. Without a bbox the provider skips that check,
+    # so a missing bbox does not refuse a small area with a wrong number.
+    aoi = dict(context.aoi)
+    aoi["bbox"] = await fetch_aoi_bbox_or_none(aoi["source"], aoi["src_id"])
     result = await _IMAGERY_PROVIDER.get_imagery(
         ImageryRequest(
-            aois=[dict(context.aoi)],
+            aois=[aoi],
             target_date=context.end,
             language=context.language,
             window_days=spec.window_days,
@@ -676,6 +682,12 @@ _BUILDERS: dict[str, Callable[..., Awaitable[BuiltWidget]]] = {
 }
 
 
+def _error_text(error: BaseException) -> str:
+    """The error's message, or its repr when the message is empty, as for
+    ``httpx.ReadTimeout()``, so a log line always names the cause."""
+    return str(error) or repr(error)
+
+
 async def _run_builder(spec, context: BuildContext):
     """A built widget with the spec's size, or the exception that stopped
     it."""
@@ -686,7 +698,10 @@ async def _run_builder(spec, context: BuildContext):
             "analysis_template_widget_failed",
             kind=spec.kind,
             required=spec.required,
-            error=str(error),
+            error=_error_text(error),
+            # A TemplateError is an expected failure with its own message;
+            # anything else is a bug, and its traceback is the cause.
+            exc_info=None if isinstance(error, TemplateError) else error,
         )
         return error
     if spec.size is not None:
@@ -753,12 +768,26 @@ async def apply_template(
         if isinstance(outcome, BuiltWidget):
             built.append(outcome)
             continue
+        is_template_error = isinstance(outcome, TemplateError)
         message = (
             str(outcome)
-            if isinstance(outcome, TemplateError)
+            if is_template_error
             else f"The {spec.kind} widget failed."
         )
         if spec.required:
+            # A required widget failed, so the section fails. Its callers
+            # (the dashboard route and the chat tool) only report `message`,
+            # so log the cause here. Only an exception that isn't a
+            # TemplateError gets a traceback, because it implies a bug.
+            logger.error(
+                "analysis_template_required_widget_failed",
+                template=template.name,
+                dashboard_id=str(dashboard.id),
+                aoi=f"{aoi['source']}/{aoi['src_id']}",
+                kind=spec.kind,
+                error=_error_text(outcome),
+                exc_info=None if is_template_error else outcome,
+            )
             raise WidgetFailedError(message) from outcome
         warnings.append(message)
 

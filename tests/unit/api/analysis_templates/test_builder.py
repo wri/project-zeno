@@ -45,6 +45,7 @@ from src.api.services.analysis_templates.registry import (
 from src.api.services.dashboard_alerts import AlertsUnavailableError
 from src.api.user_profile_configs.languages import LANGUAGES
 from src.shared.imagery_recipe import decode_recipe
+from tests.conftest import logged
 from tests.unit.api.analysis_templates.test_text import _FakeModel
 from tests.unit.api.services.test_alerts_list import FakeHandler, FakeLatest
 from tests.unit.api.services.test_chart_generators import (
@@ -118,6 +119,8 @@ def _patches(
         pull=AsyncMock(return_value=pull or _pull()),
         latest=AsyncMock(side_effect=latest.latest_alert_date),
         imagery=AsyncMock(return_value=imagery or _imagery()),
+        # A bbox well under the imagery area limit (about Curitiba).
+        bbox=AsyncMock(return_value=[-49.4, -25.6, -49.1, -25.3]),
         write=AsyncMock(return_value=written),
         text=AsyncMock(return_value=("Alerts in Paraná", "What it shows.")),
     )
@@ -139,6 +142,7 @@ def _patches(
             builder.AnalyticsAlertsSource, "latest_alert_date", mocks.latest
         ),
         patch.object(builder._IMAGERY_PROVIDER, "get_imagery", mocks.imagery),
+        patch.object(builder, "fetch_aoi_bbox_or_none", mocks.bbox),
         patch.object(
             builder.dashboard_writer, "add_section_with_widgets", mocks.write
         ),
@@ -405,6 +409,139 @@ async def test_unexpected_error_in_required_widget_writes_nothing():
         await _apply(stack)
 
     mocks.write.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_required_failure_is_logged_as_an_error(captured_logs):
+    mocks, stack = _patches(pull=_pull(success=False, message="API down"))
+
+    with pytest.raises(WidgetFailedError):
+        await _apply(stack)
+
+    assert [r["event"] for r in logged(captured_logs, "error")] == [
+        "analysis_template_required_widget_failed"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_required_failure_log_names_the_cause_and_the_build(
+    captured_logs,
+):
+    dashboard = _dashboard()
+    mocks, stack = _patches(pull=_pull(success=False, message="API down"))
+
+    with pytest.raises(WidgetFailedError):
+        await _apply(stack, dashboard=dashboard)
+
+    (fields,) = logged(captured_logs, "error")
+    assert fields["template"] == "nrt-monitoring"
+    assert fields["dashboard_id"] == str(dashboard.id)
+    assert fields["aoi"] == "gadm/BRA.16_1"
+    assert fields["kind"] == "chart"
+    assert "API down" in fields["error"]
+
+
+@pytest.mark.asyncio
+async def test_an_exception_without_a_message_still_names_its_type(
+    captured_logs,
+):
+    # httpx.ReadTimeout() and friends stringify to "".
+    mocks, stack = _patches()
+    mocks.pull.side_effect = TimeoutError()
+
+    with pytest.raises(WidgetFailedError):
+        await _apply(stack)
+
+    (fields,) = logged(captured_logs, "error")
+    assert "TimeoutError" in fields["error"]
+
+
+@pytest.mark.asyncio
+async def test_an_unexpected_exception_is_logged_with_its_traceback(
+    captured_logs,
+):
+    mocks, stack = _patches()
+    error = RuntimeError("boom")
+    mocks.pull.side_effect = error
+
+    with pytest.raises(WidgetFailedError):
+        await _apply(stack)
+
+    (fields,) = logged(captured_logs, "error")
+    assert fields["exc_info"] is error
+
+
+@pytest.mark.asyncio
+async def test_an_expected_template_error_is_logged_without_a_traceback(
+    captured_logs,
+):
+    mocks, stack = _patches(pull=_pull(success=False, message="API down"))
+
+    with pytest.raises(WidgetFailedError):
+        await _apply(stack)
+
+    (fields,) = logged(captured_logs, "error")
+    assert fields.get("exc_info") is None
+
+
+@pytest.mark.asyncio
+async def test_an_optional_failure_is_not_logged_as_an_error(captured_logs):
+    no_imagery = ImageryProviderResult(
+        status="error", message="No cloud-free imagery in the period."
+    )
+    mocks, stack = _patches(imagery=no_imagery)
+
+    await _apply(stack)
+
+    assert logged(captured_logs, "error") == []
+
+
+@pytest.mark.asyncio
+async def test_an_unexpected_widget_exception_warns_with_its_traceback(
+    captured_logs,
+):
+    mocks, stack = _patches()
+    error = RuntimeError("boom")
+    mocks.imagery.side_effect = error
+
+    await _apply(stack)
+
+    (fields,) = logged(
+        captured_logs, "warning", "analysis_template_widget_failed"
+    )
+    assert fields["exc_info"] is error
+
+
+@pytest.mark.asyncio
+async def test_an_expected_widget_failure_warns_without_a_traceback(
+    captured_logs,
+):
+    no_imagery = ImageryProviderResult(
+        status="error", message="No cloud-free imagery in the period."
+    )
+    mocks, stack = _patches(imagery=no_imagery)
+
+    await _apply(stack)
+
+    (fields,) = logged(
+        captured_logs, "warning", "analysis_template_widget_failed"
+    )
+    assert fields.get("exc_info") is None
+
+
+@pytest.mark.asyncio
+async def test_a_widget_warning_names_an_exception_without_a_message(
+    captured_logs,
+):
+    mocks, stack = _patches()
+    mocks.imagery.side_effect = TimeoutError()
+
+    await _apply(stack)
+
+    (fields,) = logged(
+        captured_logs, "warning", "analysis_template_widget_failed"
+    )
+    assert "TimeoutError" in fields["error"]
 
 
 @pytest.mark.asyncio
@@ -1114,6 +1251,50 @@ async def test_template_imagery_is_a_client_recipe_with_no_search():
     assert snapshot["tile_url"] is None
     recipe = decode_recipe(snapshot["mosaic_id"])
     assert (recipe.target_date, recipe.window_days) == (TODAY, 30)
+
+
+@pytest.mark.asyncio
+async def test_template_imagery_sends_the_bbox_of_the_area():
+    """The dashboard AOI has no bbox, so the build looks it up for the
+    provider's area check."""
+    mocks, stack = _patches(written=("section-1", ["w1", "w2", "w3"]))
+    mocks.pull.side_effect = _split_pulls()
+    _with_fallback_text(mocks)
+    await _apply(stack, template=POST_2020)
+
+    (request,) = mocks.imagery.await_args.args
+    assert request.aois[0]["bbox"] == [-49.4, -25.6, -49.1, -25.3]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("bbox", "refused"),
+    [
+        # Brazil: far over the limit, so the widget is refused.
+        ([-74.0, -33.8, -34.8, 5.3], True),
+        # A missing bbox skips the check; the browser checks again.
+        (None, False),
+    ],
+)
+async def test_template_imagery_area_check(bbox, refused):
+    """The real Sentinel-2 provider (unpatched) refuses a large area."""
+    mocks, stack = _patches(written=("section-1", ["w1", "w2", "w3"]))
+    mocks.pull.side_effect = _split_pulls()
+    mocks.imagery.side_effect = Sentinel2ImageryProvider().get_imagery
+    mocks.bbox.return_value = bbox
+    _with_fallback_text(mocks)
+    result = await _apply(stack, template=POST_2020)
+
+    widget_types = [
+        w.widget_type for w in mocks.write.await_args.kwargs["widgets"]
+    ]
+    if refused:
+        (warning,) = result.warnings
+        assert "km²" in warning
+        assert widget_types.count("map") == 1
+    else:
+        assert result.warnings == []
+        assert widget_types.count("map") == 2
 
 
 @pytest.mark.asyncio

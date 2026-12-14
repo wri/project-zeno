@@ -6,14 +6,15 @@ is stale (`--check`). Coverage counts use **gating** checks only;
 info-only checks are listed separately (they never enter a verdict).
 Terms are defined in the [README glossary](../../README.md#glossary).
 
-`caseset_version 0f2b0737a9e27427` · 154 cases · done 92 · not doing 33 · ready 27 · todo 2 · **121 active** (everything but `not doing` runs by default)
+`caseset_version 4f2595c19e8d8261` · 157 cases · done 92 · not doing 36 · ready 27 · todo 2 · **121 active** (everything but `not doing` runs by default)
 
-_Last updated: 2026-11-19_
+_Last updated: 2026-12-03_
 
 ## Groups
 
 | group | cases | active | statuses |
 |---|---|---|---|
+| alerts | 3 | 0 | not doing 3 |
 | boundary-layer | 3 | 3 | ready 3 |
 | class-comparison | 9 | 6 | done 6, not doing 3 |
 | comparative | 14 | 13 | done 11, not doing 1, ready 1, todo 1 |
@@ -146,6 +147,9 @@ answer-graded column) exercise the other three.
 | 1-129 | not doing | direct | 2026-09-24: not doing, same as 1-128: wri/project-zeno#830 was unreleased at authoring time. Re-admit with ... |
 | 1-138 | not doing | refusal | not doing 2026-11-18 (AJ, PZB-1714): failed on all 13 ephemeral runs from 11 to 16 November 2026. The ephem... |
 | 1-139 | not doing | context-layer | not doing 2026-11-18 (AJ, PZB-1714): failed on all 13 ephemeral runs from 11 to 16 November 2026, for the s... |
+| 1-145 | not doing | alerts | 2026-12-03: not doing while gold runs target the default profile. Needs a 3-trial ff=monitoring pass before... |
+| 1-146 | not doing | alerts | 2026-12-03: not doing while gold runs target the default profile. Needs a 3-trial ff=monitoring pass before... |
+| 1-147 | not doing | alerts | 2026-12-03: not doing while gold runs target the default profile. Needs a 3-trial ff=monitoring pass before... |
 | mt-004 | not doing | multiturn | not doing 2026-11-18 (AJ, PZB-1714): in run 20261116T154957Z_ephemeral (PR #896, GitHub Actions run 4389870... |
 | mt-007 | not doing | multiturn | 2026-09-23: parked (not doing). Two standing, reproduced issues without a clean fix: T1's primary-forest-vs... |
 | mt-010 | not doing | multiturn | 2026-09-16: not doing. The behaviour is unreleased - wri/project-zeno#827 was open at authoring time, and t... |
