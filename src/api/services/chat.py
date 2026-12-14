@@ -153,6 +153,67 @@ def _with_catalog_layers(dataset: dict) -> dict:
     }
 
 
+# State fields each ui_context slot writes. A slot sent as null clears them:
+# the user removed that selection from the map.
+_UI_SLOT_FIELDS = {
+    "aoi_selected": ("aoi_selection",),
+    "dataset_selected": ("dataset",),
+    "daterange_selected": ("start_date", "end_date"),
+}
+
+_UI_SLOT_REMOVED = {
+    "aoi_selected": "User removed the AOI in UI\n\n",
+    "dataset_selected": "User removed the dataset in UI\n\n",
+    "daterange_selected": "User removed the daterange in UI",
+}
+
+
+async def ui_context_updates(
+    ui_context: dict,
+) -> tuple[list[str], Dict[str, Any]]:
+    """Turn ui_context slots into agent messages and state updates.
+
+    A slot with a value overwrites the selection. A slot sent as null sets
+    its state fields to None, which clears them: they are last-write
+    channels. Returns the message lines and the state updates.
+    """
+    messages: list[str] = []
+    state_updates: Dict[str, Any] = {}
+    for action_type, action_data in ui_context.items():
+        if action_data is None and action_type in _UI_SLOT_FIELDS:
+            for field in _UI_SLOT_FIELDS[action_type]:
+                state_updates[field] = None
+            messages.append(_UI_SLOT_REMOVED[action_type])
+            continue
+        match action_type:
+            case "aoi_selected":
+                content = (
+                    f"User selected AOI in UI: {action_data['aoi_name']}\n\n"
+                )
+                aoi = action_data["aoi"]
+                if not aoi.get("bbox"):
+                    aoi["bbox"] = await fetch_aoi_bbox(
+                        aoi["source"], aoi["src_id"]
+                    )
+                state_updates["aoi_selection"] = {
+                    "aois": [aoi],
+                    "name": action_data["aoi_name"],
+                }
+            case "dataset_selected":
+                content = f"User selected dataset in UI: {action_data['dataset']['dataset_name']}\n\n"
+                state_updates["dataset"] = _with_catalog_layers(
+                    action_data["dataset"]
+                )
+            case "daterange_selected":
+                content = f"User selected daterange in UI: start_date: {action_data['start_date']}, end_date: {action_data['end_date']}"
+                state_updates["start_date"] = action_data["start_date"]
+                state_updates["end_date"] = action_data["end_date"]
+            case _:
+                content = f"User performed action in UI: {action_type}\n\n"
+        messages.append(content)
+    return messages, state_updates
+
+
 async def stream_chat(
     query: str,
     user_persona: Optional[str] = None,
@@ -182,35 +243,12 @@ async def stream_chat(
     )
 
     messages = []
-    ui_action_message = []
+    ui_action_message: list[str] = []
     state_updates: Dict[str, Any] = {}
 
     if ui_context:
-        for action_type, action_data in ui_context.items():
-            match action_type:
-                case "aoi_selected":
-                    content = f"User selected AOI in UI: {action_data['aoi_name']}\n\n"
-                    aoi = action_data["aoi"]
-                    if not aoi.get("bbox"):
-                        aoi["bbox"] = await fetch_aoi_bbox(
-                            aoi["source"], aoi["src_id"]
-                        )
-                    state_updates["aoi_selection"] = {
-                        "aois": [aoi],
-                        "name": action_data["aoi_name"],
-                    }
-                case "dataset_selected":
-                    content = f"User selected dataset in UI: {action_data['dataset']['dataset_name']}\n\n"
-                    state_updates["dataset"] = _with_catalog_layers(
-                        action_data["dataset"]
-                    )
-                case "daterange_selected":
-                    content = f"User selected daterange in UI: start_date: {action_data['start_date']}, end_date: {action_data['end_date']}"
-                    state_updates["start_date"] = action_data["start_date"]
-                    state_updates["end_date"] = action_data["end_date"]
-                case _:
-                    content = f"User performed action in UI: {action_type}\n\n"
-            ui_action_message.append(content)
+        ui_action_message, ui_updates = await ui_context_updates(ui_context)
+        state_updates.update(ui_updates)
 
     # Ambient view state is stored as-is for on-demand inspection — unlike
     # ui_context above, it does not become a message or merge into selections.

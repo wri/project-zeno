@@ -600,7 +600,7 @@ class ChatRequest(BaseModel):
 
     # UI Context - can include multiple selections
     ui_context: Optional[dict] = (
-        None  # {"aoi_selected": {...}, "dataset_selected": {...}, "daterange_selected": {...}}
+        None  # {"aoi_selected": {...}, "dataset_selected": {...}, "daterange_selected": {...}}; a slot sent as null clears that selection
     )
 
     view_context: Optional[ViewContext] = Field(
