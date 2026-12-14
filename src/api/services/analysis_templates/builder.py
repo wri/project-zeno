@@ -23,7 +23,7 @@ import asyncio
 import json
 import math
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Optional, Sequence
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
@@ -113,6 +113,10 @@ class NoAreaError(TemplateError):
 
 class WidgetFailedError(TemplateError):
     """A required widget failed, for example the analytics pull."""
+
+
+class PeriodUnavailableError(TemplateError):
+    """The day the template's period ends on could not be read."""
 
 
 class DashboardGoneError(TemplateError):
@@ -788,8 +792,10 @@ async def read_period_end(
     latest_alerts: LatestAlertDateSource,
     latest_fire_alerts: LatestAlertDateSource,
 ) -> date:
-    """Read the day a template's period ends on. When a dataset's latest
-    date cannot be read, the build goes on with a day counted from today."""
+    """Read the day a template's period ends on. When the integrated alerts
+    date cannot be read, the build goes on with today. A fire alerts
+    template raises ``PeriodUnavailableError`` instead: a guessed end would
+    show zeros for days the data may not reach."""
     if period_end == "latest_alert":
         return (
             await AlertsListService(
@@ -798,10 +804,14 @@ async def read_period_end(
             or today
         )
     if period_end == "latest_fire_alert":
-        # The day before today: today stands in for the partial newest day.
-        return await FireAlertsListService(
-            handler, latest_fire_alerts
-        ).resolve_latest_alert_date(today) or today - timedelta(days=1)
+        try:
+            return await FireAlertsListService(
+                handler, latest_fire_alerts
+            ).resolve_latest_alert_date(today)
+        except AlertsUnavailableError as error:
+            raise PeriodUnavailableError(
+                f"Could not read the latest fire alerts date: {error}"
+            ) from error
     return today
 
 

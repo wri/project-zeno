@@ -536,7 +536,7 @@ async def test_apply_fires_nrt_monitoring(client, auth_override, aoi):
         patch.object(
             builder.AnalyticsFireAlertsLatestDate,
             "latest_alert_date",
-            AsyncMock(side_effect=AlertsUnavailableError("offline")),
+            AsyncMock(return_value=date.today()),
         ),
     ):
         response = await _apply(
@@ -547,7 +547,11 @@ async def test_apply_fires_nrt_monitoring(client, auth_override, aoi):
     body = response.json()
     assert body["warnings"] == []
     widgets = body["dashboard"]["widgets"]
-    assert [w["widget_type"] for w in widgets] == ["insight", "alerts", "map"]
+    assert [w["widget_type"] for w in widgets] == [
+        "insight",
+        "fire_alerts",
+        "map",
+    ]
     chart = widgets[0]["insight"]["charts"][0]
     # 14 days, every one with a count, 0 on the days without fires.
     assert len(chart["chart_data"]) == 14

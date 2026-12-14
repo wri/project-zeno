@@ -108,16 +108,14 @@ async def test_the_start_is_clamped_to_the_year_the_data_keeps():
 
 
 @pytest.mark.asyncio
-async def test_without_a_latest_alert_date_it_counts_back_from_yesterday():
+async def test_without_a_latest_alert_date_the_list_is_unavailable():
+    """Guessing the end would fill days the data may not reach with zeros."""
+    handler = FakeHandler(_rows())
     unreadable = FakeLatest(error=AlertsUnavailableError("No latest date"))
 
-    fires = await _list(latest=unreadable)
-
-    assert fires.latest_alert_date is None
-    assert (fires.start_date, fires.end_date) == (
-        date(2026, 11, 25),
-        date(2026, 12, 8),
-    )
+    with pytest.raises(AlertsUnavailableError):
+        await _list(handler, latest=unreadable)
+    assert handler.calls == []
 
 
 @pytest.mark.asyncio

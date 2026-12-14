@@ -1399,11 +1399,11 @@ class FireAlertsListResponse(BaseModel):
             "when there is none."
         )
     )
-    latest_alert_date: Optional[date] = Field(
+    latest_alert_date: date = Field(
         description=(
             "The last complete day in the data, which the default period "
             "ends on. The newest day is left out while it is still filling "
-            "up. Null when it could not be read."
+            "up."
         )
     )
     start_date: date = Field(

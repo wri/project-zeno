@@ -406,12 +406,21 @@ async def test_a_fire_alerts_period_ends_on_the_last_complete_fire_alerts_day():
 
 
 @pytest.mark.asyncio
-async def test_without_a_fire_alerts_date_the_period_ends_yesterday():
+async def test_without_a_fire_alerts_date_the_build_fails_and_writes_nothing():
+    """Guessing the end would fill days the data may not reach with zeros."""
     unreadable = FakeLatest(error=AlertsUnavailableError("timed out"))
+    mocks, stack = _patches(written=("section-1", ["w1"]))
+    stack.append(
+        patch.object(
+            builder.AnalyticsFireAlertsLatestDate,
+            "latest_alert_date",
+            AsyncMock(side_effect=unreadable.latest_alert_date),
+        )
+    )
 
-    period = await _apply_fires_period(unreadable)
-
-    assert period == ("2026-08-24", "2026-09-22")
+    with pytest.raises(builder.TemplateError, match="latest fire alerts date"):
+        await _apply(stack, template=FIRES_PERIOD)
+    mocks.write.assert_not_awaited()
 
 
 @pytest.mark.asyncio

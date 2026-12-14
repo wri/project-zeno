@@ -27,9 +27,6 @@ from src.api.services.dashboard_alerts import (
     read_latest_alert_date,
 )
 from src.api.services.fire_alerts_counts import count_fire_alerts_by_day
-from src.shared.logging_config import get_logger
-
-logger = get_logger(__name__)
 
 # The analytics API counts fires in GADM levels 0 to 2 from precomputed
 # results, and in custom areas from their geometry.
@@ -62,9 +59,8 @@ class FireAlertsList:
     # The area's latest day with any fire alert in the period; None when
     # there is none.
     data_to: Optional[date]
-    # The dataset's last complete day, which the default period ends on;
-    # None when it could not be read.
-    latest_alert_date: Optional[date]
+    # The dataset's last complete day, which the default period ends on.
+    latest_alert_date: date
     # The period pulled, clamped to the data.
     start_date: date
     end_date: date
@@ -86,16 +82,11 @@ class FireAlertsListService:
         self.handler = handler
         self.latest = latest
 
-    async def resolve_latest_alert_date(self, today: date) -> Optional[date]:
+    async def resolve_latest_alert_date(self, today: date) -> date:
         """Resolve the last complete day in the data: the day before the
-        newest, which is still filling up. None when it cannot be read."""
-        try:
-            newest = await self.latest.latest_alert_date()
-        except AlertsUnavailableError as error:
-            logger.warning(
-                "fire_alerts_list_latest_date_unavailable", error=str(error)
-            )
-            return None
+        newest, which is still filling up. Raises ``AlertsUnavailableError``
+        when the newest day cannot be read."""
+        newest = await self.latest.latest_alert_date()
         # The nightly run catches only the start of its newest day; the next
         # run fills it in, and the day does not change after that. Global
         # detections per day in the daily versions of December 2026:
@@ -119,11 +110,10 @@ class FireAlertsListService:
         ``subtype``) per day.
 
         The newest day in the data is still filling up, so the period ends
-        on the day before it at the latest; ``today`` stands in for that
-        newest day when it cannot be read. Raises ``UnsupportedAreaError``
+        on the day before it at the latest. Raises ``UnsupportedAreaError``
         or ``InvalidWindowError`` before any pull, and
-        ``AlertsUnavailableError`` when the pull fails or its result cannot
-        be read.
+        ``AlertsUnavailableError`` when the newest day cannot be read, the
+        pull fails or its result cannot be read.
         """
         if aoi.get("subtype") not in FIRE_ALERTS_SUBTYPES:
             raise UnsupportedAreaError(
@@ -131,8 +121,7 @@ class FireAlertsListService:
                 f"{aoi.get('subtype')!r} areas. It is available for "
                 "countries, states or provinces, districts and custom areas."
             )
-        latest = await self.resolve_latest_alert_date(today)
-        last_complete = latest or today - timedelta(days=1)
+        last_complete = await self.resolve_latest_alert_date(today)
         # The data keeps FIRE_ALERTS_KEPT_DAYS days, to the newest day after
         # the last complete one.
         first_kept = last_complete - timedelta(days=FIRE_ALERTS_KEPT_DAYS - 2)
@@ -162,7 +151,7 @@ class FireAlertsListService:
         days_with_alerts = counts.index[counts.sum(axis=1) > 0]
         return FireAlertsList(
             data_to=max(days_with_alerts, default=None),
-            latest_alert_date=latest,
+            latest_alert_date=last_complete,
             start_date=start,
             end_date=end,
             rows=[
