@@ -148,7 +148,8 @@ class FireAlertsListService:
             )
         result = await self.handler.pull_data(
             query="",
-            dataset={"dataset_id": VIIRS_FIRE_ALERTS_ID},
+            # As the chart's pull sends it, so a template build shares one.
+            dataset={"dataset_id": VIIRS_FIRE_ALERTS_ID, "parameters": None},
             start_date=start.isoformat(),
             end_date=end.isoformat(),
             change_over_time_query=False,

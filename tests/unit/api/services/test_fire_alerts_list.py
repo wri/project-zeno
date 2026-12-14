@@ -150,7 +150,10 @@ async def test_pulls_viirs_fire_alerts_once_for_a_copy_of_the_area():
     )
 
     (call,) = handler.calls
-    assert call["dataset"] == {"dataset_id": VIIRS_FIRE_ALERTS_ID}
+    assert call["dataset"] == {
+        "dataset_id": VIIRS_FIRE_ALERTS_ID,
+        "parameters": None,
+    }
     assert call["aois"] == [DISTRICT]
     assert aoi == DISTRICT
 

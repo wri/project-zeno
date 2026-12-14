@@ -1488,6 +1488,8 @@ async def test_fires_builds_a_chart_the_fire_alerts_list_and_imagery():
         "2026-09-08",
         "2026-09-21",
     ]
+    # The chart and the list share one pull.
+    assert mocks.pull.await_count == 1
     assert alerts.widget_type == "fire_alerts"
     assert alerts.config["dataset"]["dataset_id"] == VIIRS_FIRE_ALERTS_ID
     assert alerts.config["alerts"] == {
