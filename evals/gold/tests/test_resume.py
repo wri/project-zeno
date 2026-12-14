@@ -259,7 +259,7 @@ def test_resume_restores_the_analytics_host_and_sums_prefetch_time(
 
     hosts: list[str] = []
 
-    def fake_prefetch(targets, client, verbose=False):
+    def fake_prefetch(targets, client, verbose=False, **steps):
         hosts.append(client.base_url)
         return {}
 

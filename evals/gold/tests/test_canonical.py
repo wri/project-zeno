@@ -65,3 +65,10 @@ def test_caseset_version_sensitive_to_membership_and_change():
     a, b, c = "a" * 16, "b" * 16, "c" * 16
     assert caseset_version([a, b]) != caseset_version([a, b, c])
     assert caseset_version([a, b]) != caseset_version([a, c])
+
+
+def test_a_view_context_is_part_of_the_test():
+    on_dashboard = {"page": "dashboard", "dashboard": "para"}
+
+    assert case_uid(QUERY, EXPECTED, {}) == case_uid(QUERY, EXPECTED)
+    assert case_uid(QUERY, EXPECTED, on_dashboard) != case_uid(QUERY, EXPECTED)

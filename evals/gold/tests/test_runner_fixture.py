@@ -275,9 +275,11 @@ def test_run_cases_records_the_agent_figure_for_every_trial(monkeypatch, tmp_pat
 
     class FakeRunner:
         def __init__(self, **kwargs):
-            pass
+            self.created_dashboards = set()
 
-        async def run_test(self, query, expected, artifact_sink=None):
+        async def run_test(
+            self, query, expected, artifact_sink=None, view_context=None
+        ):
             return TestResult(
                 thread_id="t",
                 query=query,
@@ -581,3 +583,28 @@ def test_sectioned_pulled_data_is_capped_per_section():
 
     assert _pulled_data({}) is None
     assert _pulled_data({"pulled_data": None}) is None
+
+
+@pytest.mark.anyio
+async def test_a_created_dashboard_survives_later_turns_and_is_recorded(monkeypatch):
+    requests: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append((request.method, request.url.path))
+        if request.url.path == "/api/chat":
+            return httpx.Response(
+                200, text=json.dumps({"node": "agent", "update": "{}"})
+            )
+        if request.url.path.startswith("/api/threads/"):
+            state = {**STATE, "dashboard_id": "d-1"}
+            return httpx.Response(200, json={"state": json.dumps(state)})
+        if request.url.path == "/api/dashboards/d-1":
+            return httpx.Response(200, json={"id": "d-1"})
+        raise AssertionError(f"unexpected request: {request.url}")
+
+    monkeypatch.setattr(httpx, "AsyncClient", _patched(httpx.MockTransport(handler)))
+    runner = APITestRunner(api_base_url="https://api.test", api_token="tok")
+    for _turn in range(2):
+        await runner.run_test(CASE.query, case_to_expected(CASE), thread_id="t-1")
+    assert ("DELETE", "/api/dashboards/d-1") not in requests
+    assert runner.created_dashboards == {"d-1"}

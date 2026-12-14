@@ -1,6 +1,6 @@
 {
-  "caseset_version": "0f2b0737a9e27427",
-  "case_count": 154,
+  "caseset_version": "97a5437e85b4e668",
+  "case_count": 158,
   "source": "gold-live.csv",
   "uid_includes_deltas": true,
   "cases": [
@@ -831,6 +831,30 @@
       "uid": "90ae9ff34402a586",
       "group": "direct",
       "status": "ready"
+    },
+    {
+      "id": "1-145",
+      "uid": "da4b4c0403763997",
+      "group": "alerts",
+      "status": "not doing"
+    },
+    {
+      "id": "1-146",
+      "uid": "a9429c6e180cf5ca",
+      "group": "alerts",
+      "status": "not doing"
+    },
+    {
+      "id": "1-147",
+      "uid": "5a4ec97175ce7af4",
+      "group": "alerts",
+      "status": "not doing"
+    },
+    {
+      "id": "1-148",
+      "uid": "0e170bbf3b6c9ffa",
+      "group": "alerts",
+      "status": "not doing"
     },
     {
       "id": "mt-001",

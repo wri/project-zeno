@@ -22,6 +22,7 @@ from pathlib import Path
 
 import yaml
 
+from goldset.buckets import known_checks
 from goldset.canonical import (
     case_uid,
     caseset_version,
@@ -64,6 +65,12 @@ class Case:
     notes: dict[str, str] = field(default_factory=dict)
     turns: tuple = ()
     uid_includes_deltas: bool = False
+    # The page the question is asked from (single-turn only), sent to the
+    # agent as its view context. A ``dashboard`` key names a seeded dashboard.
+    view_context: dict[str, str] = field(default_factory=dict)
+    # The only checks that decide the row's verdict, info-only ones included.
+    # Empty: every gating check does. Not part of the uid.
+    graded_on: tuple[str, ...] = ()
 
     @property
     def is_multiturn(self) -> bool:
@@ -73,7 +80,7 @@ class Case:
     def uid(self) -> str:
         if self.is_multiturn:
             return conversation_uid(self.turns, include_deltas=self.uid_includes_deltas)
-        return case_uid(self.query, self.expected)
+        return case_uid(self.query, self.expected, self.view_context)
 
     def _validate_turns(self) -> list[str]:
         label = self.id or "?"
@@ -124,7 +131,18 @@ class Case:
             problems += self._validate_turns()
         elif not normalize_text(self.query):
             problems.append(f"{self.id or '?'}: empty query")
-        for mapping, label in ((self.expected, "expected"), (self.notes, "notes")):
+        unknown = sorted(set(self.graded_on) - known_checks())
+        if unknown:
+            problems.append(f"{self.id or '?'}: unknown graded_on checks {unknown}")
+        if self.is_multiturn and self.view_context:
+            problems.append(
+                f"{self.id or '?'}: multi-turn cases cannot set view_context"
+            )
+        for mapping, label in (
+            (self.expected, "expected"),
+            (self.notes, "notes"),
+            (self.view_context, "view_context"),
+        ):
             for key, value in mapping.items():
                 if not isinstance(value, str):
                     problems.append(
@@ -155,6 +173,10 @@ def case_to_dict(case: Case) -> dict:
     else:
         data["query"] = case.query
         data["expected"] = {k: v for k, v in case.expected.items() if normalize_text(v)}
+    if case.view_context:
+        data["view_context"] = dict(case.view_context)
+    if case.graded_on:
+        data["graded_on"] = list(case.graded_on)
     notes = {k: v for k, v in case.notes.items() if normalize_text(v)}
     if notes:
         data["notes"] = notes
@@ -195,6 +217,8 @@ def read_case(path: Path, uid_includes_deltas: bool = False) -> tuple[Case, str]
         "expected",
         "notes",
         "turns",
+        "view_context",
+        "graded_on",
     }
     if unknown:
         raise ValueError(f"{path}: unknown top-level keys {sorted(unknown)}")
@@ -218,6 +242,10 @@ def read_case(path: Path, uid_includes_deltas: bool = False) -> tuple[Case, str]
         notes={str(k): str(v) for k, v in (raw.get("notes") or {}).items()},
         turns=turns,
         uid_includes_deltas=uid_includes_deltas,
+        view_context={
+            str(k): str(v) for k, v in (raw.get("view_context") or {}).items()
+        },
+        graded_on=tuple(str(check) for check in raw.get("graded_on") or ()),
     )
     return case, str(raw.get("uid", ""))
 
