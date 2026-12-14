@@ -25,6 +25,7 @@ from src.api.services.analysis_templates.models import (
     TextWidgetSpec,
 )
 from src.api.services.charts.tcl_natural_forest import FIRST_YEAR
+from src.api.services.fire_alerts_list import FIRE_ALERTS_LIST_DEFAULT_DAYS
 
 # The near real-time monitoring period in days, both ends counted: the
 # alerts list's Last 30 days, and the longest of the chart's period pills.
@@ -40,16 +41,12 @@ class NrtMonitoringArgs(TemplateArgs):
         return end - timedelta(days=NRT_MONITORING_DAYS - 1), end
 
 
-# The fires monitoring period in days, both ends counted.
-FIRES_NRT_MONITORING_DAYS = 14
-
-
 class FiresNrtMonitoringArgs(TemplateArgs):
     """No arguments: the section always covers the 14 days to the last
     complete day of the fire alerts data."""
 
     def period(self, end: date) -> tuple[date, date]:
-        return end - timedelta(days=FIRES_NRT_MONITORING_DAYS - 1), end
+        return end - timedelta(days=FIRE_ALERTS_LIST_DEFAULT_DAYS - 1), end
 
 
 class Post2020ForestLossArgs(TemplateArgs):

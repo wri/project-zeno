@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from src.agent.datasets.handlers.analytics_handler import AnalyticsHandler
 from src.api.auth.dependencies import require_auth
+from src.api.routers.alerts import ALERTS_LIST_TIMEOUT_SECONDS, get_today
 from src.api.schemas import (
     FireAlertsListRequest,
     FireAlertsListResponse,
@@ -20,7 +21,10 @@ from src.api.services.alerts_list import (
     InvalidWindowError,
     UnsupportedAreaError,
 )
-from src.api.services.dashboard_alerts import AlertsUnavailableError
+from src.api.services.dashboard_alerts import (
+    AlertsUnavailableError,
+    UnexpectedAlertsDataError,
+)
 from src.api.services.fire_alerts_list import (
     AnalyticsFireAlertsLatestDate,
     FireAlertsListService,
@@ -31,10 +35,6 @@ logger = get_logger(__name__)
 
 router = APIRouter()
 
-# As for the integrated alerts list: a dashboard table should not wait as
-# long as a chat turn, and the analytics job's cached result makes a retry
-# fast.
-FIRE_ALERTS_LIST_TIMEOUT_SECONDS = 60
 # The upstream message can carry the analytics URL and payload, so the
 # client gets this and the log gets the rest.
 FIRE_ALERTS_UNAVAILABLE_MESSAGE = (
@@ -49,8 +49,11 @@ def get_fire_alerts_list_service() -> FireAlertsListService:
     )
 
 
-def get_today() -> date:
-    return date.today()
+def _unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail=FIRE_ALERTS_UNAVAILABLE_MESSAGE,
+    )
 
 
 @router.post("/api/fire-alerts/list", response_model=FireAlertsListResponse)
@@ -83,19 +86,26 @@ async def list_fire_alerts(
     try:
         fires = await asyncio.wait_for(
             service.list(aoi, body.start_date, body.end_date, today=today),
-            timeout=FIRE_ALERTS_LIST_TIMEOUT_SECONDS,
+            timeout=ALERTS_LIST_TIMEOUT_SECONDS,
         )
     except (UnsupportedAreaError, InvalidWindowError) as error:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(error),
         )
-    except (AlertsUnavailableError, TimeoutError) as error:
+    except UnexpectedAlertsDataError:
+        logger.exception("fire_alerts_list_unexpected_data", **request)
+        raise _unavailable()
+    except AlertsUnavailableError as error:
         logger.warning(
-            "fire_alerts_list_unavailable", error=repr(error), **request
+            "fire_alerts_list_unavailable", error=str(error), **request
         )
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=FIRE_ALERTS_UNAVAILABLE_MESSAGE,
+        raise _unavailable()
+    except TimeoutError:
+        logger.warning(
+            "fire_alerts_list_timeout",
+            timeout_seconds=ALERTS_LIST_TIMEOUT_SECONDS,
+            **request,
         )
+        raise _unavailable()
     return FireAlertsListResponse.model_validate(fires, from_attributes=True)

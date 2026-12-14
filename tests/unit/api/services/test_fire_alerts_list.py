@@ -217,3 +217,11 @@ async def test_an_unknown_confidence_level_is_unexpected_data():
 
     with pytest.raises(UnexpectedAlertsDataError):
         await _list(handler)
+
+
+@pytest.mark.asyncio
+async def test_a_missing_count_is_unexpected_data_not_zero():
+    handler = FakeHandler(_rows(("2026-12-07", "high", None)))
+
+    with pytest.raises(UnexpectedAlertsDataError, match="alert_count"):
+        await _list(handler)

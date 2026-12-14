@@ -654,7 +654,7 @@ async def _fire_alerts_fact(
     return await t(
         "analysis_template.fire_alerts.period",
         context.language,
-        count=sum(row.total for row in days_with_fires),
+        count=fires.total_alert_count,
         days=len(days_with_fires),
         **values,
     )

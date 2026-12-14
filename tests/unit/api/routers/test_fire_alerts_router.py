@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 from src.api.auth.dependencies import require_auth
 from src.api.routers import fire_alerts as fire_alerts_router
 from src.api.schemas import UserModel
-from src.api.services import dashboard_alerts
 from src.api.services.alerts_list import (
     InvalidWindowError,
     UnsupportedAreaError,
@@ -140,8 +139,8 @@ def test_the_service_reads_the_latest_date_of_the_fire_alerts_data():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("clear_latest_alert_date_cache")
 async def test_the_latest_date_comes_from_the_fire_alerts_endpoint():
-    dashboard_alerts._latest_alert_date_cache.clear()
     requests = []
 
     def handle(request):
@@ -157,7 +156,6 @@ async def test_the_latest_date_comes_from_the_fire_alerts_endpoint():
     assert await latest.latest_alert_date() == date(2026, 12, 8)
     (request,) = requests
     assert request.url.path == "/v0/land_change/viirs_fire_alerts/latest"
-    dashboard_alerts._latest_alert_date_cache.clear()
 
 
 @pytest.mark.parametrize(
@@ -185,11 +183,17 @@ def test_a_land_filter_is_not_taken():
 
 
 @pytest.mark.parametrize(
-    "error",
-    [AlertsUnavailableError(UPSTREAM), UnexpectedAlertsDataError(UPSTREAM)],
+    "error, event",
+    [
+        (AlertsUnavailableError(UPSTREAM), "fire_alerts_list_unavailable"),
+        (
+            UnexpectedAlertsDataError(UPSTREAM),
+            "fire_alerts_list_unexpected_data",
+        ),
+    ],
     ids=["failed-pull", "unreadable-result"],
 )
-def test_an_analytics_failure_is_502_with_a_fixed_message(error):
+def test_an_analytics_failure_is_502_with_a_fixed_message(error, event):
     with structlog.testing.capture_logs() as logs:
         response = _post(FakeService(error=error))
 
@@ -198,14 +202,17 @@ def test_an_analytics_failure_is_502_with_a_fixed_message(error):
         "detail": fire_alerts_router.FIRE_ALERTS_UNAVAILABLE_MESSAGE
     }
     assert "secret" not in response.text
-    assert any(record.get("src_id") == "BRA.16.137_2" for record in logs)
+    (record,) = [r for r in logs if r["event"] == event]
+    assert record["src_id"] == "BRA.16.137_2"
 
 
 def test_a_slow_analytics_answer_is_502(monkeypatch):
     monkeypatch.setattr(
-        fire_alerts_router, "FIRE_ALERTS_LIST_TIMEOUT_SECONDS", 0.01
+        fire_alerts_router, "ALERTS_LIST_TIMEOUT_SECONDS", 0.01
     )
 
-    response = _post(FakeService(delay=1.0))
+    with structlog.testing.capture_logs() as logs:
+        response = _post(FakeService(delay=1.0))
 
     assert response.status_code == 502
+    assert [r for r in logs if r["event"] == "fire_alerts_list_timeout"]

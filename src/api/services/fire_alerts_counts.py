@@ -5,9 +5,11 @@ from typing import Optional
 
 import pandas as pd
 
+from src.agent.datasets.handlers.analytics_handler import (
+    VIIRS_FIRE_ALERTS_CONFIDENCES,
+)
 from src.api.services.dashboard_alerts import UnexpectedAlertsDataError
 
-FIRE_ALERT_CONFIDENCES = ("low", "nominal", "high")
 FIRE_ALERT_COLUMNS = ("alert_date", "alert_confidence", "alert_count")
 
 
@@ -41,7 +43,11 @@ def count_fire_alerts_by_day(
             raise UnexpectedAlertsDataError(
                 f"Unexpected fire alerts result: {error}"
             ) from error
-        known = set(FIRE_ALERT_CONFIDENCES)
+        if alerts["alert_count"].isna().any():
+            raise UnexpectedAlertsDataError(
+                "The fire alerts result has a missing alert_count."
+            )
+        known = set(VIIRS_FIRE_ALERTS_CONFIDENCES)
         if unknown := set(alerts["alert_confidence"]) - known:
             raise UnexpectedAlertsDataError(
                 f"Unknown fire alert confidence: {unknown}"
@@ -53,7 +59,7 @@ def count_fire_alerts_by_day(
         aggfunc="sum",
     )
     return (
-        counts.reindex(index=days, columns=list(FIRE_ALERT_CONFIDENCES))
+        counts.reindex(index=days, columns=VIIRS_FIRE_ALERTS_CONFIDENCES)
         .fillna(0)
         .astype(int)
     )
