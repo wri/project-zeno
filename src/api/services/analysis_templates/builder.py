@@ -669,7 +669,7 @@ async def _build_fire_alerts(
     start, end = fires.start_date.isoformat(), fires.end_date.isoformat()
     return BuiltWidget(
         widget=SectionWidget(
-            widget_type="alerts",
+            widget_type="fire_alerts",
             config={
                 "alerts": {
                     "aoi": {

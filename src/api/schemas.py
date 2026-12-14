@@ -886,7 +886,10 @@ class DashboardSectionUpdateRequest(BaseModel):
     position: Optional[int] = None
 
 
-_WIDGET_TYPES = ("insight", "map", "text", "alerts")
+_WIDGET_TYPES = ("insight", "map", "text", "alerts", "fire_alerts")
+# The live alert lists. They share one config shape; the type says which
+# list the frontend fetches.
+_ALERTS_WIDGET_TYPES = ("alerts", "fire_alerts")
 # The longest integrated alerts period: an alerts widget's `days` and one
 # alerts list request.
 ALERTS_MAX_DAYS = 365
@@ -898,7 +901,9 @@ TEXT_WIDGET_SOURCES = ("template", "user")
 
 class DashboardWidgetCreateRequest(BaseModel):
     widget_type: str = Field(
-        description="Widget kind: `insight`, `map`, `text` or `alerts`.",
+        description=(
+            "Widget kind: `insight`, `map`, `text`, `alerts` or `fire_alerts`."
+        ),
     )
     insight_id: Optional[UUID] = Field(
         default=None,
@@ -924,7 +929,9 @@ class DashboardWidgetCreateRequest(BaseModel):
             "their map): `alerts` with `aoi` (`source`, `src_id`, "
             "`subtype`, optional `name`) and `days`, the period length; "
             "and `dataset`, the integrated alerts layer snapshot as for a "
-            "map widget."
+            "map widget. Fire alerts widgets (a live list of VIIRS fire "
+            "alert days next to their map): the same config, with the fire "
+            "alerts layer snapshot."
         ),
     )
     position: Optional[int] = Field(
@@ -988,7 +995,7 @@ class DashboardWidgetCreateRequest(BaseModel):
         Only those are checked. The snapshot keys may evolve, as for map
         widgets, and the area's `name` is display only.
         """
-        if self.widget_type != "alerts":
+        if self.widget_type not in _ALERTS_WIDGET_TYPES:
             return self
         config = self.config or {}
         alerts = config.get("alerts")
