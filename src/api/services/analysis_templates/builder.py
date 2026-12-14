@@ -574,6 +574,24 @@ async def _alerts_fact(
     )
 
 
+def _alerts_widget_config(context: BuildContext, snapshot: dict) -> dict:
+    """Build the config of a live alerts list widget, the shape the
+    frontend reads for both alert lists: the area, the period length and
+    the map layer."""
+    return {
+        "alerts": {
+            "aoi": {
+                key: context.aoi[key]
+                for key in ("source", "src_id", "subtype", "name")
+            },
+            # The length of the template's period, which the chart shares,
+            # both ends counted.
+            "days": (context.end - context.start).days + 1,
+        },
+        "dataset": snapshot,
+    }
+
+
 async def _build_alerts(
     spec: AlertsWidgetSpec, context: BuildContext
 ) -> BuiltWidget:
@@ -607,18 +625,7 @@ async def _build_alerts(
     return BuiltWidget(
         widget=SectionWidget(
             widget_type="alerts",
-            config={
-                "alerts": {
-                    "aoi": {
-                        key: context.aoi[key]
-                        for key in ("source", "src_id", "subtype", "name")
-                    },
-                    # The length of the template's period, which the chart
-                    # shares, both ends counted.
-                    "days": (context.end - context.start).days + 1,
-                },
-                "dataset": snapshot,
-            },
+            config=_alerts_widget_config(context, snapshot),
         ),
         summary=(
             f"alerts list and map: {record['dataset_name']}, high and "
@@ -674,18 +681,9 @@ async def _build_fire_alerts(
     return BuiltWidget(
         widget=SectionWidget(
             widget_type="fire_alerts",
-            config={
-                "alerts": {
-                    "aoi": {
-                        key: context.aoi[key]
-                        for key in ("source", "src_id", "subtype", "name")
-                    },
-                    # The length of the template's period, which the chart
-                    # shares, both ends counted.
-                    "days": (context.end - context.start).days + 1,
-                },
-                "dataset": _layer_snapshot(spec.dataset_id, None, start, end),
-            },
+            config=_alerts_widget_config(
+                context, _layer_snapshot(spec.dataset_id, None, start, end)
+            ),
         ),
         summary=(
             f"fire alerts list and map: {record['dataset_name']}, low, "
