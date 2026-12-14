@@ -48,7 +48,6 @@ from src.api.user_profile_configs.languages import LANGUAGES
 from src.shared.imagery_recipe import decode_recipe
 from tests.conftest import logged
 from tests.unit.api.analysis_templates.test_text import _FakeModel
-from tests.unit.api.analysis_templates.viirs_catalog import viirs_in_catalog
 from tests.unit.api.services.test_alerts_list import FakeHandler, FakeLatest
 from tests.unit.api.services.test_chart_generators import (
     ALL_LOSS_DATA,
@@ -1473,8 +1472,7 @@ async def _apply_fires(**kwargs):
             AsyncMock(return_value=date(2026, 9, 22)),
         )
     )
-    with viirs_in_catalog():
-        result = await _apply(stack, template=FIRES, **kwargs)
+    result = await _apply(stack, template=FIRES, **kwargs)
     return mocks, result
 
 

@@ -1,0 +1,33 @@
+# Hidden from the default agent profile (agent_config.py) until agent
+# analysis of fire alerts is in scope.
+dataset_id: 13
+dataset_name: VIIRS fire alerts
+description: >-
+  Active fire detections from the VIIRS sensor on NOAA-20 (375 m), counted per
+  day and confidence level (low, nominal, high) over the last 365 days.
+selection_hints: >-
+  Near-real-time active fire detections, not burned area.
+function_usage_notes: >-
+  Counts detections per day and confidence level for GADM admin areas.
+# The jev decision model reads decision_card as this dataset's option and
+# decision_key as its option key (src/agent/subagents/pick_dataset/tool.py).
+# Keep the card to one fixed template: what it measures, units, time range
+# and step, breakdowns, its own limits. Do not name other datasets.
+decision_key: viirs_fires
+decision_card: >-
+  VIIRS fire alerts (last 365 days). Daily counts of active fire detections at
+  375 m, by confidence level (low, nominal, high). Detections of active fires,
+  not burned area. GADM admin areas only.
+content_date: Last 365 days, updated daily
+content_date_fixed: false
+# The data keeps a rolling year, so it has no fixed start date.
+rolling_days: 365
+context_layers: []
+parameters: null
+coverage:
+  period: The last 365 days
+  time_step: Daily
+  limits: >-
+    Active fire detections, not burned area. Days are UTC days.
+tile_url: https://tiles.globalforestwatch.org/nasa_viirs_fire_alerts/datashader/dynamic/{z}/{x}/{y}.png
+analytics_api_endpoint: /v0/land_change/viirs_fire_alerts/analytics

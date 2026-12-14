@@ -156,14 +156,11 @@ LAND_GHG_INVENTORY_ID = [
     for ds in DATASETS
     if ds["dataset_name"] == "Land GHG Monitoring System (LGMS)"
 ][0]
-# Reserved for the VIIRS fire alerts catalog entry, which is not in the
-# catalog yet; that entry must use this id and replace this stand-in.
-VIIRS_FIRE_ALERTS_ID = 13
-VIIRS_FIRE_ALERTS_RECORD = {
-    "dataset_id": VIIRS_FIRE_ALERTS_ID,
-    "dataset_name": "VIIRS fire alerts",
-    "analytics_api_endpoint": "/v0/land_change/viirs_fire_alerts/analytics",
-}
+VIIRS_FIRE_ALERTS_ID = [
+    ds["dataset_id"]
+    for ds in DATASETS
+    if ds["dataset_name"] == "VIIRS fire alerts"
+][0]
 # The endpoint counts high confidence detections only unless asked for more,
 # so every pull asks for every level.
 VIIRS_FIRE_ALERTS_CONFIDENCES = ["low", "nominal", "high"]
@@ -798,7 +795,7 @@ class AnalyticsHandler(DataSourceHandler):
             # Hydrate selected dataset with full metadata
             dataset_full = [
                 ds
-                for ds in (*DATASETS, VIIRS_FIRE_ALERTS_RECORD)
+                for ds in DATASETS
                 if ds["dataset_id"] == dataset.get("dataset_id")
             ]
             # The catalog's `parameters` lists every value a parameter

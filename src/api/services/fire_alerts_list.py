@@ -11,6 +11,7 @@ from typing import Optional
 
 import httpx
 
+from src.agent.datasets.config import DATASETS
 from src.agent.datasets.handlers.analytics_handler import (
     ANALYTICS_ADMIN_SUBTYPES,
     VIIRS_FIRE_ALERTS_ID,
@@ -35,8 +36,12 @@ logger = get_logger(__name__)
 FIRE_ALERTS_SUBTYPES = (*ANALYTICS_ADMIN_SUBTYPES, "custom-area")
 # The period when the caller gives no start date, both ends counted.
 FIRE_ALERTS_LIST_DEFAULT_DAYS = 14
-# The data holds the 365 days to its newest day.
-FIRE_ALERTS_KEPT_DAYS = 365
+# The data holds this many days, to its newest day.
+FIRE_ALERTS_KEPT_DAYS = next(
+    ds["rolling_days"]
+    for ds in DATASETS
+    if ds["dataset_id"] == VIIRS_FIRE_ALERTS_ID
+)
 FIRE_ALERTS_LATEST_DATE_PATH = "/v0/land_change/viirs_fire_alerts/latest"
 
 

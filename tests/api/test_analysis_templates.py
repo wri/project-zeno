@@ -32,7 +32,6 @@ from src.api.services.dashboard_alerts import AlertsUnavailableError
 from tests.api.test_dashboards import AUTH, _create_dashboard, _create_user
 from tests.conftest import async_session_maker
 from tests.unit.api.analysis_templates.test_builder import _split_pulls
-from tests.unit.api.analysis_templates.viirs_catalog import viirs_in_catalog
 
 ROWS = {
     "alert_date": ["2026-09-10", "2026-09-12"],
@@ -534,7 +533,6 @@ async def test_apply_fires_nrt_monitoring(client, auth_override, aoi):
 
     with (
         _sources(rows=FIRE_ROWS),
-        viirs_in_catalog(),
         patch.object(
             builder.AnalyticsFireAlertsLatestDate,
             "latest_alert_date",

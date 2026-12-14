@@ -130,10 +130,14 @@ def test_coverage_period_matches_the_catalog_dates(dataset):
     """The skill's Coverage table shows `coverage.period` as text. Its first
     year must be the start_date year, and its last year the end_date year
     (or "today" for a dataset without an end_date), so a new year of data
-    cannot leave the table stale."""
+    cannot leave the table stale. A rolling dataset's period names no year,
+    as its dates move daily."""
     period = dataset["coverage"]["period"]
     years = re.findall(r"\b\d{4}\b", period)
 
+    if dataset.get("rolling_days"):
+        assert not years, period
+        return
     assert years, period
     assert years[0] == dataset["start_date"][:4], period
     if dataset.get("end_date"):

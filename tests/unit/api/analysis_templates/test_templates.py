@@ -14,11 +14,8 @@ from src.api.services.analysis_templates.registry import (
 )
 from src.api.services.charts import DETERMINISTIC_GENERATORS
 from src.api.user_profile_configs.languages import LANGUAGES
-from tests.unit.api.analysis_templates.viirs_catalog import (
-    VIIRS_CATALOG_RECORD,
-)
 
-_CATALOG = {d["dataset_id"]: d for d in (*DATASETS, VIIRS_CATALOG_RECORD)}
+_CATALOG = {d["dataset_id"]: d for d in DATASETS}
 
 
 def _widgets(kind):
