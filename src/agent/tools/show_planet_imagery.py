@@ -80,6 +80,10 @@ async def show_planet_imagery(
 
     # Still show imagery rather than dead-ending with no layer, and say why.
     result = await SENTINEL2_PROVIDER.get_imagery(request)
+    # A refusal shows no imagery, so a prefix that says "Sentinel-2 is shown
+    # instead" would contradict it.
+    if result.status == "error":
+        return provider_command(result, tool_call_id)
     return provider_command(
         replace(
             result, message=f"{prefix}{MENTION_PLANET_NOTE}{result.message}"

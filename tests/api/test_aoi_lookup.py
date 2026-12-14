@@ -39,7 +39,7 @@ _OTHER_POLYGON = {
 }
 
 
-_BBOX_FALLBACK = "AOI bbox lookup fell back to the world bbox."
+_BBOX_FALLBACK = "AOI bbox lookup found no bbox."
 
 
 # ---------------------------------------------------------------------------

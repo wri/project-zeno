@@ -1,0 +1,25 @@
+id: 1-148
+uid: 0e170bbf3b6c9ffa
+status: not doing
+group: alerts
+query: Which two of my monitored areas had the most alerts in the past week?
+expected:
+  aoi_ids: BRA.14_1;BRA.12_1;BRA.4_1;BRA.10_1;BRA.22_1
+  aoi_names: Pará;Mato Grosso;Amazonas;Maranhão;Rondônia
+  aoi_source: gadm
+  dataset_id: '11'
+  period: latest_week
+  ground_truth: sum(area_ha) WHERE alert_confidence=high,highest
+  top_areas: '2'
+  text: Names {top_areas} as the two areas with the most alerts
+  scope: analyse
+graded_on:
+- expected_text_match
+notes:
+  scenario: Asks across the user's dashboards, so the agent must analyse each monitored one
+    (the five seeded states) and rank them by alert area. Alerts with no confidence named
+    are high and highest, as the agent is told to count them.
+  env_gated: Needs the monitoring profile (`--ff monitoring`), which binds the dashboard and
+    analytics MCP tools.
+  status_reason: '2026-12-11: not doing while gold runs target the default profile. Needs
+    a 3-trial ff=monitoring pass before promoting.'
