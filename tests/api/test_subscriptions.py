@@ -393,7 +393,12 @@ async def _add_fires_chart_widget(client, dashboard_id, user_id):
         json={"widget_type": "insight", "insight_id": str(insight.id)},
     )
     assert response.status_code == 201
-    return response.json()["id"]
+    (widget,) = (
+        w
+        for w in response.json()["widgets"]
+        if w["insight_id"] == str(insight.id)
+    )
+    return widget["id"]
 
 
 async def _datasets_on(dashboard_id):
@@ -575,10 +580,11 @@ async def test_removing_the_last_fires_widget_turns_only_fires_off(
     await _put(client, dashboard["id"], ["email"])
     await _put(client, dashboard["id"], ["email"], datasets=("viirs",))
 
-    await client.delete(
+    response = await client.delete(
         f"/api/dashboards/{dashboard['id']}/widgets/{fires_widget}",
         headers=AUTH,
     )
+    assert response.status_code == 204
 
     assert await _datasets_on(dashboard["id"]) == ["integrated_alerts"]
     after = (
