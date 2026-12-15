@@ -64,7 +64,7 @@ async def list_fire_alerts(
     """VIIRS fire alerts in one area, counted per day and confidence level
     (low, nominal and high), newest first.
 
-    The period defaults to the 14 days to the latest alert date. Admin areas
+    The period defaults to the 30 days to the latest alert date. Admin areas
     (countries, states or provinces, districts) and custom areas only.
 
     422 for any other area type or an empty period. 502 with a fixed message

@@ -566,7 +566,7 @@ async def test_apply_fires_nrt_monitoring(client, auth_override, aoi):
         "map",
     ]
     chart = widgets[0]["insight"]["charts"][0]
-    # 14 days, every one with a count, 0 on the days without fires.
-    assert len(chart["chart_data"]) == 14
+    # 30 days, every one with a count, 0 on the days without fires.
+    assert len(chart["chart_data"]) == 30
     assert widgets[1]["config"]["dataset"]["dataset_id"] == 13
-    assert widgets[1]["config"]["alerts"]["days"] == 14
+    assert widgets[1]["config"]["alerts"]["days"] == 30

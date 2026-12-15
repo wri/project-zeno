@@ -132,14 +132,14 @@ def test_nrt_monitoring_takes_no_arguments():
     assert not template.args_model.model_json_schema().get("properties")
 
 
-def test_fires_nrt_monitoring_covers_the_14_days_to_the_last_complete_day():
+def test_fires_nrt_monitoring_covers_the_30_days_to_the_latest_alert_date():
     template = get_template("fires-nrt-monitoring")
-    last_complete = date(2026, 12, 7)
+    latest = date(2026, 12, 7)
 
     assert template.period_end == "latest_fire_alert"
-    assert template.parse_args({}).period(last_complete) == (
-        date(2026, 11, 24),
-        last_complete,
+    assert template.parse_args({}).period(latest) == (
+        date(2026, 11, 8),
+        latest,
     )
     assert [widget.kind for widget in template.widgets] == [
         "chart",

@@ -32,7 +32,7 @@ from src.api.services.fire_alerts_counts import count_fire_alerts_by_day
 # results, and in custom areas from their geometry.
 FIRE_ALERTS_SUBTYPES = (*ANALYTICS_ADMIN_SUBTYPES, "custom-area")
 # The period when the caller gives no start date, both ends counted.
-FIRE_ALERTS_LIST_DEFAULT_DAYS = 14
+FIRE_ALERTS_LIST_DEFAULT_DAYS = 30
 # The data holds this many days, to its newest day.
 FIRE_ALERTS_KEPT_DAYS = next(
     ds["rolling_days"]

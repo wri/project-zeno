@@ -42,7 +42,7 @@ class NrtMonitoringArgs(TemplateArgs):
 
 
 class FiresNrtMonitoringArgs(TemplateArgs):
-    """No arguments: the section always covers the 14 days to the latest
+    """No arguments: the section always covers the 30 days to the latest
     fire alerts date."""
 
     def period(self, end: date) -> tuple[date, date]:

@@ -67,11 +67,11 @@ async def test_fire_alerts_list(
         body["end_date"],
         body["latest_alert_date"],
     ) == (
-        "2026-11-25",
+        "2026-11-09",
         "2026-12-08",
         "2026-12-08",
     )
-    assert len(body["rows"]) == 14
+    assert len(body["rows"]) == 30
     assert body["rows"][2] == {
         "alert_date": "2026-12-06",
         "low": 0,

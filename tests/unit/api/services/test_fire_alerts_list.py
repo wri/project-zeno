@@ -45,19 +45,19 @@ async def _list(handler=None, aoi=DISTRICT, latest=None, **kwargs):
 
 
 @pytest.mark.asyncio
-async def test_defaults_to_the_14_days_to_the_latest_alert_date():
+async def test_defaults_to_the_30_days_to_the_latest_alert_date():
     handler = FakeHandler(_rows())
 
     fires = await _list(handler)
 
     assert (fires.start_date, fires.end_date) == (
-        date(2026, 11, 24),
+        date(2026, 11, 8),
         LATEST,
     )
     assert fires.latest_alert_date == LATEST
     (call,) = handler.calls
     assert (call["start_date"], call["end_date"]) == (
-        "2026-11-24",
+        "2026-11-08",
         "2026-12-07",
     )
 
@@ -132,7 +132,7 @@ async def test_an_area_without_fires_has_no_data_date_and_zero_rows():
     fires = await _list()
 
     assert fires.data_to is None
-    assert len(fires.rows) == 14
+    assert len(fires.rows) == 30
     assert all(row.total == 0 for row in fires.rows)
 
 

@@ -1538,7 +1538,7 @@ async def test_fires_builds_a_chart_the_fire_alerts_list_and_imagery():
     assert chart.widget_type == "insight"
     days = chart.insight.charts[0].chart_data
     assert [day["alert_date"] for day in (days[0], days[-1])] == [
-        "2026-09-08",
+        "2026-08-23",
         "2026-09-21",
     ]
     # The chart and the list share one pull.
@@ -1552,12 +1552,12 @@ async def test_fires_builds_a_chart_the_fire_alerts_list_and_imagery():
             "subtype": "state-province",
             "name": "Paraná",
         },
-        "days": 14,
+        "days": 30,
     }
     assert imagery.widget_type == "map"
     record = mocks.write.await_args.kwargs["template"]
     assert (record["start_date"], record["end_date"]) == (
-        "2026-09-08",
+        "2026-08-23",
         "2026-09-21",
     )
 
