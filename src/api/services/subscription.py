@@ -15,6 +15,7 @@ class AoiType(str, Enum):
 
 class Dataset(str, Enum):
     INTEGRATED_ALERTS = "integrated_alerts"
+    VIIRS = "viirs"
 
 
 class SubscriptionChannel(str, Enum):
@@ -39,14 +40,33 @@ class SubscriptionTarget:
     dashboard_id: UUID
     aoi_id: UUID
     user_id: str
-    eligible_for_subscription: bool
+    # The datasets the dashboard has a widget for, so email can be on.
+    eligible_datasets: frozenset[Dataset]
+
+
+def eligible_datasets(dashboard) -> frozenset[Dataset]:
+    """The datasets a dashboard row has a widget for. The one place that
+    pairs each dataset with its eligibility column."""
+    return frozenset(
+        dataset
+        for dataset, eligible in (
+            (Dataset.INTEGRATED_ALERTS, dashboard.eligible_for_subscription),
+            (Dataset.VIIRS, dashboard.eligible_for_viirs_subscription),
+        )
+        if eligible
+    )
+
+
+_NEEDS = {
+    Dataset.INTEGRATED_ALERTS: "an integrated alerts chart or map",
+    Dataset.VIIRS: "a fires (VIIRS) chart or map",
+}
 
 
 class NotEligibleForSubscriptionError(Exception):
-    def __init__(self):
+    def __init__(self, dataset: Dataset):
         super().__init__(
-            "Notification emails need an integrated alerts chart or map on "
-            "the dashboard"
+            f"Notification emails need {_NEEDS[dataset]} on the dashboard"
         )
 
 
@@ -57,7 +77,8 @@ class SubscriptionRepository(ABC):
 
 @dataclass
 class BulkSubscribeResult:
-    subscribed: list[UUID]
+    subscribed: dict[Dataset, list[UUID]]
+    # Dashboards with at least one requested dataset left unsubscribed.
     skipped: list[UUID]
 
 
@@ -73,9 +94,9 @@ class SubscriptionChannelRepository(ABC):
     @abstractmethod
     async def remove_channel_for_user(
         self, user_id: str, channel: SubscriptionChannel
-    ) -> list[UUID]:
+    ) -> dict[Dataset, list[UUID]]:
         """Removes the channel from all of the user's dashboards and returns
-        the dashboards that had it."""
+        the dashboards that had it, per dataset."""
 
     @abstractmethod
     async def find_owned_targets(
@@ -109,17 +130,16 @@ class SubscriptionService:
         # Eligibility is read before the write without a lock, so a widget
         # removed in between can leave email on. Lock the dashboard row if
         # that matters.
-        if (
-            SubscriptionChannel.EMAIL in requested
-            and not target.eligible_for_subscription
-        ):
-            raise NotEligibleForSubscriptionError()
+        if SubscriptionChannel.EMAIL in requested:
+            for dataset in datasets:
+                if dataset not in target.eligible_datasets:
+                    raise NotEligibleForSubscriptionError(dataset)
         for dataset in datasets:
             await self.repository.set_channels(target, dataset, requested)
 
     async def remove_for_user(
         self, user_id: str, channel: SubscriptionChannel
-    ) -> list[UUID]:
+    ) -> dict[Dataset, list[UUID]]:
         """Turns the channel off for every dashboard the user subscribed."""
         return await self.repository.remove_channel_for_user(user_id, channel)
 
@@ -127,19 +147,28 @@ class SubscriptionService:
         self,
         user_id: str,
         channel: SubscriptionChannel,
-        dashboard_ids: list[UUID],
+        dashboards: dict[Dataset, list[UUID]],
     ) -> BulkSubscribeResult:
-        """Turns the channel on for the user's own dashboards in the list.
-        Dashboards that are not eligible, or not the user's, are skipped."""
-        targets = await self.repository.find_owned_targets(
-            user_id, dashboard_ids
+        """Turns the channel on, per dataset, for the user's own dashboards
+        listed under it. A dashboard that is not eligible for a dataset, or
+        not the user's, is skipped for that dataset."""
+        requested = list(
+            dict.fromkeys(i for ids in dashboards.values() for i in ids)
         )
-        eligible = [t for t in targets if t.eligible_for_subscription]
-        if eligible:
-            for dataset in Dataset:
+        targets = await self.repository.find_owned_targets(user_id, requested)
+        subscribed: dict[Dataset, list[UUID]] = {}
+        skipped: dict[UUID, None] = {}
+        for dataset, ids in dashboards.items():
+            eligible = [
+                t
+                for t in targets
+                if t.dashboard_id in ids and dataset in t.eligible_datasets
+            ]
+            done = {t.dashboard_id for t in eligible}
+            if eligible:
                 await self.repository.add_channel(eligible, dataset, channel)
-        subscribed = [t.dashboard_id for t in eligible]
+                subscribed[dataset] = [t.dashboard_id for t in eligible]
+            skipped.update((i, None) for i in ids if i not in done)
         return BulkSubscribeResult(
-            subscribed=subscribed,
-            skipped=[i for i in dashboard_ids if i not in subscribed],
+            subscribed=subscribed, skipped=list(skipped)
         )
