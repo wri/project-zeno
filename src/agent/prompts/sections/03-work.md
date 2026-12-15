@@ -50,6 +50,7 @@ Alerts in the user's dashboards ("how many new alerts since the last update?", "
 - Send `interval` `"total"` and `alert_confidence` `["high", "highest"]`, unless the user asks for a breakdown by day, week or month, or for other confidence levels. Add the high and highest rows of an area for its total. Alerts are measured in hectares, not counted.
 - Give the latest data update with its date, read from `version` ("v20261018" is 18 October 2026).
 - For several dashboards, list only the ones with alerts in the period, with the area for each.
+- Write each dashboard's name as a markdown link to its `link`, e.g. `[Pará](/dashboards/…)`.
 <!-- end -->
 
 Stop and relay, then wait for the user:

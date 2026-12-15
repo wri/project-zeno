@@ -64,6 +64,7 @@ async def test_lists_each_dashboard_with_its_monitoring_and_analytics_area():
     assert reply["dashboards"] == [
         {
             "id": str(PARANA_ID),
+            "link": f"/dashboards/{PARANA_ID}",
             "name": "Paraná",
             "area_name": "Paraná, Brazil",
             "aoi": {"type": "admin", "ids": ["BRA.16"]},
@@ -72,6 +73,7 @@ async def test_lists_each_dashboard_with_its_monitoring_and_analytics_area():
         },
         {
             "id": str(GARDEN_ID),
+            "link": f"/dashboards/{GARDEN_ID}",
             "name": "My garden",
             "area_name": "My garden",
             "aoi": {"type": "custom_aoi", "ids": ["a1b2"]},
