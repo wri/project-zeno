@@ -51,6 +51,7 @@ Alerts in the user's dashboards ("how many new alerts since the last update?", "
 - Give the latest data update with its date, read from `version` ("v20261018" is 18 October 2026).
 - For several dashboards, list only the ones with alerts in the period, with the area for each.
 - Write each dashboard's name as a markdown link to its `link`, e.g. `[Pará](/dashboards/…)`.
+- End the answer with a "Sources" line that links each analysis you used by its `link`, named for its area.
 <!-- end -->
 
 Stop and relay, then wait for the user:
