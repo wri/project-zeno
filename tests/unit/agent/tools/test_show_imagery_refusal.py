@@ -97,3 +97,6 @@ async def test_planet_refuses_a_large_area_inside_its_footprint(
     message = _message(command)
     assert "Brazil" in message
     assert "km²" in message
+    # The limit is the same for every provider, so the refusal names none.
+    assert "Sentinel-2" not in message
+    assert "Planet" not in message
