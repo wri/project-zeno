@@ -1,3 +1,4 @@
+from datetime import datetime
 from uuid import UUID
 
 import pytest
@@ -71,6 +72,20 @@ async def test_list_active_returns_email_subscriptions():
     assert subscription.aoi_type == AoiType.ADMIN
     assert subscription.aoi_id == PARANA["src_id"]
     assert subscription.dataset == Dataset.INTEGRATED_ALERTS
+    assert isinstance(subscription.created_at, datetime)
+
+
+async def test_resaving_channels_keeps_created_at():
+    await _create_user("repo-resave")
+    target = await _dashboard_with_channels("repo-resave", {EMAIL})
+    repository = PostgresSubscriptionRepository()
+    (before,) = await repository.list_active()
+
+    await repository.set_channels(target, Dataset.INTEGRATED_ALERTS, {EMAIL})
+
+    (after,) = await repository.list_active()
+    assert after.subscription_id == before.subscription_id
+    assert after.created_at == before.created_at
 
 
 @pytest.mark.parametrize(

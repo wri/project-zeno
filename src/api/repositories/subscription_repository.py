@@ -39,6 +39,7 @@ class PostgresSubscriptionRepository(
                 DashboardAoiOrm.source,
                 DashboardAoiOrm.src_id,
                 SubscriptionOrm.dataset,
+                SubscriptionOrm.created_at,
             )
             .join(UserOrm, UserOrm.id == SubscriptionOrm.user_id)
             .join(
@@ -59,6 +60,7 @@ class PostgresSubscriptionRepository(
                 aoi_type=aoi_type_for_source(row.source),
                 aoi_id=row.src_id,
                 dataset=row.dataset,
+                created_at=row.created_at,
             )
             for row in rows
         ]

@@ -1154,6 +1154,7 @@ SUBSCRIPTION = Subscription(
     aoi_type=AoiType.ADMIN,
     aoi_id="BRA.1",
     dataset=Dataset.INTEGRATED_ALERTS,
+    created_at=datetime(2026, 11, 20, 14, 3, 11),
 )
 
 
@@ -1208,6 +1209,7 @@ async def test_list_subscriptions_returns_active_subscriptions(
             "aoi_type": "admin",
             "aoi_id": "BRA.1",
             "dataset": "integrated_alerts",
+            "created_at": "2026-11-20T14:03:11",
         }
     ]
 
