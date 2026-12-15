@@ -161,7 +161,7 @@ def with_date_range(dataset: dict, start_date: str, end_date: str) -> dict:
     tile_url, context_layers, layers = get_tile_services_for_dataset(
         selection, record, start_date, end_date
     )
-    return {
+    moved = {
         **dataset,
         "start_date": start_date,
         "end_date": end_date,
@@ -169,6 +169,10 @@ def with_date_range(dataset: dict, start_date: str, end_date: str) -> dict:
         "layers": [layer.model_dump() for layer in layers],
         "context_layers": [layer.model_dump() for layer in context_layers],
     }
+    # Imported here: layer_refs imports this module.
+    from src.agent.datasets.layer_refs import with_layer_ref
+
+    return with_layer_ref(moved)
 
 
 def to_dataset_layers(raw_layers: list[dict]) -> list[DatasetLayer]:

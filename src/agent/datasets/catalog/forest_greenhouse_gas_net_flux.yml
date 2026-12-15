@@ -1,4 +1,5 @@
 dataset_id: 6
+layer_key: forest-net-flux
 dataset_name: Forest greenhouse gas net flux
 context_layers: null
 parameters:

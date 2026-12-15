@@ -1,4 +1,5 @@
 dataset_id: 7
+layer_key: tree-cover
 dataset_name: Tree cover
 context_layers:
 - value: primary_forest

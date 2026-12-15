@@ -1,4 +1,5 @@
 dataset_id: 3
+layer_key: natural-lands
 dataset_name: SBTN Natural Lands Map
 context_layers: null
 parameters: null

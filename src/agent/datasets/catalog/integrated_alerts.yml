@@ -1,4 +1,5 @@
 dataset_id: 11
+layer_key: integrated-alerts
 dataset_name: Integrated alerts
 context_layers:
 - value: natural_lands

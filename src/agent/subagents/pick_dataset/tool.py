@@ -20,6 +20,7 @@ from src.agent.datasets.config import (
     RETIRED_DATASET_IDS,
 )
 from src.agent.datasets.dates import revise_date_range
+from src.agent.datasets.layer_refs import with_layer_ref
 from src.agent.datasets.tiles import get_tile_services_for_dataset
 from src.agent.i18n import t
 from src.agent.language import (
@@ -1002,7 +1003,7 @@ class DatasetSelector:
 
         return Command(
             update={
-                "dataset": dataset_result.model_dump(),
+                "dataset": with_layer_ref(dataset_result.model_dump()),
                 "nudge": {"type": "", "options": []},
                 "messages": [
                     ToolMessage(tool_message, tool_call_id=tool_call_id)

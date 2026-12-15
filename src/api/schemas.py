@@ -15,6 +15,12 @@ from pydantic import (
 )
 from typing_extensions import TypedDict
 
+from src.agent.datasets.layer_refs import (
+    LayerRef,
+    LayerRegistryEntry,
+    ResolvedLayer,
+    UnresolvedLayer,
+)
 from src.api.data_models import AoiRelationship, UserType
 from src.api.services.subscription import Dataset, SubscriptionChannel
 from src.api.services.widget_configs import is_renderable_imagery
@@ -1383,3 +1389,21 @@ class DatasetPaletteResponse(BaseModel):
 
 class DatasetCatalogResponse(BaseModel):
     datasets: List[DatasetPaletteResponse]
+
+
+# A resolve request is capped so one call cannot ask for unbounded work. The
+# frontend sends the layers of one map, far below this.
+MAX_LAYER_REFS_PER_RESOLVE = 50
+
+
+class LayerRegistryResponse(BaseModel):
+    layers: List[LayerRegistryEntry]
+
+
+class LayerResolveRequest(BaseModel):
+    layers: List[LayerRef] = Field(max_length=MAX_LAYER_REFS_PER_RESOLVE)
+
+
+class LayerResolveResponse(BaseModel):
+    # One result for each requested reference, in the request order.
+    layers: List[Union[ResolvedLayer, UnresolvedLayer]]

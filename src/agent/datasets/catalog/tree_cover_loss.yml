@@ -1,4 +1,5 @@
 dataset_id: 4
+layer_key: tcl
 dataset_name: Tree cover loss
 context_layers:
 - value: primary_forest
