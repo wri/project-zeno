@@ -207,10 +207,11 @@ def test_format_alerts_widget():
 
 
 @pytest.mark.asyncio
-async def test_format_dashboard_describes_an_alerts_widget():
+@pytest.mark.parametrize("widget_type", ["alerts", "fire_alerts"])
+async def test_format_dashboard_describes_an_alerts_widget(widget_type):
     widget = SimpleNamespace(
         id=uuid4(),
-        widget_type="alerts",
+        widget_type=widget_type,
         position=1,
         section_id=None,
         insight_id=None,
@@ -235,7 +236,7 @@ async def test_format_dashboard_describes_an_alerts_widget():
     out = await format_dashboard(dashboard)
 
     assert (
-        f"Widget 1 (alerts) {widget.id}: alerts list and map: "
+        f"Widget 1 ({widget_type}) {widget.id}: alerts list and map: "
         "Integrated alerts (2026-09-16–2026-10-16)"
     ) in out
     assert "map: dataset" not in out

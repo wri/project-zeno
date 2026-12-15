@@ -499,7 +499,7 @@ async def format_dashboard(dashboard: DashboardOrm) -> str:
             return f"{head}: insight {widget.insight_id} (detail below)"
         if widget.widget_type == "text":
             return f"{head}: {_format_text_widget(config)}"
-        if widget.widget_type == "alerts":
+        if widget.widget_type in ("alerts", "fire_alerts"):
             return f"{head}: {_format_alerts_widget(config)}"
         summary = _format_map_widget(config) or json.dumps(config, default=str)
         return f"{head}: {summary}"

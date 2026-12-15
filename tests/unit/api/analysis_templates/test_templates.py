@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from src.agent.datasets.config import DATASETS
+from src.agent.datasets.handlers.analytics_handler import VIIRS_FIRE_ALERTS_ID
 from src.agent.i18n import MESSAGES
 from src.api.services.analysis_templates.registry import (
     TEMPLATES,
@@ -129,6 +130,28 @@ def test_nrt_monitoring_takes_no_arguments():
     with pytest.raises(ValidationError):
         template.parse_args({"days": 7})
     assert not template.args_model.model_json_schema().get("properties")
+
+
+def test_fires_nrt_monitoring_covers_the_30_days_to_the_latest_alert_date():
+    template = get_template("fires-nrt-monitoring")
+    latest = date(2026, 12, 7)
+
+    assert template.period_end == "latest_fire_alert"
+    assert template.parse_args({}).period(latest) == (
+        date(2026, 11, 8),
+        latest,
+    )
+    assert [widget.kind for widget in template.widgets] == [
+        "chart",
+        "fire_alerts",
+        "imagery",
+    ]
+    assert template.dataset_ids() == [VIIRS_FIRE_ALERTS_ID]
+
+
+@pytest.mark.parametrize("template, widget", _widgets("fire_alerts"))
+def test_fire_alerts_widget_dataset_has_a_tile_layer(template, widget):
+    assert _CATALOG[widget.dataset_id].get("tile_url")
 
 
 def test_post_2020_forest_loss_starts_at_the_natural_forest_baseline():

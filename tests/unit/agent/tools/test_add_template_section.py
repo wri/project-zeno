@@ -201,3 +201,8 @@ def test_schema_is_valid_for_gemini():
     declaration = tools[0].function_declarations[0]
     for name, schema in declaration.parameters.properties.items():
         assert schema.type != "ARRAY" or schema.items is not None, name
+
+
+def test_a_template_the_agent_may_not_offer_is_left_out():
+    """Fires is shown only behind a frontend flag until its data is out."""
+    assert "fires-nrt-monitoring" not in add_template_section.description

@@ -169,7 +169,9 @@ DEFAULT_TOOLS = (
 )
 # Datasets hidden from normal traffic; revealed by opting into a flag whose
 # profile omits them (see EXPERIMENTAL_PROFILE below).
-DEFAULT_EXCLUDED_DATASETS = frozenset({"Land GHG Monitoring System (LGMS)"})
+DEFAULT_EXCLUDED_DATASETS = frozenset(
+    {"Land GHG Monitoring System (LGMS)", "VIIRS fire alerts"}
+)
 
 # Skills and tools we want internal feedback on before releasing to the
 # public. The tuples hold only the experimental *additions*; the profile
