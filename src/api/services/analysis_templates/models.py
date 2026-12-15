@@ -157,9 +157,8 @@ class AnalysisTemplate(BaseModel):
     widgets: tuple[WidgetSpec, ...]
     # The day the period ends on: today; the latest integrated alert date
     # (today when it cannot be read), the day the alerts list counts back
-    # from, since alerts arrive days after they are detected; or the last
-    # complete day of the fire alerts data, whose newest day is still
-    # filling up.
+    # from, since alerts arrive days after they are detected; or the latest
+    # fire alerts date.
     period_end: Literal["today", "latest_alert", "latest_fire_alert"] = "today"
 
     def parse_args(self, raw: dict[str, Any] | None) -> TemplateArgs:

@@ -401,11 +401,10 @@ async def _apply_fires_period(newest):
 
 
 @pytest.mark.asyncio
-async def test_a_fire_alerts_period_ends_on_the_last_complete_fire_alerts_day():
-    """The newest day in the fire alerts data is still filling up."""
+async def test_a_fire_alerts_period_ends_on_the_latest_fire_alerts_date():
     period = await _apply_fires_period(FakeLatest(date(2026, 9, 22)))
 
-    assert period == ("2026-08-23", "2026-09-21")
+    assert period == ("2026-08-24", "2026-09-22")
 
 
 @pytest.mark.asyncio
@@ -1523,9 +1522,7 @@ async def _apply_fires(**kwargs):
         patch.object(
             builder.AnalyticsFireAlertsLatestDate,
             "latest_alert_date",
-            # The newest day, still filling up: the period ends the day
-            # before.
-            AsyncMock(return_value=date(2026, 9, 22)),
+            AsyncMock(return_value=date(2026, 9, 21)),
         )
     )
     result = await _apply(stack, template=FIRES, **kwargs)

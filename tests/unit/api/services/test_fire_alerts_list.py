@@ -17,10 +17,8 @@ from src.api.services.fire_alerts_list import (
 )
 from tests.unit.api.services.test_alerts_list import FakeHandler, FakeLatest
 
-TODAY = date(2026, 12, 9)
-# The newest day in the data, still filling up until the next daily run.
-NEWEST = date(2026, 12, 8)
-LAST_COMPLETE = date(2026, 12, 7)
+LATEST = date(2026, 12, 7)
+AFTER_LATEST = date(2026, 12, 8)
 DISTRICT = {
     "source": "gadm",
     "src_id": "BRA.16.137_2",
@@ -41,22 +39,22 @@ def _rows(*rows):
 
 async def _list(handler=None, aoi=DISTRICT, latest=None, **kwargs):
     service = FireAlertsListService(
-        handler or FakeHandler(_rows()), latest or FakeLatest(NEWEST)
+        handler or FakeHandler(_rows()), latest or FakeLatest(LATEST)
     )
-    return await service.list(dict(aoi), today=TODAY, **kwargs)
+    return await service.list(dict(aoi), **kwargs)
 
 
 @pytest.mark.asyncio
-async def test_defaults_to_the_14_days_to_the_last_complete_day():
+async def test_defaults_to_the_14_days_to_the_latest_alert_date():
     handler = FakeHandler(_rows())
 
     fires = await _list(handler)
 
     assert (fires.start_date, fires.end_date) == (
         date(2026, 11, 24),
-        LAST_COMPLETE,
+        LATEST,
     )
-    assert fires.latest_alert_date == LAST_COMPLETE
+    assert fires.latest_alert_date == LATEST
     (call,) = handler.calls
     assert (call["start_date"], call["end_date"]) == (
         "2026-11-24",
@@ -87,12 +85,12 @@ async def test_every_day_has_a_row_with_each_confidence_level():
 
 
 @pytest.mark.asyncio
-async def test_the_newest_partial_day_is_never_listed():
+async def test_the_period_never_ends_after_the_latest_alert_date():
     handler = FakeHandler(_rows())
 
-    fires = await _list(handler, end=TODAY)
+    fires = await _list(handler, end=AFTER_LATEST)
 
-    assert fires.end_date == LAST_COMPLETE
+    assert fires.end_date == LATEST
     assert handler.calls[0]["end_date"] == "2026-12-07"
 
 
@@ -102,9 +100,9 @@ async def test_the_start_is_clamped_to_the_year_the_data_keeps():
 
     fires = await _list(handler, start=date(2025, 1, 1))
 
-    # The data holds the 365 days to its newest day.
-    assert fires.start_date == date(2025, 12, 9)
-    assert handler.calls[0]["start_date"] == "2025-12-09"
+    # The data holds the 365 days to its latest alert date.
+    assert fires.start_date == date(2025, 12, 8)
+    assert handler.calls[0]["start_date"] == "2025-12-08"
 
 
 @pytest.mark.asyncio
@@ -143,9 +141,7 @@ async def test_pulls_viirs_fire_alerts_once_for_a_copy_of_the_area():
     handler = FakeHandler(_rows())
     aoi = dict(DISTRICT)
 
-    await FireAlertsListService(handler, FakeLatest(NEWEST)).list(
-        aoi, today=TODAY
-    )
+    await FireAlertsListService(handler, FakeLatest(LATEST)).list(aoi)
 
     (call,) = handler.calls
     assert call["dataset"] == {
@@ -198,7 +194,7 @@ async def test_an_empty_period_never_reaches_the_api():
     handler = FakeHandler(_rows())
 
     with pytest.raises(InvalidWindowError):
-        await _list(handler, start=TODAY)
+        await _list(handler, start=AFTER_LATEST)
 
     assert handler.calls == []
 

@@ -5,13 +5,12 @@ period, and the analytics API caches identical pulls.
 """
 
 import asyncio
-from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from src.agent.datasets.handlers.analytics_handler import AnalyticsHandler
 from src.api.auth.dependencies import require_auth
-from src.api.routers.alerts import ALERTS_LIST_TIMEOUT_SECONDS, get_today
+from src.api.routers.alerts import ALERTS_LIST_TIMEOUT_SECONDS
 from src.api.schemas import (
     FireAlertsListRequest,
     FireAlertsListResponse,
@@ -61,13 +60,11 @@ async def list_fire_alerts(
     body: FireAlertsListRequest,
     user: UserModel = Depends(require_auth),
     service: FireAlertsListService = Depends(get_fire_alerts_list_service),
-    today: date = Depends(get_today),
 ):
     """VIIRS fire alerts in one area, counted per day and confidence level
     (low, nominal and high), newest first.
 
-    The period defaults to the 14 days to the last complete day in the data;
-    the newest day is left out while it is still filling up. Admin areas
+    The period defaults to the 14 days to the latest alert date. Admin areas
     (countries, states or provinces, districts) and custom areas only.
 
     422 for any other area type or an empty period. 502 with a fixed message
@@ -85,7 +82,7 @@ async def list_fire_alerts(
     }
     try:
         fires = await asyncio.wait_for(
-            service.list(aoi, body.start_date, body.end_date, today=today),
+            service.list(aoi, body.start_date, body.end_date),
             timeout=ALERTS_LIST_TIMEOUT_SECONDS,
         )
     except (UnsupportedAreaError, InvalidWindowError) as error:

@@ -6,10 +6,7 @@ from datetime import date
 import pytest
 
 from src.api.app import app
-from src.api.routers.fire_alerts import (
-    get_fire_alerts_list_service,
-    get_today,
-)
+from src.api.routers.fire_alerts import get_fire_alerts_list_service
 from src.api.services.fire_alerts_list import FireAlertsListService
 from tests.api.test_dashboards import AUTH, _create_user
 from tests.unit.api.services.test_alerts_list import FakeHandler, FakeLatest
@@ -36,10 +33,8 @@ def fake_fire_alerts_list_service():
     app.dependency_overrides[get_fire_alerts_list_service] = lambda: (
         FireAlertsListService(FakeHandler(DATA), FakeLatest(date(2026, 12, 8)))
     )
-    app.dependency_overrides[get_today] = lambda: date(2026, 12, 9)
     yield
     app.dependency_overrides.pop(get_fire_alerts_list_service, None)
-    app.dependency_overrides.pop(get_today, None)
 
 
 @pytest.mark.asyncio
@@ -67,25 +62,24 @@ async def test_fire_alerts_list(
 
     assert response.status_code == 200
     body = response.json()
-    # The newest day, 8 December, is still filling up and is left out.
     assert (
         body["start_date"],
         body["end_date"],
         body["latest_alert_date"],
     ) == (
-        "2026-11-24",
-        "2026-12-07",
-        "2026-12-07",
+        "2026-11-25",
+        "2026-12-08",
+        "2026-12-08",
     )
     assert len(body["rows"]) == 14
-    assert body["rows"][1] == {
+    assert body["rows"][2] == {
         "alert_date": "2026-12-06",
         "low": 0,
         "nominal": 4,
         "high": 1,
         "total": 5,
     }
-    assert body["rows"][0]["total"] == 0
+    assert [row["total"] for row in body["rows"][:2]] == [9, 0]
 
 
 @pytest.mark.asyncio

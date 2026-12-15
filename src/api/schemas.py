@@ -1399,7 +1399,7 @@ class FireAlertsListRequest(BaseModel):
     end_date: Optional[date] = Field(
         default=None,
         description=(
-            "Defaults to the last complete day in the data; a later date is "
+            "Defaults to the latest alert date in the data; a later date is "
             "lowered to it."
         ),
     )
@@ -1422,9 +1422,8 @@ class FireAlertsListResponse(BaseModel):
     )
     latest_alert_date: date = Field(
         description=(
-            "The last complete day in the data, which the default period "
-            "ends on. The newest day is left out while it is still filling "
-            "up."
+            "The latest alert date in the data, which the default period "
+            "ends on."
         )
     )
     start_date: date = Field(
@@ -1432,7 +1431,7 @@ class FireAlertsListResponse(BaseModel):
     )
     end_date: date = Field(
         description=(
-            "End of the period, clamped to the last complete day in the data."
+            "End of the period, clamped to the latest alert date in the data."
         )
     )
     total_alert_count: int = Field(

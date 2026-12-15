@@ -195,8 +195,7 @@ class BuildContext:
     AOI as a reference dict; a builder must copy it before use. ``handler``
     is the build's analytics handler, shared by all its builders;
     ``latest_alerts`` and ``latest_fire_alerts`` read the newest date of
-    the integrated and the fire alerts data. ``today`` is the build's
-    day."""
+    the integrated and the fire alerts data."""
 
     aoi: dict
     start: date
@@ -205,7 +204,6 @@ class BuildContext:
     handler: DataSourceHandler
     latest_alerts: LatestAlertDateSource
     latest_fire_alerts: LatestAlertDateSource
-    today: date
 
 
 @dataclass
@@ -670,7 +668,7 @@ async def _build_fire_alerts(
     try:
         fires = await FireAlertsListService(
             context.handler, context.latest_fire_alerts
-        ).list(context.aoi, context.start, context.end, today=context.today)
+        ).list(context.aoi, context.start, context.end)
     except (UnsupportedAreaError, InvalidWindowError) as error:
         raise WidgetFailedError(str(error)) from error
     except AlertsUnavailableError as error:
@@ -809,9 +807,7 @@ async def read_period_end(
         )
     if period_end == "latest_fire_alert":
         try:
-            return await FireAlertsListService(
-                handler, latest_fire_alerts
-            ).resolve_latest_alert_date(today)
+            return await latest_fire_alerts.latest_alert_date()
         except AlertsUnavailableError as error:
             raise PeriodUnavailableError(
                 f"Could not read the latest fire alerts date: {error}"
@@ -859,7 +855,6 @@ async def apply_template(
         handler=handler,
         latest_alerts=latest_alerts,
         latest_fire_alerts=latest_fire_alerts,
-        today=today,
     )
     logger.info(
         "analysis_template_build_started",

@@ -26,7 +26,6 @@ from src.api.services.fire_alerts_list import (
     FireAlertsList,
 )
 
-TODAY = date(2026, 12, 9)
 BODY = {
     "source": "gadm",
     "src_id": "BRA.16.137_2",
@@ -54,10 +53,8 @@ class FakeService:
         self.delay = delay
         self.calls = []
 
-    async def list(self, aoi, start=None, end=None, *, today):
-        self.calls.append(
-            {"aoi": aoi, "start": start, "end": end, "today": today}
-        )
+    async def list(self, aoi, start=None, end=None):
+        self.calls.append({"aoi": aoi, "start": start, "end": end})
         if self.delay:
             await asyncio.sleep(self.delay)
         if self.error:
@@ -78,7 +75,6 @@ def _post(service, body=BODY):
     app.dependency_overrides[
         fire_alerts_router.get_fire_alerts_list_service
     ] = lambda: service
-    app.dependency_overrides[fire_alerts_router.get_today] = lambda: TODAY
     return TestClient(app).post("/api/fire-alerts/list", json=body)
 
 
@@ -120,7 +116,6 @@ def test_lists_the_fire_alert_days():
         },
         "start": date(2026, 12, 6),
         "end": date(2026, 12, 7),
-        "today": TODAY,
     }
 
 

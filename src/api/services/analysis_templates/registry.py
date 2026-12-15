@@ -42,8 +42,8 @@ class NrtMonitoringArgs(TemplateArgs):
 
 
 class FiresNrtMonitoringArgs(TemplateArgs):
-    """No arguments: the section always covers the 14 days to the last
-    complete day of the fire alerts data."""
+    """No arguments: the section always covers the 14 days to the latest
+    fire alerts date."""
 
     def period(self, end: date) -> tuple[date, date]:
         return end - timedelta(days=FIRE_ALERTS_LIST_DEFAULT_DAYS - 1), end
