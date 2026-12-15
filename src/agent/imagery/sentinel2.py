@@ -129,28 +129,43 @@ async def _listed_names(names: list[str], language: Optional[str]) -> str:
     )
 
 
+async def area_refusal(
+    request: ImageryRequest,
+) -> Optional[ImageryProviderResult]:
+    """An error result when the AOIs spread over more than MAX_AREA_KM2,
+    else None.
+
+    Every imagery tool calls this before it adds a layer, so the agent does
+    not report imagery that never shows. The Planet tool calls it too: its
+    footprint holds all of Brazil.
+    """
+    area = aoi_spread_km2(request.aois)
+    if area is None or area <= MAX_AREA_KM2:
+        return None
+    aoi_names = [aoi["name"] for aoi in request.aois]
+    return ImageryProviderResult(
+        status="error",
+        message=await t(
+            "show_imagery.aoi_too_large",
+            request.language,
+            aois=await _listed_names(aoi_names, request.language),
+            area_km2=_grouped(area),
+            limit_km2=_grouped(MAX_AREA_KM2),
+        ),
+    )
+
+
 class Sentinel2ImageryProvider:
     """Resolve a Sentinel-2 request into the imagery state the map renders."""
 
     async def get_imagery(
         self, request: ImageryRequest
     ) -> ImageryProviderResult:
-        aoi_names = [aoi["name"] for aoi in request.aois]
-        # Refuse AOIs that spread over too large an area, so the agent does
-        # not report imagery that never shows.
-        area = aoi_spread_km2(request.aois)
-        if area is not None and area > MAX_AREA_KM2:
-            return ImageryProviderResult(
-                status="error",
-                message=await t(
-                    "show_imagery.aoi_too_large",
-                    request.language,
-                    aois=await _listed_names(aoi_names, request.language),
-                    area_km2=_grouped(area),
-                    limit_km2=_grouped(MAX_AREA_KM2),
-                ),
-            )
+        refusal = await area_refusal(request)
+        if refusal is not None:
+            return refusal
 
+        aoi_names = [aoi["name"] for aoi in request.aois]
         recipe = resolve_recipe(request)
         imagery = ImageryState(
             provider="sentinel-2",
