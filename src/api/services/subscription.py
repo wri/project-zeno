@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum
 from uuid import UUID
 
@@ -30,6 +31,7 @@ class Subscription:
     aoi_type: AoiType
     aoi_id: str
     dataset: Dataset
+    created_at: datetime
 
 
 @dataclass
