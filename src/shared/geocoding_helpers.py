@@ -173,12 +173,16 @@ async def fetch_aoi_bbox_or_none(
     else:
         query = text(
             "SELECT bbox FROM aois "
-            "WHERE source = :source AND source_id = :src_id "
+            "WHERE source = :source AND source_id = ANY(:src_ids) "
             "AND NOT is_deprecated"
         )
         async with get_connection_from_pool() as conn:
             result = await conn.execute(
-                query, {"source": source, "src_id": src_id}
+                query,
+                {
+                    "source": source,
+                    "src_ids": stored_source_ids(source, src_id),
+                },
             )
             row = result.fetchone()
             if row and row[0]:
@@ -227,23 +231,26 @@ async def fetch_aoi_names(
         "WHERE source = ANY(:sources) AND source_id = ANY(:src_ids) "
         "AND NOT is_deprecated"
     )
+    asked_by_stored = {}
+    for source, src_id in pairs:
+        for stored_id in stored_source_ids(source, src_id):
+            asked_by_stored[(source, stored_id)] = (source, src_id)
     async with get_connection_from_pool() as conn:
         result = await conn.execute(
             query,
             {
-                "sources": sorted({source for source, _ in pairs}),
-                "src_ids": sorted({src_id for _, src_id in pairs}),
+                "sources": sorted({source for source, _ in asked_by_stored}),
+                "src_ids": sorted({src_id for _, src_id in asked_by_stored}),
             },
         )
         rows = result.fetchall()
     # ANY on each column also matches pairs that cross, such as one
     # pair's source with another's id, so keep the pairs asked for.
-    wanted = set(pairs)
-    return {
-        (source, src_id): name
-        for source, src_id, name in rows
-        if (source, src_id) in wanted
-    }
+    names = {}
+    for source, src_id, name in rows:
+        if (source, src_id) in asked_by_stored:
+            names[asked_by_stored[(source, src_id)]] = name
+    return names
 
 
 def format_id(idx):
@@ -257,6 +264,15 @@ def format_id(idx):
     if idx[-2:] in ["_1", "_2", "_3", "_4", "_5"]:
         return idx[:-2]
     return idx
+
+
+def stored_source_ids(source: str, src_id: str) -> list[str]:
+    """The ids the AOI tables may hold an AOI under. They keep GADM's version
+    suffix ("BRA.14_1"), which ids from the analytics API ("BRA.14") lack."""
+    if source != "gadm":
+        return [src_id]
+    base = format_id(src_id)
+    return [base, *(f"{base}_{version}" for version in range(1, 6))]
 
 
 def _response_src_id(source: str, src_id: str) -> Union[int, str]:
@@ -374,12 +390,13 @@ async def get_geometry_data(
             SELECT name, subtype, ST_AsGeoJSON(geometry) AS geometry_json
             FROM aois
             WHERE source = :source
-              AND source_id = :src_id
+              AND source_id = ANY(:src_ids)
               AND NOT is_deprecated
         """
 
         q = await session.execute(
-            text(sql_query), {"source": source, "src_id": src_id}
+            text(sql_query),
+            {"source": source, "src_ids": stored_source_ids(source, src_id)},
         )
         result = q.first()
 
