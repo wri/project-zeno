@@ -28,7 +28,7 @@ Both parts have the same kinds of cases:
 | `relative` | A period back from today, for example "the last 3 months". |
 | `long-place` | A place name of more than four words. |
 | `canopy` | A canopy cover value, also values that the dataset does not have, for example "12%". |
-| `follow-up` | Pairs. The second prompt runs on the state after the first prompt (`follows`). The dataset, the dates and the forest type must stay, unless the prompt changes them. The script sends the `state` of the plan of the first prompt as `current` (see "Run the eval"). |
+| `follow-up` | Pairs. The second prompt runs on the state after the first prompt (`follows`). The dataset, the dates and the forest type must stay, unless the prompt changes them. The script sends the state after the steps of the first prompt as `current` (see "Run the eval"). |
 | `no-change` | Prompts that must change nothing on the map. |
 
 ## The format of a case
@@ -100,8 +100,9 @@ uv run python scripts/zap_eval.py dev --env-file .env
 uv run python scripts/zap_eval.py test --env-file .env
 ```
 
-A follow-up case sends the `state` of the plan of its first prompt as
-`current`, as the frontend does. Thus, a wrong first plan can also make the
+A follow-up case sends the state after the steps of its first prompt as
+`current`. The planner keeps no state: `next_current` in the script makes
+the state from the steps, as the frontend does. Thus, a wrong first plan can also make the
 follow-up fail. `--no-chain` sends the fixed `current` of the case instead.
 When a case runs without its first prompt (`--ids`), it sends the fixed
 `current`.
@@ -140,7 +141,7 @@ The kinds of cases:
 | `last-edit` | "move it" or "make it half width" after an addition ("remove that" must have no steps). `add_widgets` and `add_sections` put the new items on the dashboard, and `last` gives their ids. |
 | `outside` | A request that stays outside zap: remove or delete something, publish the dashboard, write a note. The plan must have no steps. |
 | `no-change` | A request that changes nothing: a greeting, a question, more than one area. |
-| `unclear` | A request that does not say what to add. If the plan adds something, it must need a confirmation. |
+| `unclear` | A request that does not say what to add. A plan that adds one of the expected items is correct. |
 | `follow-up` | A request that refers to the last addition. `current` gives the state of the last addition. |
 
 The format of a case:
@@ -166,8 +167,6 @@ The format of a case:
     destination: top       # move: a section id or "top"
     size: single           # resize: single (half width) or double
     title: Fire season     # rename, add_section: the new name
-    confirm: false         # true, false or any (the default)
-    tier: 1                # default: 2 for confirm true, 1 for false
 ```
 
 A case can also have:
@@ -176,7 +175,6 @@ A case can also have:
   add_sections: [{id: sec-new, title: Peat}]   # items of the last edit
   add_widgets: [{id: w-new, kind: chart, title: Loss, section: sec-new}]
   last: [sec-new, w-new]   # current.last_section_ids and last_widget_ids
-  choose: {target: "widget:w-new"}   # ZapRequest.choose
 ```
 
 Scoring:
@@ -188,16 +186,13 @@ Scoring:
 | `time` | `add_chart` and `add_map`: as in the map set. `add_imagery`: the target date and the window agree with the ones that the planner makes from the expected range. |
 | `template`, `cloud` | The value is one of the expected values. |
 | `target`, `destination`, `size`, `title` | The value of the edit step is one of the expected values. `time` of `change_period` is scored as for `add_chart`. |
-| `tier` | The `tier` of the plan is the expected tier. Scored only for a plan with steps. |
-| `confirm` | `needs_confirmation` agrees with `confirm`. Scored only for a plan with steps and a case with `confirm: true` or `false`. |
 
 The fields of an addition or an edit are scored only when the expected
 action is of that kind and the plan does it. A plan with steps and a wrong
 field (also a wrong action) is a wrong plan. The report gives, for the
-additions and the edits: the plans with steps, the wrong plans, the wrong plans that need no
-confirmation (these are applied immediately), and the correct plans that
-need a confirmation that the case does not need. It also gives the
-requests that must change nothing and got no steps.
+additions and the edits: the plans with steps and the wrong plans. Zap
+applies each plan at once with no confirmation, and the user can undo it.
+It also gives the requests that must change nothing and got no steps.
 
 ```bash
 uv run python scripts/zap_eval.py dashboard-dev --env-file .env
@@ -207,7 +202,8 @@ uv run python scripts/zap_eval.py dashboard-test --env-file .env
 The result files of 2026-11-12 in `results/` are from before zap became
 additive only: their `remove` cases expected a `remove` step, the
 `change_period` cases expected a confirmation, and the imagery default was
-20% cloud cover.
+20% cloud cover. From 2026-12-16, zap asks for no confirmation, so the
+cases have no `confirm` and no `tier`.
 
 The result files of 2026-11-12 in `results/` ran on jev (`typesafe/jev-1.13`),
 before the decider setting. They record `jev_model`, `jev_action` and the

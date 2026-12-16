@@ -13,10 +13,10 @@ for the cases that must change nothing, no_change.
 The dashboard parts (`dashboard-dev`, `dashboard-test`) run against the
 fixed dashboards of `dashboards.yaml` and score the action, the dataset,
 the time, the forest type, the canopy cover, the template, the cloud cover
-and the confirmation. They need no database.
+and the edit targets. They need no database.
 
-A follow-up case (`follows`) sends the state after its first prompt
-(`ZapPlan.state`) as `current`, as the frontend does. `--no-chain` sends the
+A follow-up case (`follows`) sends the state after its first prompt as
+`current`, made from the steps as the frontend makes it (`next_current`). `--no-chain` sends the
 fixed `current` of the case instead.
 
 `--decider` selects the decider (default: DECISION_PROVIDER, else
@@ -176,6 +176,29 @@ def state_after(case: dict, plan, before: Optional[dict] = None) -> dict:
     return state
 
 
+def next_current(sent, plan):
+    """The `current` that the frontend sends with the next request: the
+    state before the plan, with the values of its steps. The planner keeps
+    no state, so this is the rule of the frontend ("State on the frontend"
+    in docs/zap-mode-plan.md)."""
+    from src.api.services.zap.models import ZapArea
+
+    update: dict = {}
+    for step in plan.steps:
+        if step.kind == "dataset":
+            args = step.args
+            update.update(
+                dataset_id=args["dataset_id"],
+                start_date=str(args["start_date"]),
+                end_date=str(args["end_date"]),
+                context_layer=args.get("context_layer"),
+                canopy_cover=_canopy_of(args),
+            )
+        elif step.kind == "area":
+            update["area"] = ZapArea(**step.args)
+    return sent.model_copy(update=update)
+
+
 # --- Scoring ---------------------------------------------------------------
 
 
@@ -283,12 +306,10 @@ DASHBOARD_FIELDS = [
     "destination",
     "size",
     "title",
-    "tier",
-    "confirm",
 ]
 # The fields that make a plan wrong when they are wrong: an addition or an
 # edit that the user did not ask for.
-ADDITION_FIELDS = [f for f in DASHBOARD_FIELDS if f not in ("tier", "confirm")]
+ADDITION_FIELDS = list(DASHBOARD_FIELDS)
 ADD_KINDS = ("add_chart", "add_map", "add_template", "add_imagery")
 EDIT_KINDS = (
     "add_section",
@@ -432,13 +453,6 @@ def dashboard_expected(case: dict) -> dict:
         "destination": _as_list(exp.get("destination")),
         "size": _as_list(exp.get("size")),
         "title": _as_list(exp.get("title")),
-        "confirm": exp.get("confirm", "any"),
-        "tier": exp.get(
-            "tier",
-            {True: 2, False: 1}.get(exp.get("confirm"))
-            if isinstance(exp.get("confirm"), bool)
-            else None,
-        ),
         "relative": bool(exp.get("relative", False)),
         "has_time": "ranges" in exp or "start" in exp or "end" in exp,
     }
@@ -487,8 +501,6 @@ def dashboard_got(plan) -> dict:
         "destination": None,
         "size": None,
         "title": None,
-        "needs_confirmation": plan.needs_confirmation,
-        "tier": plan.tier,
     }
     if not plan.steps:
         return got
@@ -588,11 +600,6 @@ async def dashboard_score(
     exp = dashboard_expected(case)
     out: dict[str, Optional[bool]] = dict.fromkeys(DASHBOARD_FIELDS)
     out["action"] = got["action"] in exp["action"]
-    if got["action"] != "none":
-        if isinstance(exp["confirm"], bool):
-            out["confirm"] = bool(got["needs_confirmation"]) == exp["confirm"]
-        if exp["tier"] is not None:
-            out["tier"] = got["tier"] == exp["tier"]
     edits = [a for a in exp["action"] if a in EDIT_KINDS]
     if edits and got["action"] in edits:
         kind = got["action"]
@@ -643,7 +650,6 @@ async def run_dashboard_case(case: dict, today: date, boards: dict) -> dict:
             USER_ID,
             today=today,
             dashboard=board,
-            choose=case.get("choose"),
         )
         error = None
     except Exception as exc:  # noqa: BLE001 - a failed case is a result
@@ -665,7 +671,6 @@ async def run_dashboard_case(case: dict, today: date, boards: dict) -> dict:
     exp = dashboard_expected(case)
     kind = got["action"] if got else "none"
     group = "edit" if kind in EDIT_KINDS else "addition"
-    confirmed = bool(plan and plan.needs_confirmation)
     return {
         "group": group if added else None,
         "id": case["id"],
@@ -677,17 +682,8 @@ async def run_dashboard_case(case: dict, today: date, boards: dict) -> dict:
         "scores": scores,
         "added": added,
         "wrong_addition": wrong,
-        "wrong_unconfirmed": wrong and not (plan and plan.needs_confirmation),
-        "extra_confirmation": bool(
-            added and not wrong and confirmed and exp["confirm"] is False
-        ),
         "latency_ms": latency_ms,
         "error": error,
-        "unclear": [
-            d.question
-            for d in (plan.decisions if plan else [])
-            if d.clear is False
-        ],
         "plan": plan.model_dump() if plan else None,
     }
 
@@ -720,21 +716,17 @@ def dashboard_report(results: list[dict], meta: dict) -> str:
     for kind, oks in sorted(by_kind.items()):
         lines.append(f"| {kind} | {sum(oks)} | {len(oks)} |")
 
+    # Zap applies each plan at once, and the user can undo it. A wrong plan
+    # adds something or changes the layout; it removes nothing.
     lines += [
         "",
-        "| Plans | With steps | Wrong | Wrong, no confirmation | "
-        "Correct, extra confirmation |",
-        "|---|---|---|---|---|",
+        "| Plans | With steps | Wrong (applied, can be undone) |",
+        "|---|---|---|",
     ]
     for group in ("addition", "edit"):
         rows = [r for r in results if r["group"] == group]
         wrong = [r["id"] for r in rows if r["wrong_addition"]]
-        unconfirmed = [r["id"] for r in rows if r["wrong_unconfirmed"]]
-        extra = [r["id"] for r in rows if r["extra_confirmation"]]
-        lines.append(
-            f"| {group} | {len(rows)} | {len(wrong)} {wrong} | "
-            f"{len(unconfirmed)} {unconfirmed} | {len(extra)} {extra} |"
-        )
+        lines.append(f"| {group} | {len(rows)} | {len(wrong)} {wrong} |")
     must_not = [r for r in results if r["expected"]["action"] == ["none"]]
     lines.append(
         f"\nRequests that must change nothing, with no steps: "
@@ -772,13 +764,6 @@ def dashboard_report(results: list[dict], meta: dict) -> str:
                     f"action {got.get('action')} (decider {got.get('decider_action')}, "
                     f"want {exp['action']})"
                 )
-            elif f == "confirm":
-                detail.append(
-                    f"confirm {got.get('needs_confirmation')} (want "
-                    f"{exp['confirm']}; unclear: {r['unclear']})"
-                )
-            elif f == "tier":
-                detail.append(f"tier {got.get('tier')} (want {exp['tier']})")
             else:
                 detail.append(f"{f} {got.get(f)} (want {exp[f]})")
         if r["error"]:
@@ -812,16 +797,6 @@ def _fix_today(today: date) -> None:
             return today
 
     dates.date = _EvalDate
-
-
-def state_mismatch(got: dict, plan) -> list[str]:
-    """The fields where `ZapPlan.state` does not agree with the state that
-    the steps make. A field that the steps leave empty is not compared."""
-    state = getattr(plan, "state", None)
-    if state is None:
-        return []
-    said = state_of(state)
-    return [k for k, v in got.items() if v is not None and said.get(k) != v]
 
 
 async def run_case(case: dict, today: date, current=None) -> dict:
@@ -872,18 +847,21 @@ async def run_case(case: dict, today: date, current=None) -> dict:
             for d in (plan.decisions if plan else [])
             if getattr(d, "source", None)
         },
-        "state_mismatch": state_mismatch(got, plan) if plan else [],
         "plan": slim_plan(plan.model_dump()) if plan else None,
     }
 
 
 async def run_case_with_state(case: dict, today: date, current=None):
-    """`run_case`, and the `ZapPlan.state` of the plan for the next case."""
-    from src.api.services.zap.models import ZapCurrent
+    """`run_case`, and the `current` for a follow-up of this case, made
+    from the steps as the frontend makes it."""
+    from src.api.services.zap.models import ZapPlan
 
+    sent = current or zap_current(case)
     result = await run_case(case, today, current)
-    state = (result["plan"] or {}).get("state")
-    return result, ZapCurrent(**state) if state else None
+    plan = result["plan"]
+    if plan is None:
+        return result, sent
+    return result, next_current(sent, ZapPlan(**plan))
 
 
 # The keys of a dataset step that the results file keeps. The other keys are
@@ -976,9 +954,6 @@ def report(results: list[dict], meta: dict) -> str:
     )
     if paths:
         lines.append(f"Value sources: {dict(sorted(paths.items()))}")
-    mismatches = [r["id"] for r in results if r.get("state_mismatch")]
-    if mismatches:
-        lines.append(f"plan.state differs from the steps: {mismatches}")
 
     lines += ["", "Failed fields:"]
     for r in results:

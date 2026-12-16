@@ -17,7 +17,6 @@ from src.api.services.zap.extract import (
     TimeExtraction,
 )
 from src.api.services.zap.models import ZapArea, ZapCurrent
-from src.api.services.zap.tiers import dashboard_tier
 
 TODAY = date(2026, 11, 12)
 PARA = ZapArea(
@@ -167,9 +166,9 @@ def clairic(monkeypatch):
     return install
 
 
-async def _plan(prompt, current=PAGE, choose=None):
+async def _plan(prompt, current=PAGE):
     return await planner.plan_zap(
-        prompt, current, "owner", TODAY, dashboard=BOARD, choose=choose
+        prompt, current, "owner", TODAY, dashboard=BOARD
     )
 
 
@@ -191,8 +190,6 @@ async def test_add_section_uses_the_words_of_the_user(decider, clairic):
         "dashboard_id": BOARD.id,
         "section": {"title": "Fire season"},
     }
-    assert plan.tier == 1
-    assert plan.needs_confirmation is False
     # No target question.
     assert len(calls) == 1
 
@@ -205,18 +202,6 @@ async def test_add_section_with_no_title_adds_nothing(decider, clairic):
 
     assert plan.steps == []
     assert plan.notes == [edits.NOTE_NO_TITLE]
-
-
-async def test_add_section_with_a_title_that_is_not_clear_needs_a_confirmation(
-    decider, clairic
-):
-    decider(_first("add_section"))
-    clairic(title="Fires", title_p=0.6)
-
-    plan = await _plan("add a section Fires")
-
-    assert plan.tier == 2
-    assert plan.needs_confirmation is True
 
 
 # --- The target question -------------------------------------------------------
@@ -291,7 +276,6 @@ async def test_a_target_that_is_not_found_changes_nothing(decider, clairic):
 
     assert plan.steps == []
     assert plan.notes == [edits.NOTE_NO_TARGET]
-    assert plan.tier is None
 
 
 async def test_the_target_decision_holds_the_next_targets(decider, clairic):
@@ -305,44 +289,10 @@ async def test_the_target_decision_holds_the_next_targets(decider, clairic):
 
     plan = await _plan("make the loss chart full width")
 
-    target = next(d for d in plan.decisions if d.key == "target")
-    assert target.clear is False
-    assert target.value == "widget:w-loss"
-    assert [opt.value for opt in target.options] == [
-        "widget:w-fire",
-        "widget:w-map",
-    ]
-    assert target.options[0].label.startswith('Chart "Tree cover loss due')
-
-
-async def test_choose_replaces_the_decider_target(decider, clairic):
-    decider(
-        _first("move"),
-        _round(target=_answer("w1", 0.5, w3=0.4), destination="top"),
-    )
-
-    plan = await _plan(
-        "move the loss chart to the top",
-        choose={"target": "widget:w-fire"},
-    )
-
-    assert plan.steps[0].args["widget_id"] == "w-fire"
-    target = next(d for d in plan.decisions if d.key == "target")
-    assert target.source == "user"
-    assert target.clear is True
-    assert plan.tier == 1
-
-
-async def test_choose_with_an_unknown_value_keeps_the_decider_answer(
-    decider, clairic
-):
-    decider(_first("move"), _round(target="w1", destination="top"))
-
-    plan = await _plan(
-        "move the loss chart to the top", choose={"target": "widget:nope"}
-    )
-
+    # A target that is not clear is applied: the user can undo it.
     assert plan.steps[0].args["widget_id"] == "w-loss"
+    target = next(d for d in plan.decisions if d.question == "Target")
+    assert target.probability == 0.5
 
 
 # --- move ---------------------------------------------------------------------
@@ -361,9 +311,8 @@ async def test_move_to_a_section(decider, clairic):
         "widget_label": 'Map "Tree cover loss" at the top level',
         "destination_label": 'section "Fires"',
         "patch": {"section_id": "sec-fires"},
+        "undo_patch": {"section_id": None, "position": 0},
     }
-    assert plan.tier == 1
-    assert plan.state.last_widget_ids == ["w-map"]
 
 
 async def test_move_to_the_top_level_sends_a_null_section(decider, clairic):
@@ -395,18 +344,6 @@ async def test_move_to_a_place_that_is_not_there_changes_nothing(
     assert plan.notes == [edits.NOTE_NO_DESTINATION]
 
 
-async def test_an_unclear_destination_needs_a_confirmation(decider, clairic):
-    decider(
-        _first("move"),
-        _round(target="w1", destination=_answer("s2", 0.55, top=0.4)),
-    )
-
-    plan = await _plan("move the loss chart down")
-
-    assert plan.tier == 2
-    assert plan.needs_confirmation is True
-
-
 # --- resize -------------------------------------------------------------------
 
 
@@ -426,7 +363,6 @@ async def test_resize_sends_the_full_config(decider, clairic):
         }
     }
     assert plan.steps[0].detail == "full width (was half width)"
-    assert plan.tier == 1
 
 
 async def test_resize_to_the_same_width_changes_nothing(decider, clairic):
@@ -457,9 +393,8 @@ async def test_rename_a_section(decider, clairic):
         "old_title": "Fires",
         "title": "Fire season",
         "patch": {"title": "Fire season"},
+        "undo_patch": {"title": "Fires"},
     }
-    assert plan.tier == 1
-    assert plan.state.last_section_ids == ["sec-fires"]
 
 
 async def test_rename_the_dashboard(decider, clairic):
@@ -533,11 +468,6 @@ async def test_change_period_of_a_chart_adds_a_new_widget(decider, clairic):
         "section_id": "sec-overview",
     }
     assert "the old one stays" in step.detail
-    # Nothing is lost, so clear decisions need no confirmation.
-    assert plan.tier == 1
-    assert plan.needs_confirmation is False
-    assert plan.state.dataset_id == 4
-    assert plan.state.start_date == "2015-01-01"
 
 
 async def test_change_period_of_a_map_gives_a_new_layer(decider, clairic):
@@ -608,22 +538,6 @@ async def test_an_edit_is_not_blocked_by_the_scope(decider, clairic):
     plan = await _plan("rename the fires section to Pará and Amazonas")
 
     assert [s.kind for s in plan.steps] == ["rename"]
-
-
-# --- Tiers ---------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("clear", "tier"),
-    [
-        ([True, True], 1),
-        ([True, False], 2),
-        ([True, None], 1),
-        ([], 1),
-    ],
-)
-def test_dashboard_tier(clear, tier):
-    assert dashboard_tier(clear) == tier
 
 
 def test_board_from_texts_gets_items():

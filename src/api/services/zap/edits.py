@@ -47,7 +47,6 @@ from src.api.services.zap.models import (
     ZapChangePeriodArgs,
     ZapCurrent,
     ZapDecision,
-    ZapDecisionOption,
     ZapMoveArgs,
     ZapPlacedWidgetBody,
     ZapPlan,
@@ -59,13 +58,7 @@ from src.api.services.zap.planner import (
     CATALOG,
     QUESTION_LABELS,
     _dataset_args,
-    _option_label,
-)
-from src.api.services.zap.tiers import (
-    TOP_OPTIONS,
-    clairic_clear,
-    dashboard_tier,
-    decider_clear,
+    _decision,
 )
 
 LAST_EDIT = "The last edit: "
@@ -105,7 +98,6 @@ Ask = Callable[[str, dict[str, Question]], Awaitable[dict[str, Answer]]]
 @dataclass
 class Target:
     key: str  # the decider option key, e.g. "w1"
-    value: str  # the option id, e.g. "widget:<id>", "section:<id>"
     label: str  # the readable label, with no last-edit mark
     widget: Optional[BoardWidget] = None
     section: Optional[BoardSection] = None
@@ -130,7 +122,6 @@ def targets(
             found.append(
                 Target(
                     key=f"w{i + 1}",
-                    value=f"widget:{w.id}",
                     label=widget_label(board, w),
                     widget=w,
                     last=w.id in last_widgets,
@@ -140,7 +131,6 @@ def targets(
         found.append(
             Target(
                 key="dashboard",
-                value="dashboard",
                 label=f'The dashboard name "{board.name}"',
             )
         )
@@ -149,7 +139,6 @@ def targets(
             found.append(
                 Target(
                     key=f"s{i + 1}",
-                    value=f"section:{s.id}",
                     label=section_label(board, s),
                     section=s,
                     last=s.id in last_sections,
@@ -159,96 +148,12 @@ def targets(
     return sorted(found, key=lambda t: not t.last)
 
 
-def apply_choose(
-    answers: dict[str, Answer],
-    questions: dict[str, Question],
-    choose: Optional[dict[str, str]],
-    values: Optional[dict[str, dict[str, str]]] = None,
-) -> set[str]:
-    """Replace the decider answers with the options that the user selected.
-    `values` maps the option keys of a question to their ids. Return the
-    names of the questions that the user answered."""
-    chosen: set[str] = set()
-    for name, value in (choose or {}).items():
-        if name not in questions:
-            continue
-        by_value = {v: k for k, v in (values or {}).get(name, {}).items()}
-        key = by_value.get(value, value)
-        if key not in questions[name].options:
-            continue
-        answers[name] = Answer(
-            choice=key, probability=1.0, probabilities={key: 1.0}
-        )
-        chosen.add(name)
-    return chosen
+def _no_steps(decisions: list[ZapDecision], notes: list[str]) -> ZapPlan:
+    return ZapPlan(steps=[], decisions=decisions, notes=notes)
 
 
-def decision(
-    name: str,
-    question: Question,
-    answer: Answer,
-    values: Optional[dict[str, str]] = None,
-    chosen: bool = False,
-) -> ZapDecision:
-    """A decider decision with its key and option ids, so that the frontend
-    can send a selected option back in `choose`. The other options are the
-    next options, best first, with no "none" option."""
-    values = values or {}
-    ranked = sorted(
-        (
-            (option, p)
-            for option, p in answer.probabilities.items()
-            if option != answer.choice
-            and option in question.options
-            and option not in (o.KEEP, o.NONE)
-            and p > 0
-        ),
-        key=lambda item: -item[1],
-    )
-    return ZapDecision(
-        question=QUESTION_LABELS[name],
-        label=_option_label(name, question, answer.choice),
-        probability=round(answer.probability, 3),
-        source="user" if chosen else "decider",
-        options=[
-            ZapDecisionOption(
-                label=_option_label(name, question, option),
-                probability=round(p, 3),
-                value=values.get(option, option),
-            )
-            for option, p in ranked[:TOP_OPTIONS]
-        ],
-        clear=True
-        if chosen
-        else decider_clear(answer.choice, answer.probabilities),
-        key=name,
-        value=values.get(answer.choice, answer.choice),
-    )
-
-
-def _no_steps(
-    current: ZapCurrent, decisions: list[ZapDecision], notes: list[str]
-) -> ZapPlan:
-    return ZapPlan(steps=[], decisions=decisions, notes=notes, state=current)
-
-
-def _plan(
-    step: ZapStep,
-    action: str,
-    used: list[ZapDecision],
-    decisions: list[ZapDecision],
-    notes: list[str],
-    state: ZapCurrent,
-) -> ZapPlan:
-    tier = dashboard_tier(d.clear for d in used)
-    return ZapPlan(
-        steps=[step],
-        decisions=decisions,
-        notes=notes,
-        state=state,
-        tier=tier,
-        needs_confirmation=tier >= 2,
-    )
+def _plan(step: ZapStep, decisions: list[ZapDecision]) -> ZapPlan:
+    return ZapPlan(steps=[step], decisions=decisions)
 
 
 def _title_decision(numbers: Optional[NumberExtraction]) -> ZapDecision:
@@ -259,7 +164,6 @@ def _title_decision(numbers: Optional[NumberExtraction]) -> ZapDecision:
         label=f'"{title}"' if title else "No new name in the request",
         probability=round(probability if title else 1 - probability, 3),
         source="clairic",
-        clear=clairic_clear(probability) if title else False,
     )
 
 
@@ -281,27 +185,14 @@ async def plan_edit(
     numbers: Optional[NumberExtraction],
     requested: Optional[Range],
     decisions: list[ZapDecision],
-    used: list[ZapDecision],
-    choose: Optional[dict[str, str]],
     today: date,
 ) -> ZapPlan:
-    """The plan of one edit. `decisions` and `used` already hold the
-    action decision (and the time decision for `change_period`)."""
-    # The state after an edit: the frontend sets the ids of the new items.
-    after = current.model_copy(
-        update={
-            "area": area,
-            "last_widget_ids": None,
-            "last_section_ids": None,
-        }
-    )
-
+    """The plan of one edit. `decisions` already holds the action decision
+    (and the time decision for `change_period`)."""
     if action == "add_section":
-        title = _title_decision(numbers)
-        decisions.append(title)
-        used.append(title)
+        decisions.append(_title_decision(numbers))
         if not numbers or not numbers.title:
-            return _no_steps(current, decisions, [NOTE_NO_TITLE])
+            return _no_steps(decisions, [NOTE_NO_TITLE])
         step = ZapStep(
             kind="add_section",
             title=f'Add section: "{numbers.title}"',
@@ -310,21 +201,18 @@ async def plan_edit(
                 dashboard_id=board.id, section={"title": numbers.title}
             ).model_dump(),
         )
-        return _plan(step, action, used, decisions, [], after)
+        return _plan(step, decisions)
 
     # Checks that need no decider call.
     if action == "rename":
-        title = _title_decision(numbers)
-        decisions.append(title)
-        used.append(title)
+        decisions.append(_title_decision(numbers))
         if not numbers or not numbers.title:
-            return _no_steps(current, decisions, [NOTE_NO_TITLE])
+            return _no_steps(decisions, [NOTE_NO_TITLE])
     if action == "change_period" and requested is None:
-        return _no_steps(current, decisions, [NOTE_NO_PERIOD])
+        return _no_steps(decisions, [NOTE_NO_PERIOD])
     found = targets(board, action, current)
     if not found:
         return _no_steps(
-            current,
             decisions,
             [
                 NOTE_NO_ANALYSIS
@@ -334,7 +222,7 @@ async def plan_edit(
         )
     if action == "move" and not board.section_items:
         if all(t.widget and t.widget.section_id is None for t in found):
-            return _no_steps(current, decisions, [NOTE_NO_SECTIONS])
+            return _no_steps(decisions, [NOTE_NO_SECTIONS])
 
     # Decider call 2: the target, and the other choices of the action.
     by_key = {t.key: t for t in found}
@@ -343,9 +231,6 @@ async def plan_edit(
             o.TARGET_INSTRUCTIONS[action] + o.TARGET_RULES,
             {**{t.key: t.option for t in found}, o.NONE: o.TARGET_NONE},
         )
-    }
-    values: dict[str, dict[str, str]] = {
-        "target": {t.key: t.value for t in found}
     }
     if action == "move":
         second["destination"] = Question(
@@ -359,74 +244,35 @@ async def plan_edit(
                 o.NONE: "A place that is not on the dashboard",
             },
         )
-        values["destination"] = {
-            f"s{i + 1}": f"section:{s.id}"
-            for i, s in enumerate(board.section_items)
-        }
     if action == "resize":
         second["size"] = Question(o.SIZE_INSTRUCTIONS, dict(o.SIZES))
     answers = await ask(state_text, second)
     answers = {k: v for k, v in answers.items() if k in second}
-    chosen = apply_choose(answers, second, choose, values)
+    for name, answer in answers.items():
+        decisions.append(_decision(name, second[name], answer))
 
     target_answer = answers.get("target")
-    if target_answer is None:
-        return _no_steps(current, decisions, [NOTE_NO_TARGET])
-    target_decision = decision(
-        "target",
-        second["target"],
-        target_answer,
-        values["target"],
-        "target" in chosen,
-    )
-    decisions.append(target_decision)
-    used.append(target_decision)
-    target = by_key.get(target_answer.choice)
+    target = by_key.get(target_answer.choice) if target_answer else None
     if target is None:
-        return _no_steps(current, decisions, [NOTE_NO_TARGET])
-
-    def extra(name: str) -> Optional[Answer]:
-        answer = answers.get(name)
-        if answer is not None:
-            d = decision(
-                name, second[name], answer, values.get(name), name in chosen
-            )
-            decisions.append(d)
-            used.append(d)
-        return answer
-
+        return _no_steps(decisions, [NOTE_NO_TARGET])
     if action == "move":
         assert target.widget is not None
-        return _move(
-            board,
-            target,
-            extra("destination"),
-            current,
-            after,
-            decisions,
-            used,
-        )
+        return _move(board, target, answers.get("destination"), decisions)
     if action == "resize":
         assert target.widget is not None
-        return _resize(
-            board, target, extra("size"), current, after, decisions, used
-        )
+        return _resize(board, target, answers.get("size"), decisions)
     if action == "rename":
         assert numbers is not None and numbers.title
-        return _rename(
-            board, target, numbers.title, current, after, decisions, used
-        )
+        return _rename(board, target, numbers.title, decisions)
     # change_period
     assert target.widget is not None and requested is not None
-    return await _change_period(
-        board, area, target, requested, current, after, decisions, used
-    )
+    return await _change_period(board, area, target, requested, decisions)
 
 
-def _move(board, target, answer, current, after, decisions, used) -> ZapPlan:
+def _move(board, target, answer, decisions) -> ZapPlan:
     widget: BoardWidget = target.widget
     if answer is None or answer.choice == o.NONE:
-        return _no_steps(current, decisions, [NOTE_NO_DESTINATION])
+        return _no_steps(decisions, [NOTE_NO_DESTINATION])
     if answer.choice == "top":
         section = None
     else:
@@ -435,7 +281,6 @@ def _move(board, target, answer, current, after, decisions, used) -> ZapPlan:
     where = f'section "{section.title}"' if section else "the top level"
     if widget.section_id == section_id:
         return _no_steps(
-            current,
             decisions,
             [f'{widget.kind} "{widget.title}" is already in {where}.'],
         )
@@ -449,20 +294,22 @@ def _move(board, target, answer, current, after, decisions, used) -> ZapPlan:
             widget_label=target.label,
             destination_label=where,
             patch={"section_id": section_id},
+            undo_patch={
+                "section_id": widget.section_id,
+                "position": widget.position,
+            },
         ).model_dump(),
     )
-    state = after.model_copy(update={"last_widget_ids": [widget.id]})
-    return _plan(step, "move", used, decisions, [], state)
+    return _plan(step, decisions)
 
 
-def _resize(board, target, answer, current, after, decisions, used) -> ZapPlan:
+def _resize(board, target, answer, decisions) -> ZapPlan:
     widget: BoardWidget = target.widget
     if answer is None or answer.choice not in SIZE_LABELS:
-        return _no_steps(current, decisions, [NOTE_NO_TARGET])
+        return _no_steps(decisions, [NOTE_NO_TARGET])
     size = answer.choice
     if widget.size == size:
         return _no_steps(
-            current,
             decisions,
             [
                 f'{widget.kind} "{widget.title}" is already '
@@ -479,26 +326,26 @@ def _resize(board, target, answer, current, after, decisions, used) -> ZapPlan:
             widget_label=target.label,
             size=size,
             patch={"config": {**widget.config, "size": size}},
+            undo_patch={"config": dict(widget.config)},
         ).model_dump(),
     )
-    state = after.model_copy(update={"last_widget_ids": [widget.id]})
-    return _plan(step, "resize", used, decisions, [], state)
+    return _plan(step, decisions)
 
 
-def _rename(board, target, title, current, after, decisions, used) -> ZapPlan:
+def _rename(board, target, title, decisions) -> ZapPlan:
     target_type: Literal["dashboard", "section"]
     section_id: Optional[str]
     if target.section is None:
         old, target_type, section_id = board.name, "dashboard", None
-        patch = {"name": title}
+        field = "name"
     else:
         old, target_type = target.section.title, "section"
         section_id = target.section.id
-        patch = {"title": title}
+        field = "title"
     noun = target_type
     if old == title:
         return _no_steps(
-            current, decisions, [f'The {noun} is already named "{title}".']
+            decisions, [f'The {noun} is already named "{title}".']
         )
     step = ZapStep(
         kind="rename",
@@ -510,13 +357,11 @@ def _rename(board, target, title, current, after, decisions, used) -> ZapPlan:
             section_id=section_id,
             old_title=old,
             title=title,
-            patch=patch,
+            patch={field: title},
+            undo_patch={field: old},
         ).model_dump(),
     )
-    state = after.model_copy(
-        update={"last_section_ids": [section_id] if section_id else None}
-    )
-    return _plan(step, "rename", used, decisions, [], state)
+    return _plan(step, decisions)
 
 
 # The config keys of a widget that a new period keeps. The others refer to
@@ -524,14 +369,12 @@ def _rename(board, target, title, current, after, decisions, used) -> ZapPlan:
 KEPT_CONFIG = ("size", "default_view", "viewport")
 
 
-async def _change_period(
-    board, area, target, requested, current, after, decisions, used
-) -> ZapPlan:
+async def _change_period(board, area, target, requested, decisions) -> ZapPlan:
     widget: BoardWidget = target.widget
     analysis = widget.analysis or {}
     dataset_id = analysis.get("dataset_id")
     if not isinstance(dataset_id, int) or dataset_id not in CATALOG:
-        return _no_steps(current, decisions, [NOTE_NO_ANALYSIS])
+        return _no_steps(decisions, [NOTE_NO_ANALYSIS])
     context_layer = analysis.get("context_layer")
     canopy_cover = analysis.get("canopy_cover")
     result = await _dataset_args(
@@ -541,7 +384,6 @@ async def _change_period(
     old = (analysis.get("start_date"), analysis.get("end_date"))
     if dates == old:
         return _no_steps(
-            current,
             decisions,
             [
                 f'{widget.kind} "{widget.title}" already shows '
@@ -571,7 +413,7 @@ async def _change_period(
     else:
         snapshot = dataset_config({"dataset": result.model_dump()})
         if snapshot is None:
-            return _no_steps(current, decisions, [NOTE_NO_ANALYSIS])
+            return _no_steps(decisions, [NOTE_NO_ANALYSIS])
         config = {**widget_config("dataset", snapshot, None), **kept}
         widget_type = "map"
     step = ZapStep(
@@ -598,13 +440,4 @@ async def _change_period(
             ),
         ).model_dump(),
     )
-    state = after.model_copy(
-        update={
-            "dataset_id": dataset_id,
-            "start_date": dates[0],
-            "end_date": dates[1],
-            "context_layer": result.context_layer,
-            "canopy_cover": canopy_cover,
-        }
-    )
-    return _plan(step, "change_period", used, decisions, [], state)
+    return _plan(step, decisions)

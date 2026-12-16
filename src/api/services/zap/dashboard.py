@@ -1,9 +1,8 @@
 """Turn one request on a dashboard page into a plan of additions or edits,
 with no agent.
 
-Phase 4 of docs/zap-mode-plan.md (tier 1 additions) and phase 5 (layout
-edits and tier 2 edits, in `edits.py`). The planner
-changes nothing on the server: it returns steps, and the frontend runs each
+Phase 4 of docs/zap-mode-plan.md (additions) and phase 5 (layout edits, in
+`edits.py`). The planner changes nothing on the server: it returns steps, and the frontend runs each
 step through a dashboard endpoint that exists. The step contract is in the
 plan document ("Dashboard step contract") and in `models.py`.
 
@@ -22,9 +21,9 @@ dataset (and the canopy cover, when call A failed).
 An edit (`add_section`, `move`, `resize`, `rename`, `change_period`) goes
 to `edits.plan_edit`, which asks decider call 2 for the target. Zap only
 adds and changes the layout: an action that zap does not have (remove,
-delete, publish, a note) gives no steps and a note, and so does a request for more than one area. Each decision has
-a `clear` flag (`tiers.py`). A plan with a decision that is not clear is
-tier 2 and needs a confirmation.
+delete, publish, a note) gives no steps and a note, and so does a request
+for more than one area. The frontend runs the steps at once, with no
+confirmation, and can undo them.
 """
 
 import asyncio
@@ -43,8 +42,7 @@ from src.api.services.zap.board import (  # noqa: F401 - re-exported
     widget_label,
 )
 from src.api.services.zap.decider import Answer, Question, build_state, decide
-from src.api.services.zap.edits import apply_choose, plan_edit
-from src.api.services.zap.edits import decision as edit_decision
+from src.api.services.zap.edits import plan_edit
 from src.api.services.zap.extract import (
     NumberExtraction,
     Range,
@@ -78,7 +76,6 @@ from src.api.services.zap.planner import (
     _range_label,
     _value_decision,
 )
-from src.api.services.zap.tiers import dashboard_tier
 from src.shared.imagery_recipe import ImageryRecipe, encode_recipe
 from src.shared.logging_config import get_logger
 
@@ -151,10 +148,14 @@ def _state_lines(
     return lines
 
 
-def _no_steps(
-    current: ZapCurrent, decisions: list[ZapDecision], notes: list[str]
+def _no_steps(decisions: list[ZapDecision], notes: list[str]) -> ZapPlan:
+    return ZapPlan(steps=[], decisions=decisions, notes=notes)
+
+
+def _plan(
+    step: ZapStep, decisions: list[ZapDecision], notes: list[str]
 ) -> ZapPlan:
-    return ZapPlan(steps=[], decisions=decisions, notes=notes, state=current)
+    return ZapPlan(steps=[step], decisions=decisions, notes=notes)
 
 
 def _time(
@@ -250,15 +251,14 @@ async def plan_dashboard(
     user_id: str,
     today: date,
     dashboard: Optional[ZapDashboard] = None,
-    choose: Optional[dict[str, str]] = None,
 ) -> ZapPlan:
     if dashboard is None:
         dashboard = await load_dashboard(current.dashboard_id, user_id)
     if dashboard is None:
-        return _no_steps(current, [], [NOTE_NOT_EDITABLE])
+        return _no_steps([], [NOTE_NOT_EDITABLE])
     area = dashboard.area
     if area is None or not area.subtype:
-        return _no_steps(current, [], [NOTE_NO_AREA])
+        return _no_steps([], [NOTE_NO_AREA])
     current = current.model_copy(
         update={"page": "dashboard", "dashboard_id": dashboard.id}
     )
@@ -306,20 +306,10 @@ async def plan_dashboard(
         logger.warning("zap_clairic_time_failed", error=str(time_x))
 
     decisions: list[ZapDecision] = []
-    chosen = apply_choose(answers, first, choose)
     action_answer = answers.get("action")
     action = action_answer.choice if action_answer else o.NONE
     if action_answer:
-        decisions.append(
-            edit_decision(
-                "action",
-                first["action"],
-                action_answer,
-                chosen="action" in chosen,
-            )
-        )
-    # The decisions that the plan depends on, for the tier.
-    used: list[ZapDecision] = list(decisions)
+        decisions.append(_decision("action", first["action"], action_answer))
 
     requested: Optional[Range] = None
     if action in o.EDIT_ACTIONS:
@@ -327,7 +317,6 @@ async def plan_dashboard(
             requested, time_decision = _time(time_x, answers, first, today)
             if time_decision:
                 decisions.append(time_decision)
-                used.append(time_decision)
         return await plan_edit(
             action,
             dashboard,
@@ -338,42 +327,34 @@ async def plan_dashboard(
             numbers_x if isinstance(numbers_x, NumberExtraction) else None,
             requested,
             decisions,
-            used,
-            choose,
             today,
         )
     if action not in o.ADD_ACTIONS:
         return _no_steps(
-            current, decisions, [NOTE_EDIT if action == "edit" else NOTE_NONE]
+            decisions, [NOTE_EDIT if action == "edit" else NOTE_NONE]
         )
     scope = answers["scope"].choice if "scope" in answers else "single"
     if scope != "single":
         decisions.append(_decision("scope", first["scope"], answers["scope"]))
-        return _no_steps(current, decisions, [NOTE_SCOPE])
+        return _no_steps(decisions, [NOTE_SCOPE])
 
     # The time: Clairic (or a calendar rule), else the decider period.
     if action != "add_template":
         requested, time_decision = _time(time_x, answers, first, today)
         if time_decision:
             decisions.append(time_decision)
-            used.append(time_decision)
 
     notes: list[str] = []
     if action == "add_template":
-        return _template_plan(
-            dashboard, current, first, answers, decisions, used
-        )
+        return _template_plan(dashboard, first, answers, decisions)
     if action == "add_imagery":
         return _imagery_plan(
             dashboard,
             area,
-            current,
             requested,
             numbers_x if isinstance(numbers_x, NumberExtraction) else None,
             decisions,
-            used,
             notes,
-            user_id,
             today,
         )
 
@@ -385,16 +366,14 @@ async def plan_dashboard(
         else None
     )
     if dataset_answer:
-        dataset_decision = _decision(
-            "dataset", first["dataset"], dataset_answer
+        decisions.append(
+            _decision("dataset", first["dataset"], dataset_answer)
         )
-        decisions.append(dataset_decision)
-        used.append(dataset_decision)
     dataset_id = new_dataset or (
         current.dataset_id if current.dataset_id in o.DATASET_CARDS else None
     )
     if dataset_id is None:
-        return _no_steps(current, decisions, [NOTE_NO_DATASET])
+        return _no_steps(decisions, [NOTE_NO_DATASET])
     ds = CATALOG[dataset_id]
 
     second: dict[str, Question] = {}
@@ -437,9 +416,7 @@ async def plan_dashboard(
         later = await decide(state, second)
         later = {k: v for k, v in later.items() if k in second}
     for name, answer in later.items():
-        decision = _decision(name, second[name], answer)
-        decisions.append(decision)
-        used.append(decision)
+        decisions.append(_decision(name, second[name], answer))
 
     context_layer: Optional[str] = None
     if "context" in later:
@@ -462,14 +439,14 @@ async def plan_dashboard(
             canopy_cover, note = snap_canopy(numbers_x.canopy, canopy_values)
             if note:
                 notes.append(note)
-            decision = _value_decision(
-                "canopy",
-                f"At least {canopy_cover}% canopy cover",
-                numbers_x.canopy_probability,
-                "clairic",
+            decisions.append(
+                _value_decision(
+                    "canopy",
+                    f"At least {canopy_cover}% canopy cover",
+                    numbers_x.canopy_probability,
+                    "clairic",
+                )
             )
-            decisions.append(decision)
-            used.append(decision)
     elif "canopy" in later and later["canopy"].choice.isdigit():
         canopy_cover = int(later["canopy"].choice)
 
@@ -524,9 +501,7 @@ async def plan_dashboard(
         snapshot = dataset_config({"dataset": result.model_dump()})
         if snapshot is None:
             return _no_steps(
-                current,
-                decisions,
-                [f"{result.dataset_name} has no map layer to add."],
+                decisions, [f"{result.dataset_name} has no map layer to add."]
             )
         step = ZapStep(
             kind="add_map",
@@ -542,107 +517,64 @@ async def plan_dashboard(
             ).model_dump(),
         )
 
-    tier = dashboard_tier(d.clear for d in used)
-    after = current.model_copy(
-        update={
-            "area": area,
-            "dataset_id": dataset_id,
-            "start_date": dates[0],
-            "end_date": dates[1],
-            "context_layer": result.context_layer,
-            "canopy_cover": canopy_cover,
-        }
-    )
-    return ZapPlan(
-        steps=[step],
-        decisions=decisions,
-        notes=notes,
-        state=after,
-        tier=tier,
-        needs_confirmation=tier >= 2,
-    )
+    return _plan(step, decisions, notes)
 
 
 def _template_plan(
     dashboard: ZapDashboard,
-    current: ZapCurrent,
     first: dict[str, Question],
     answers: dict[str, Answer],
     decisions: list[ZapDecision],
-    used: list[ZapDecision],
 ) -> ZapPlan:
     answer = answers.get("template")
     if answer:
-        decision = _decision("template", first["template"], answer)
-        decisions.append(decision)
-        used.append(decision)
+        decisions.append(_decision("template", first["template"], answer))
     if answer is None or answer.choice not in o.TEMPLATE_CARDS:
-        return _no_steps(current, decisions, [NOTE_NO_TEMPLATE])
+        return _no_steps(decisions, [NOTE_NO_TEMPLATE])
     card = o.TEMPLATE_CARDS[answer.choice]
     title, _, detail = card.partition(": ")
-    tier = dashboard_tier(d.clear for d in used)
-    return ZapPlan(
-        steps=[
-            ZapStep(
-                kind="add_template",
-                title=f"Add section: {title}",
-                detail=detail,
-                args=ZapAddTemplateArgs(
-                    dashboard_id=dashboard.id, template=answer.choice
-                ).model_dump(),
-            )
-        ],
-        decisions=decisions,
-        notes=[],
-        state=current.model_copy(update={"area": dashboard.area}),
-        tier=tier,
-        needs_confirmation=tier >= 2,
+    step = ZapStep(
+        kind="add_template",
+        title=f"Add section: {title}",
+        detail=detail,
+        args=ZapAddTemplateArgs(
+            dashboard_id=dashboard.id, template=answer.choice
+        ).model_dump(),
     )
+    return _plan(step, decisions, [])
 
 
 def _imagery_plan(
     dashboard: ZapDashboard,
     area: ZapArea,
-    current: ZapCurrent,
     requested: Optional[Range],
     numbers: Optional[NumberExtraction],
     decisions: list[ZapDecision],
-    used: list[ZapDecision],
     notes: list[str],
-    user_id: str,
     today: date,
 ) -> ZapPlan:
     target, window = _imagery_window(requested, today)
     if target + timedelta(days=window) < SENTINEL2_START:
-        return _no_steps(current, decisions, [NOTE_OLD_IMAGERY])
+        return _no_steps(decisions, [NOTE_OLD_IMAGERY])
     cloud = IMAGERY_DEFAULT_CLOUD
     if numbers is not None and numbers.cloud is not None:
         cloud = max(1, min(round(numbers.cloud), 100))
-        decision = _value_decision(
-            "cloud",
-            f"At most {cloud}% cloud cover",
-            numbers.cloud_probability,
-            "clairic",
-        )
-        decisions.append(decision)
-        used.append(decision)
-    args = imagery_args(dashboard, area, target, window, cloud)
-    tier = dashboard_tier(d.clear for d in used)
-    return ZapPlan(
-        steps=[
-            ZapStep(
-                kind="add_imagery",
-                title="Add imagery: Sentinel-2",
-                detail=(
-                    f"around {target} · ±{window} days · ≤{cloud}% clouds"
-                    f" · {area.name}"
-                ),
-                args=args.model_dump(),
+        decisions.append(
+            _value_decision(
+                "cloud",
+                f"At most {cloud}% cloud cover",
+                numbers.cloud_probability,
+                "clairic",
             )
-        ],
-        decisions=decisions,
-        notes=notes,
-        state=current.model_copy(update={"area": area}),
-        tier=tier,
-        needs_confirmation=tier >= 2,
+        )
+    args = imagery_args(dashboard, area, target, window, cloud)
+    step = ZapStep(
+        kind="add_imagery",
+        title="Add imagery: Sentinel-2",
+        detail=(
+            f"around {target} · ±{window} days · ≤{cloud}% clouds"
+            f" · {area.name}"
+        ),
+        args=args.model_dump(),
     )
+    return _plan(step, decisions, notes)

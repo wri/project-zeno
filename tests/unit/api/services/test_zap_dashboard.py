@@ -17,7 +17,6 @@ from src.api.services.zap.extract import (
     TimeExtraction,
 )
 from src.api.services.zap.models import ZapArea, ZapCurrent
-from src.api.services.zap.tiers import clairic_clear, decider_clear
 from src.shared.imagery_recipe import ImageryRecipe, decode_recipe
 
 TODAY = date(2026, 11, 12)
@@ -147,10 +146,6 @@ async def test_add_chart_gives_the_analyze_body(decider, clairic):
         "insight_id": None,
         "config": {"default_view": "chart"},
     }
-    assert plan.tier == 1
-    assert plan.needs_confirmation is False
-    assert plan.state.page == "dashboard"
-    assert plan.state.dataset_id == 4
     # No place question on a dashboard; the decider state is the dashboard.
     state, first = calls[0]
     assert "place" not in first
@@ -187,7 +182,6 @@ async def test_add_template_gives_the_template_name(decider, clairic):
         "template": "forest-loss-drivers",
         "args": {},
     }
-    assert plan.tier == 1
 
 
 async def test_add_template_with_no_fit_adds_nothing(decider, clairic):
@@ -261,7 +255,6 @@ async def test_an_action_of_a_later_phase_adds_nothing(
 
     assert plan.steps == []
     assert plan.notes == [note]
-    assert plan.tier is None
     # No second decider call.
     assert len(calls) == 1
 
@@ -284,7 +277,9 @@ async def test_no_dataset_named_adds_nothing(decider, clairic):
     assert plan.notes == [zd.NOTE_NO_DATASET]
 
 
-async def test_an_unclear_action_needs_a_confirmation(decider, clairic):
+async def test_an_unclear_action_is_applied_with_no_confirmation(
+    decider, clairic
+):
     decider(
         _round(
             action=_answer("add_chart", 0.5, add_map=0.4, none=0.1),
@@ -298,21 +293,10 @@ async def test_an_unclear_action_needs_a_confirmation(decider, clairic):
 
     plan = await _plan("show tree cover loss")
 
-    assert plan.tier == 2
-    assert plan.needs_confirmation is True
+    assert [s.kind for s in plan.steps] == ["add_chart"]
     action = plan.decisions[0]
     assert action.question == "Action"
-    assert action.clear is False
-    assert [opt.label for opt in action.options] == [o.ACTIONS["add_map"]]
-
-
-async def test_an_unclear_time_needs_a_confirmation(decider, clairic):
-    decider(_first(), _round(context=o.NONE))
-    clairic(time=("2020-01-01", "2020-12-31"), time_p=0.6)
-
-    plan = await _plan("add a loss chart for maybe 2020")
-
-    assert plan.needs_confirmation is True
+    assert action.probability == 0.5
 
 
 async def test_numbers_call_fails_decider_gives_the_canopy(decider, clairic):
@@ -410,29 +394,6 @@ async def test_a_dashboard_with_no_area_adds_nothing(decider, clairic):
 
 def test_template_cards_agree_with_the_registry():
     assert set(o.TEMPLATE_CARDS) == {t.name for t in TEMPLATES}
-
-
-@pytest.mark.parametrize(
-    ("probabilities", "clear"),
-    [
-        ({"a": 0.9, "b": 0.1}, True),
-        ({"a": 0.7, "b": 0.4}, True),
-        ({"a": 0.69, "b": 0.0}, False),
-        ({"a": 0.59, "b": 0.0}, False),
-        ({"a": 0.7, "b": 0.5}, False),
-        ({}, False),
-    ],
-)
-def test_decider_clear(probabilities, clear):
-    assert decider_clear("a", probabilities) is clear
-
-
-@pytest.mark.parametrize(
-    ("probability", "clear"),
-    [(0.95, True), (0.81, True), (0.5, False), (0.79, False), (0.1, True)],
-)
-def test_clairic_clear(probability, clear):
-    assert clairic_clear(probability) is clear
 
 
 def test_imagery_window_of_a_range():

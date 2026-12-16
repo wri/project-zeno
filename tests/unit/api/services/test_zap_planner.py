@@ -198,6 +198,33 @@ def clairic(monkeypatch, decider):
     return install
 
 
+def _after(plan, current):
+    """The state that the frontend keeps after it runs the steps: a
+    dataset step sets the dataset fields, an area step sets the area."""
+    update = {}
+    for step in plan.steps:
+        if step.kind == "dataset":
+            params = step.args.get("parameters") or []
+            canopy = next(
+                (
+                    int(p["values"][0])
+                    for p in params
+                    if p.get("name") == "canopy_cover" and p.get("values")
+                ),
+                None,
+            )
+            update.update(
+                dataset_id=step.args["dataset_id"],
+                start_date=str(step.args["start_date"]),
+                end_date=str(step.args["end_date"]),
+                context_layer=step.args.get("context_layer"),
+                canopy_cover=canopy,
+            )
+        elif step.kind == "area":
+            update["area"] = ZapArea(**step.args)
+    return current.model_copy(update=update)
+
+
 def _sources(plan):
     return {d.question: d.source for d in plan.decisions}
 
@@ -251,9 +278,10 @@ async def test_clairic_values_replace_the_decider_spans(decider, clairic):
         "Forest type": "decider",
         "Canopy cover": "clairic",
     }
-    assert plan.state.dataset_id == 4
-    assert plan.state.area.src_id == "ESP.1.5_1"
-    assert plan.state.canopy_cover == 50
+    state = _after(plan, ZapCurrent())
+    assert state.dataset_id == 4
+    assert state.area.src_id == "ESP.1.5_1"
+    assert state.canopy_cover == 50
 
 
 async def test_a_calendar_rule_is_recorded_as_code(decider, clairic):
@@ -317,8 +345,9 @@ async def test_place_call_fails_decider_gives_place_and_canopy(
     assert sources["Area words"] == "decider"
     assert sources["Canopy cover"] == "decider"
     assert sources["Time"] == "clairic"
-    assert plan.state.canopy_cover == 75
-    assert plan.state.start_date == "2020-01-01"
+    state = _after(plan, ZapCurrent())
+    assert state.canopy_cover == 75
+    assert state.start_date == "2020-01-01"
 
 
 async def test_time_call_fails_decider_gives_the_period(decider, clairic):
@@ -347,7 +376,8 @@ async def test_map_view_words_keep_the_area(decider, clairic):
 
     assert "area" not in calls[1]
     assert [s.kind for s in plan.steps] == ["dataset", "analysis"]
-    assert plan.state.area == PARA
+    state = _after(plan, ZapCurrent(dataset_id=4, area=PARA))
+    assert state.area == PARA
 
 
 # --- The full current state -------------------------------------------------
@@ -382,7 +412,8 @@ async def test_follow_up_keeps_forest_type_canopy_and_dates(decider, clairic):
         "2010-01-01",
         "2020-12-31",
     )
-    assert plan.state == FULL.model_copy(update={"dataset_id": 10})
+    state = _after(plan, FULL)
+    assert state == FULL.model_copy(update={"dataset_id": 10})
 
 
 async def test_new_time_keeps_the_rest(decider, clairic):
@@ -394,10 +425,11 @@ async def test_new_time_keeps_the_rest(decider, clairic):
 
     plan = await planner.plan_zap("since 2015", FULL, "u", TODAY)
 
-    assert plan.state.start_date == "2015-01-01"
-    assert plan.state.end_date == "2025-12-31"  # clamped to the dataset
-    assert plan.state.context_layer == "primary_forest"
-    assert plan.state.canopy_cover == 50
+    state = _after(plan, FULL)
+    assert state.start_date == "2015-01-01"
+    assert state.end_date == "2025-12-31"  # clamped to the dataset
+    assert state.context_layer == "primary_forest"
+    assert state.canopy_cover == 50
 
 
 async def test_nothing_named_changes_nothing(decider, clairic):
@@ -410,7 +442,8 @@ async def test_nothing_named_changes_nothing(decider, clairic):
     plan = await planner.plan_zap("thanks!", FULL, "u", TODAY)
 
     assert plan.steps == []
-    assert plan.state == FULL
+    state = _after(plan, FULL)
+    assert state == FULL
 
 
 async def test_all_dates_of_a_dataset_are_not_a_period(decider, clairic):
@@ -445,8 +478,9 @@ async def test_none_removes_the_forest_type(decider, clairic):
     plan = await planner.plan_zap("all tree cover", FULL, "u", TODAY)
 
     assert plan.steps[0].args["context_layer"] is None
-    assert plan.state.context_layer is None
-    assert plan.state.canopy_cover == 50
+    state = _after(plan, FULL)
+    assert state.context_layer is None
+    assert state.canopy_cover == 50
 
 
 async def test_state_shows_the_driver_layer(decider, clairic):
@@ -455,71 +489,9 @@ async def test_state_shows_the_driver_layer(decider, clairic):
     decider(dict(dataset="8", place=o.KEEP, scope="single", period=o.KEEP))
     clairic()
     plan = await planner.plan_zap("drivers", ZapCurrent(area=PARA), "u", TODAY)
-    assert plan.state.context_layer == "driver"
+    state = _after(plan, ZapCurrent(area=PARA))
+    assert state.context_layer == "driver"
 
     decider(dict(dataset=o.KEEP, place=o.KEEP, scope="single", period=o.KEEP))
-    again = await planner.plan_zap("thanks", plan.state, "u", TODAY)
+    again = await planner.plan_zap("thanks", state, "u", TODAY)
     assert again.steps == []
-
-
-# --- Phase 4: the other options of a decision, and the tier -----------------
-
-
-async def test_map_decisions_carry_their_other_options(monkeypatch, decider):
-    async def fake_decide(state, questions):
-        if "dataset" in questions:
-            return {
-                "dataset": Answer(
-                    choice="4",
-                    probability=0.7,
-                    probabilities={
-                        "4": 0.7,
-                        "10": 0.15,
-                        o.KEEP: 0.08,
-                        "8": 0.05,
-                        "6": 0.01,
-                        "1": 0.01,
-                    },
-                ),
-                "place": Answer(choice="Huelva", probability=0.9),
-                "scope": Answer(choice="single", probability=0.9),
-                "period": Answer(choice=o.KEEP, probability=0.9),
-            }
-        return {
-            "area": Answer(
-                choice="gadm:ESP.1.5_1",
-                probability=0.9,
-                probabilities={"gadm:ESP.1.5_1": 0.9, o.NONE: 0.1},
-            ),
-            "context": Answer(choice=o.NONE, probability=0.9),
-            "canopy": Answer(choice=o.NONE, probability=0.9),
-        }
-
-    monkeypatch.setattr(planner, "decide", fake_decide)
-
-    plan = await planner.plan_zap("loss in Huelva", ZapCurrent(), "u", TODAY)
-
-    dataset = next(d for d in plan.decisions if d.question == "Dataset")
-    # Best first, at most three, with no "keep" option.
-    assert [opt.label for opt in dataset.options] == [
-        planner.CATALOG[10]["dataset_name"],
-        planner.CATALOG[8]["dataset_name"],
-        planner.CATALOG[6]["dataset_name"],
-    ]
-    assert dataset.options[0].probability == 0.15
-    assert dataset.clear is True
-    area = next(d for d in plan.decisions if d.question == "Area")
-    assert area.label == "Huelva, Andalucía, Spain (state-province, gadm)"
-    assert area.options == []
-    # A map plan is tier 0 and needs no confirmation.
-    assert plan.tier == 0
-    assert plan.needs_confirmation is False
-
-
-async def test_a_map_plan_with_no_steps_has_no_tier(decider):
-    decider(dict(dataset=o.KEEP, place=o.KEEP, scope="single", period=o.KEEP))
-
-    plan = await planner.plan_zap("hello", ZapCurrent(), "u", TODAY)
-
-    assert plan.tier is None
-    assert plan.needs_confirmation is None

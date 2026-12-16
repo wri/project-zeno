@@ -16,7 +16,7 @@ from src.api.services.zap.models import ZapPlan
 def _client(
     user_type: UserType, monkeypatch, sent: list | None = None
 ) -> TestClient:
-    async def fake_plan(prompt, current, user_id, choose=None):
+    async def fake_plan(prompt, current, user_id):
         if sent is not None:
             sent.append((current, user_id))
         return ZapPlan(steps=[], decisions=[], notes=[])
@@ -80,10 +80,7 @@ def test_a_request_with_no_page_is_a_map_request(monkeypatch):
 
     assert response.status_code == 200
     assert sent[0][0].page is None
-    # The new plan fields are optional: an empty plan sends them as null.
-    body = response.json()
-    assert body["tier"] is None
-    assert body["needs_confirmation"] is None
+    assert set(response.json()) == {"steps", "decisions", "notes"}
 
 
 def test_an_unknown_page_is_rejected(monkeypatch):

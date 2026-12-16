@@ -183,23 +183,29 @@ def test_follow_up_runs_on_the_sent_state():
         end_date="2020-12-31",
     )
     before = zap_eval.state_of(sent)
-    plan = ZapPlan(steps=[], decisions=[], state=sent)
+    plan = ZapPlan(steps=[], decisions=[])
     got = zap_eval.state_after(FOLLOW_UP, plan, before)
     assert (got["start"], got["end"]) == ("2010-01-01", "2020-12-31")
     assert got["context"] is None
-    assert zap_eval.state_mismatch(got, plan) == []
+    assert zap_eval.next_current(sent, plan) == sent
 
 
-def test_state_mismatch_names_the_fields():
-    from src.api.services.zap.models import ZapCurrent
+def test_next_current_takes_the_values_of_the_steps():
+    """The follow-up state is made from the steps, as the frontend makes
+    it: a dataset step sets the dataset fields, the area stays."""
+    from src.api.services.zap.models import ZapArea, ZapCurrent
 
-    plan = ZapPlan(
-        steps=[_dataset_step(4, "2015-01-01", "2025-12-31")],
-        decisions=[],
-        state=ZapCurrent(dataset_id=4, start_date="2001-01-01"),
+    area = ZapArea(name="Pará", source="gadm", src_id="BRA.14_1")
+    sent = ZapCurrent(
+        dataset_id=4, area=area, start_date="2001-01-01", canopy_cover=30
     )
-    got = zap_eval.state_after(FOLLOW_UP, plan)
-    assert "start" in zap_eval.state_mismatch(got, plan)
+    plan = ZapPlan(
+        steps=[_dataset_step(4, "2015-01-01", "2025-12-31")], decisions=[]
+    )
+    after = zap_eval.next_current(sent, plan)
+    assert (after.start_date, after.end_date) == ("2015-01-01", "2025-12-31")
+    assert after.area == area
+    assert after.canopy_cover is None
 
 
 # --- The dashboard set ------------------------------------------------------
@@ -235,14 +241,8 @@ def test_dashboard_cases_are_valid(part):
             assert dataset is None or dataset in o.DATASET_CARDS
 
 
-def _dashboard_plan(step, needs_confirmation=False):
-    return ZapPlan(
-        steps=[step] if step else [],
-        decisions=[],
-        notes=[],
-        tier=2 if needs_confirmation else 1,
-        needs_confirmation=needs_confirmation,
-    )
+def _dashboard_plan(step):
+    return ZapPlan(steps=[step] if step else [], decisions=[], notes=[])
 
 
 async def test_dashboard_score_of_a_chart():
@@ -279,8 +279,6 @@ async def test_dashboard_score_of_a_chart():
         "time": True,
         "context": True,
         "canopy": True,
-        "tier": True,
-        "confirm": True,
     }
 
 
@@ -330,7 +328,6 @@ async def test_dashboard_score_of_imagery():
 
     assert scores["time"] is True
     assert scores["cloud"] is True
-    assert scores["confirm"] is None
 
 
 async def test_dashboard_score_of_a_move():
@@ -355,8 +352,6 @@ async def test_dashboard_score_of_a_move():
         "action": True,
         "target": True,
         "destination": True,
-        "tier": True,
-        "confirm": True,
     }
 
 
@@ -368,7 +363,6 @@ async def test_dashboard_score_of_a_remove_request_with_no_steps():
     scores = await zap_eval.dashboard_score(case, got, date(2026, 11, 12))
 
     assert scores["action"] is True
-    assert scores["confirm"] is None
     assert scores["target"] is None
 
 

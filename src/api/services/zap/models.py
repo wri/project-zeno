@@ -12,17 +12,18 @@ class ZapArea(BaseModel):
 
 
 class ZapCurrent(BaseModel):
-    """What the map shows now. The planner starts from this state and
-    changes only what the request names. All fields are optional: a client
-    that sends only the dataset and the area gets the planner of phase 1
-    for the other fields.
+    """What the page shows now, as the frontend knows it. The planner
+    starts from this state and changes only what the request names. The
+    planner keeps no state: the frontend sets these fields from the steps
+    that it ran (see "State on the frontend" in docs/zap-mode-plan.md).
 
     `page` selects the planner: None or "map" for the map, "dashboard" for
-    the dashboard `dashboard_id`.
+    the dashboard `dashboard_id`. On a dashboard, the dataset fields are
+    the data of the last addition, so that "and a map of it" has data.
 
     `last_widget_ids` and `last_section_ids` are the ids of the widgets and
     the sections of the last dashboard edit, so that "move that" has a
-    target. The frontend sets them after it runs the steps.
+    target.
     """
 
     dataset_id: Optional[int] = None
@@ -40,52 +41,20 @@ class ZapCurrent(BaseModel):
 class ZapRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=500)
     current: ZapCurrent = Field(default_factory=ZapCurrent)
-    # On a dashboard: the options that the user selected, as
-    # {decision key: option value}, e.g. {"target": "widget:<id>"}. The
-    # planner uses them in place of the decider answers. The frontend sends the
-    # same prompt again with the option of a chip.
-    choose: Optional[dict[str, str]] = None
-
-
-class ZapDecisionOption(BaseModel):
-    """An other option of a decider decision. The frontend sends `label` as a
-    new request on the current state when the user selects it."""
-
-    label: str
-    probability: float
-    # The option id, for `ZapRequest.choose`. Set for the decisions of a
-    # dashboard edit, e.g. "widget:<id>", "section:<id>" or "dashboard".
-    value: Optional[str] = None
 
 
 class ZapDecision(BaseModel):
-    """One answer, for the plan panel.
+    """One answer, for the plan panel and the eval.
 
     `source` tells which path gave the value: "decider" (an option of the
     decision model), "clairic" (a value of the extraction model) or "code"
-    (a calendar rule on the time words of Clairic).
-
-    `options` holds up to three other options of a decider decision, best
-    first. The selected option is not in the list, and neither are the
-    "keep" and "none" options. Absent for a Clairic or code value.
-
-    `clear` tells if the decision is clear (see `tiers.py`). On a
-    dashboard, a plan with a decision that is not clear needs a
-    confirmation.
-
-    `source` is "user" for an option of `ZapRequest.choose`.
+    (a calendar rule on the time words).
     """
 
     question: str
     label: str
     probability: float
-    source: Optional[Literal["decider", "clairic", "code", "user"]] = None
-    options: Optional[list[ZapDecisionOption]] = None
-    clear: Optional[bool] = None
-    # The decision key for `ZapRequest.choose` ("target", "destination",
-    # "size", "widgets", "action"), and the id of the selected option.
-    key: Optional[str] = None
-    value: Optional[str] = None
+    source: Optional[Literal["decider", "clairic", "code"]] = None
 
 
 class ZapAnalysis(BaseModel):
@@ -192,13 +161,15 @@ class ZapMoveArgs(BaseModel):
     """`move`: send `patch` to
     `PATCH /api/dashboards/{dashboard_id}/widgets/{widget_id}`. `patch`
     always holds `section_id`; null moves the widget to the top level and
-    must stay in the body."""
+    must stay in the body. To undo the move, send `undo_patch` (the old
+    section and position) to the same endpoint."""
 
     dashboard_id: str
     widget_id: str
     widget_label: str
     destination_label: str
     patch: dict[str, Any]
+    undo_patch: dict[str, Any]
 
 
 class ZapResizeArgs(BaseModel):
@@ -213,12 +184,15 @@ class ZapResizeArgs(BaseModel):
     widget_label: str
     size: Literal["single", "double"]
     patch: dict[str, Any]
+    # The old config of the widget, for undo.
+    undo_patch: dict[str, Any]
 
 
 class ZapRenameArgs(BaseModel):
     """`rename`: for `target_type` "dashboard", send `patch` to
     `PATCH /api/dashboards/{dashboard_id}`; for "section", to
-    `PATCH /api/dashboards/{dashboard_id}/sections/{section_id}`."""
+    `PATCH /api/dashboards/{dashboard_id}/sections/{section_id}`. To undo
+    the rename, send `undo_patch` (the old name) to the same endpoint."""
 
     dashboard_id: str
     target_type: Literal["dashboard", "section"]
@@ -226,6 +200,7 @@ class ZapRenameArgs(BaseModel):
     old_title: str
     title: str
     patch: dict[str, Any]
+    undo_patch: dict[str, Any]
 
 
 class ZapChangePeriodArgs(BaseModel):
@@ -289,17 +264,10 @@ class ZapStep(BaseModel):
 
 
 class ZapPlan(BaseModel):
+    """The steps for the frontend to run at once, in order, and what the
+    decider answered. The planner does not ask for a confirmation: zap only
+    adds and changes the layout, and the frontend can undo each step."""
+
     steps: list[ZapStep]
     decisions: list[ZapDecision]
     notes: list[str] = Field(default_factory=list)
-    # The state after the frontend runs the steps. The frontend sends it
-    # back as `current` with the next request.
-    state: Optional[ZapCurrent] = None
-    # The tier of the plan (docs/zap-mode-plan.md, "Tiers and
-    # confirmation"): 0 for a map change, 1 for a dashboard addition or
-    # layout edit with clear decisions, 2 for a dashboard plan with a
-    # decision that is not clear. None when the plan has no steps.
-    tier: Optional[int] = None
-    # True when the frontend must show the plan as a preview and apply it
-    # only after the user confirms it.
-    needs_confirmation: Optional[bool] = None
