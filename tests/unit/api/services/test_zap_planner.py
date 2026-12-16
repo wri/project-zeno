@@ -220,8 +220,10 @@ async def test_time_words_give_the_range(decider):
         "2020-12-31",
     )
     assert dataset["parameters"][0]["values"] == [50]
-    assert "canopy" in calls[1]
-    assert set(_sources(plan).values()) == {"decider"}
+    # The request writes out the canopy cover: a code rule, no question.
+    assert "canopy" not in calls[1]
+    assert _sources(plan)["Canopy cover"] == "code"
+    assert _sources(plan)["Time"] == "decider"
     time = next(d for d in plan.decisions if d.question == "Time")
     assert time.label.startswith("2015-01-01 to 2020-12-31")
     state = _after(plan, ZapCurrent())

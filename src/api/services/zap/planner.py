@@ -42,6 +42,7 @@ from src.api.services.zap.models import (
 )
 from src.api.services.zap.words import (
     Range,
+    canopy_percent,
     is_map_view,
     place_search_names,
     snap_canopy,
@@ -242,6 +243,20 @@ async def _kept_range(current: ZapCurrent) -> Range:
     return current.start_date, current.end_date
 
 
+def written_canopy_value(
+    value: float, permitted: list[int], decisions: list[ZapDecision]
+) -> tuple[int, Optional[str]]:
+    """The permitted canopy cover nearest to the percent that the request
+    writes out, with a code decision, and a note when it is far."""
+    canopy_cover, note = snap_canopy(value, permitted)
+    decisions.append(
+        _value_decision(
+            "canopy", f"At least {canopy_cover}% canopy cover", 1.0, "code"
+        )
+    )
+    return canopy_cover, note
+
+
 def time_question(times: dict[str, tuple[str, Range]]) -> dict[str, Question]:
     """The `time` question of decider call 1: the groups of words of the
     request that a calendar rule knows. No question when there are none."""
@@ -417,7 +432,8 @@ async def plan_zap(
     )
     if kept_canopy is not None and kept_canopy not in canopy_values:
         kept_canopy, _ = snap_canopy(kept_canopy, canopy_values)
-    if canopy_values:
+    written_canopy = canopy_percent(prompt) if canopy_values else None
+    if canopy_values and written_canopy is None:
         second["canopy"] = Question(
             o.CANOPY_INSTRUCTIONS,
             {
@@ -457,7 +473,13 @@ async def plan_zap(
             context_layer = choice
 
     canopy_cover: Optional[int] = kept_canopy
-    if "canopy" in later and later["canopy"].choice.isdigit():
+    if written_canopy is not None:
+        canopy_cover, note = written_canopy_value(
+            written_canopy, canopy_values, decisions
+        )
+        if note:
+            notes.append(note)
+    elif "canopy" in later and later["canopy"].choice.isdigit():
         canopy_cover = int(later["canopy"].choice)
 
     # The steps.

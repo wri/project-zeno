@@ -70,7 +70,6 @@ def test_calendar_rules(words, expected):
 @pytest.mark.parametrize(
     "words",
     [
-        "15 June 2025",  # a day
         "marzo de 2022",  # not English
         "the past month",  # a period back from today: the period options
         "February 2025 to December 2024",  # the end is before the start
@@ -216,12 +215,23 @@ def test_is_map_view(words, map_view):
 @pytest.mark.parametrize(
     ("words", "names"),
     [
-        ("Sara, Bolivia", ["Sara, Bolivia"]),
+        ("Sara, Bolivia", ["Sara, Bolivia", "Sara"]),
         (
             "Corona Forestal protected area",
             ["Corona Forestal protected area", "Corona Forestal"],
         ),
-        ("Pocho in Cordoba", ["Pocho in Cordoba", "Pocho, Cordoba"]),
+        (
+            "Pocho in Cordoba",
+            ["Pocho in Cordoba", "Pocho, Cordoba", "Pocho"],
+        ),
+        (
+            "Vale do Javari indigenous land, Brazil",
+            [
+                "Vale do Javari indigenous land, Brazil",
+                "Vale do Javari, Brazil",
+                "Vale do Javari",
+            ],
+        ),
         ("Indonesia's", ["Indonesia's", "Indonesia"]),
         ("Cordoba (ARG)", ["Cordoba (ARG)", "Cordoba"]),
         ("Madre de Dios", ["Madre de Dios"]),
@@ -229,3 +239,38 @@ def test_is_map_view(words, map_view):
 )
 def test_place_search_names(words, names):
     assert x.place_search_names(words) == names
+
+
+@pytest.mark.parametrize(
+    ("words", "expected"),
+    [
+        ("15 June 2025", ("2025-06-15", "2025-06-15")),
+        ("on June 15th, 2025", ("2025-06-15", "2025-06-15")),
+        ("2025-06-15", ("2025-06-15", "2025-06-15")),
+        ("from 15 August 2024", ("2024-08-15", "2026-11-12")),
+        ("31 February 2025", None),
+    ],
+)
+def test_day_range(words, expected):
+    assert x.day_range(words, TODAY) == expected
+
+
+def test_word_spans_keep_the_text_of_the_prompt():
+    spans = x.word_spans("What was the flux for Las Palmas, Canarias (ESP)?")
+    assert "Las Palmas, Canarias (ESP)" in spans
+    spans = x.word_spans("How much of Indonesia's loss")
+    assert "Indonesia" in spans
+
+
+@pytest.mark.parametrize(
+    ("prompt", "expected"),
+    [
+        ("Tree cover loss in Kenya, canopy over 60 percent", 60),
+        ("loss above 5% canopy in Paraguay", 5),
+        ("canopy density above 10%", 10),
+        ("imagery under 10% clouds", None),
+        ("30% of the loss", None),
+    ],
+)
+def test_canopy_percent(prompt, expected):
+    assert x.canopy_percent(prompt) == expected

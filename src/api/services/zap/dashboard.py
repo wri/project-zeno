@@ -63,9 +63,11 @@ from src.api.services.zap.planner import (
     _value_decision,
     requested_time,
     time_question,
+    written_canopy_value,
 )
 from src.api.services.zap.words import (
     Range,
+    canopy_percent,
     quoted_title,
     time_options,
     word_spans,
@@ -417,7 +419,8 @@ async def plan_dashboard(
             context_options,
         )
     canopy_values = _canopy_values(ds)
-    if canopy_values:
+    written_canopy = canopy_percent(prompt) if canopy_values else None
+    if canopy_values and written_canopy is None:
         second["canopy"] = Question(
             o.CANOPY_INSTRUCTIONS,
             {
@@ -450,7 +453,13 @@ async def plan_dashboard(
         and dataset_id == current.dataset_id
         else None
     )
-    if "canopy" in later and later["canopy"].choice.isdigit():
+    if written_canopy is not None:
+        canopy_cover, note = written_canopy_value(
+            written_canopy, canopy_values, decisions
+        )
+        if note:
+            notes.append(note)
+    elif "canopy" in later and later["canopy"].choice.isdigit():
         canopy_cover = int(later["canopy"].choice)
 
     start, end = (

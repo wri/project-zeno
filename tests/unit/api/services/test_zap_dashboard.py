@@ -287,7 +287,7 @@ async def test_an_unclear_action_is_applied_with_no_confirmation(decider):
 async def test_the_decider_gives_the_canopy(decider):
     calls = decider(_first(), _round(context=o.NONE, canopy="75"))
 
-    plan = await _plan("add a loss chart at 75% canopy")
+    plan = await _plan("add a loss chart for dense tree canopy")
 
     assert "canopy" in calls[1][1]
     assert plan.steps[0].args["analyze"]["canopy_cover"] == 75

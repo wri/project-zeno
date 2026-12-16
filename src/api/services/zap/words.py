@@ -35,28 +35,46 @@ EDGE_WORDS = {
 }  # fmt: skip
 
 
-def _words(prompt: str) -> list[str]:
-    words = [w.strip(".") for w in re.findall(r"[\w'’.-]+", prompt)]
-    return [w for w in words if w]
+WORD = re.compile(r"[\w'’.-]+")
+
+
+def _span_text(text: str) -> str:
+    """A span with no end mark and no possessive: "Indonesia's" gives
+    "Indonesia"."""
+    text = re.sub(r"(?<=\w)['’]s$", "", text.strip())
+    return text.rstrip(".,;:!?").strip()
 
 
 def word_spans(prompt: str, edges: bool = False) -> list[str]:
     """The groups of 1 to MAX_SPAN words of the prompt, in their order in
-    the prompt, short groups first. With `edges` False, a group that starts
-    or ends with a word of EDGE_WORDS is not in the list. At most
-    MAX_SPAN_OPTIONS groups: a long prompt gets shorter groups only."""
-    words = _words(prompt)
+    the prompt, short groups first. A group is the text of the prompt from
+    its first word to its last word, with the commas and the brackets
+    between them, e.g. "Las Palmas, Canarias (ESP)". With `edges` False, a
+    group that starts or ends with a word of EDGE_WORDS is not in the list.
+    At most MAX_SPAN_OPTIONS groups: a long prompt gets shorter groups
+    only."""
+    matches = [m for m in WORD.finditer(prompt) if m.group().strip(".")]
     found: dict[str, None] = {}
     for n in range(1, MAX_SPAN + 1):
         group = []
-        for i in range(len(words) - n + 1):
-            span = words[i : i + n]
+        for i in range(len(matches) - n + 1):
+            first, last = matches[i], matches[i + n - 1]
             if not edges and (
-                span[0].lower() in EDGE_WORDS or span[-1].lower() in EDGE_WORDS
+                first.group().strip(".").lower() in EDGE_WORDS
+                or last.group().strip(".").lower() in EDGE_WORDS
             ):
                 continue
-            group.append(" ".join(span))
-        new = [s for s in group if s not in found]
+            end = last.end()
+            # Keep a closing bracket after the last word.
+            if (
+                prompt[end : end + 1] == ")"
+                and "(" in prompt[first.start() : end]
+            ):
+                end += 1
+            text = _span_text(prompt[first.start() : end])
+            if text:
+                group.append(text)
+        new = [t for t in dict.fromkeys(group) if t not in found]
         if len(found) + len(new) > MAX_SPAN_OPTIONS:
             break
         found.update(dict.fromkeys(new))
@@ -316,6 +334,36 @@ def last_month_range(words: str, today: date) -> Optional[Range]:
     return str(date(end.year, end.month, 1)), str(end)
 
 
+DAY = re.compile(
+    r"(?:on |from |since )?(?:the )?"
+    r"(?:(\d{1,2})(?:st|nd|rd|th)? (?:of )?([a-z]+),? (\d{4})"
+    r"|([a-z]+) (\d{1,2})(?:st|nd|rd|th)?,? (\d{4})"
+    r"|(\d{4})-(\d{2})-(\d{2}))",
+    re.I,
+)
+
+
+def day_range(words: str, today: date) -> Optional[Range]:
+    """One day, e.g. "15 June 2025", "on June 15th, 2025" or "2025-06-15".
+    "From" or "since" a day runs to today."""
+    m = DAY.fullmatch(re.sub(r"[.,!?]+$", "", words.strip()))
+    if not m:
+        return None
+    g = m.groups()
+    try:
+        if g[0]:
+            day = date(int(g[2]), MONTHS[g[1].lower()], int(g[0]))
+        elif g[3]:
+            day = date(int(g[5]), MONTHS[g[3].lower()], int(g[4]))
+        else:
+            day = date(int(g[6]), int(g[7]), int(g[8]))
+    except (KeyError, ValueError):
+        return None
+    if re.match(r"\s*(?:from|since)\b", words, re.I):
+        return (str(day), str(today)) if day <= today else None
+    return str(day), str(day)
+
+
 THIS_OR_LAST = re.compile(
     r"(?:in |during |for |over )?(?:the )?(this|last|previous|prior) "
     r"(?:calendar )?year",
@@ -348,6 +396,7 @@ def whole_range(words: str, today: date) -> Optional[Range]:
 
 
 RULES = (
+    day_range,
     whole_range,
     last_month_range,
     calendar_year_range,
@@ -447,24 +496,53 @@ def is_map_view(words: str) -> bool:
 
 AREA_TYPES = re.compile(
     r"\b(?:protected area|key biodiversity area|biodiversity area|"
-    r"nature reserve|reserve|region|province|state|district)\s*$",
+    r"nature reserve|forest reserve|reserve|national park|park|"
+    r"indigenous (?:land|territory)|region|province|state|district)\s*$",
     re.I,
 )
 
 
+def _clean_name(text: str) -> str:
+    text = re.sub(r"^(?:the|in)\s+", "", text.strip(), flags=re.I)
+    text = AREA_TYPES.sub("", text).strip(" ,.")
+    return re.sub(r"\s+", " ", text)
+
+
 def place_search_names(words: str) -> list[str]:
-    """The names to give to `search_aois`, in order: the words of the decider,
-    then a cleaned form when it differs. The cleaned form has no type word
-    at the end ("Corona Forestal protected area"), no possessive
+    """The names to give to `search_aois`, in order, until one finds an
+    area: the words of the decider, then a cleaned form, then the first
+    name of the cleaned form. The cleaned form has no type word at the end
+    of a name ("Corona Forestal protected area"), no possessive
     ("Indonesia's"), no text in brackets ("Cordoba (ARG)"), and a comma for
-    "in" between two names ("Pocho in Cordoba")."""
+    "in" between two names ("Pocho in Cordoba"). The first name is the
+    text before the first comma ("Corona Forestal" for "Corona Forestal
+    protected area in Tenerife")."""
     cleaned = re.sub(r"\([^)]*\)", " ", words)
     cleaned = re.sub(r"(?<=\w)['’]s\b", "", cleaned)
     cleaned = re.sub(r"\s+in\s+(?=[A-ZÀ-Ý])", ", ", cleaned)
-    cleaned = re.sub(r"^(?:the|in)\s+", "", cleaned.strip(), flags=re.I)
-    cleaned = AREA_TYPES.sub("", cleaned).strip(" ,.")
-    cleaned = re.sub(r"\s+", " ", cleaned)
-    return [words] if not cleaned or cleaned == words else [words, cleaned]
+    parts = [_clean_name(part) for part in cleaned.split(",")]
+    parts = [part for part in parts if part]
+    names = [words, ", ".join(parts)]
+    if len(parts) > 1:
+        names.append(parts[0])
+    return [name for name in dict.fromkeys(names) if name]
+
+
+PERCENT = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*(?:%|percent\b|per cent\b)", re.I)
+CANOPY_WORDS = re.compile(r"\b(?:canopy|density)\b", re.I)
+
+
+def canopy_percent(prompt: str) -> Optional[float]:
+    """The canopy cover that the request writes out: a percent with
+    "canopy" or "density" in the 30 characters before or after it, e.g.
+    "at 50% canopy" or "canopy over 60 percent". None when the request has
+    no such percent. Other percents (clouds, loss) are not the canopy."""
+    for m in PERCENT.finditer(prompt):
+        near = prompt[max(0, m.start() - 30) : m.end() + 30]
+        value = float(m.group(1))
+        if CANOPY_WORDS.search(near) and 0 < value <= 100:
+            return value
+    return None
 
 
 SNAP_NOTE_DISTANCE = 5
