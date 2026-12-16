@@ -1,5 +1,5 @@
 """Tests for the Clairic client of zap mode: the calendar rules, the canopy
-snap, the place names and the failures that send the planner to jev."""
+snap, the place names and the failures that send the planner to the decider."""
 
 from datetime import date
 

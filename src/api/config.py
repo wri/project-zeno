@@ -9,13 +9,11 @@ class _APISettings(BaseSettings):
 
     mapbox_api_token: str = ""
 
-    # Zap mode: the jev decision model on OpenRouter's decisions API.
-    openrouter_api_key: str = ""
-    jev_model: str = "typesafe/jev-1.13"
-    jev_url: str = "https://openrouter.ai/api/alpha/decisions"
-    jev_timeout_seconds: float = 20.0
     # Zap mode: the Clairic extraction model on OpenRouter's extractions
-    # API, for the place, the time and the canopy cover. Same key as jev.
+    # API, for the place, the time and the canopy cover. The decider of zap
+    # mode uses the shared decision settings (DECISION_PROVIDER, see
+    # src/shared/config.py).
+    openrouter_api_key: str = ""
     extract_model: str = "cloudflare/clairic"
     extract_url: str = "https://openrouter.ai/api/alpha/extractions"
     extract_timeout_seconds: float = 8.0

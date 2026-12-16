@@ -1,4 +1,4 @@
-"""The option lists jev picks from in zap mode."""
+"""The option lists the decider picks from in zap mode."""
 
 import re
 from datetime import date, timedelta
@@ -7,7 +7,7 @@ from typing import Optional
 KEEP = "keep"
 NONE = "none"
 
-# Short, uniform dataset descriptions ("capability cards"), from the jev
+# Short, uniform dataset descriptions ("capability cards"), from the decider
 # dataset-picker experiments (PR #841, variant `cards:neutral`). They scored
 # 94-98% on the dataset step, against 78-96% for the long catalog text.
 # Not offered: 9 (sLUC emission factors, table data with no map layer) and
@@ -143,8 +143,8 @@ ACTIONS: dict[str, str] = {
     "add_chart": "Add a chart: one dataset for the dashboard area, with its "
     "numbers",
     "add_map": "Add a map: one dataset as a map layer of the dashboard area",
-    "add_template": "Add a ready-made section: recent alerts, natural forest "
-    "loss, or loss drivers",
+    "add_template": "Add a ready-made section: recent alerts, recent fires, "
+    "natural forest loss, or loss drivers",
     "add_imagery": "Add satellite imagery: a Sentinel-2 image of the area "
     "near a date",
     "add_section": "Add an empty section with no content, called a name that "
@@ -152,17 +152,16 @@ ACTIONS: dict[str, str] = {
     "move": "Move a widget into a section, or out of its section",
     "resize": "Make a widget wider or narrower: half width or full width",
     "rename": "Rename the dashboard or a section to a name the user writes",
-    "change_period": "Change the dates of a chart or a map that is there, "
-    "with no new widget",
-    "remove": "Remove a widget or a section from the dashboard",
-    "edit": "Another change: delete or publish the dashboard, write a note",
+    "change_period": "Show a chart or a map that is there for other dates",
+    "edit": "Another change: remove or delete a widget, a section or the "
+    "dashboard, publish the dashboard, write a note",
     NONE: "Nothing on the dashboard: a question, a greeting, or another "
     "subject",
 }
 
 ADD_ACTIONS = ("add_chart", "add_map", "add_template", "add_imagery")
 # The edits of phase 5 that need the `target` question.
-TARGET_ACTIONS = ("move", "resize", "rename", "change_period", "remove")
+TARGET_ACTIONS = ("move", "resize", "rename", "change_period")
 EDIT_ACTIONS = ("add_section", *TARGET_ACTIONS)
 
 # The `target` question. The options are the widgets and the sections of
@@ -172,7 +171,6 @@ TARGET_INSTRUCTIONS = {
     "resize": "Which widget does the user want to make wider or narrower?",
     "rename": "What does the user want to rename: the dashboard or a section?",
     "change_period": "Which chart or map should show other dates?",
-    "remove": "Which widget or section does the user want to remove?",
 }
 TARGET_RULES = (
     " 'That', 'it' or 'this' means the item of the last edit. Pick "
@@ -193,16 +191,6 @@ SIZES = {
     "double": "Full width: two columns, larger, wider, the whole row",
 }
 
-WIDGETS_INSTRUCTIONS = (
-    "If the user removes a section, what happens to the widgets in it? "
-    "Pick 'with_widgets' only when the request says to remove its content "
-    "too, e.g. 'with its charts' or 'and everything in it'."
-)
-WIDGETS_CHOICES = {
-    "keep_widgets": "Keep its widgets: move them out of the section",
-    "with_widgets": "Remove its widgets with the section",
-}
-
 TEMPLATE_INSTRUCTIONS = (
     "Which ready-made section does the request ask for? "
     f"Pick '{NONE}' when no section fits the request."
@@ -214,6 +202,8 @@ TEMPLATE_INSTRUCTIONS = (
 TEMPLATE_CARDS: dict[str, str] = {
     "nrt-monitoring": "Recent disturbance alerts: the integrated alerts of "
     "the last 30 days, day by day, with their list and recent imagery",
+    "fires-nrt-monitoring": "Recent fires: the VIIRS fire alerts of the "
+    "last 30 days, day by day, with their list and map and recent imagery",
     "post-2020-forest-loss": "Natural forest loss since 2021: the share of "
     "tree cover loss in natural forest, year by year, with a loss map and "
     "recent imagery",

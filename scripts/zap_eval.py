@@ -1,13 +1,14 @@
 """Run the zap evals (tests/evals/zap) against the live planner.
 
-Calls `plan_zap` for each case of one part (dev or test) with live jev and
-`search_aois`, applies the plan to the case's map state as the frontend does,
+Calls `plan_zap` for each case of one part (dev or test) with the live
+decider and `search_aois`, applies the plan to the case's map state as the frontend does,
 and scores each field separately: dataset, area, time, context, canopy and,
 for the cases that must change nothing, no_change.
 
     uv run python scripts/zap_eval.py dev
     uv run python scripts/zap_eval.py test --env-file ../../../.env
     uv run python scripts/zap_eval.py dashboard-dev --env-file ../../../.env
+    uv run python scripts/zap_eval.py dev --decider jev --label jev
 
 The dashboard parts (`dashboard-dev`, `dashboard-test`) run against the
 fixed dashboards of `dashboards.yaml` and score the action, the dataset,
@@ -18,8 +19,11 @@ A follow-up case (`follows`) sends the state after its first prompt
 (`ZapPlan.state`) as `current`, as the frontend does. `--no-chain` sends the
 fixed `current` of the case instead.
 
-Needs OPENROUTER_API_KEY, and DATABASE_URL (the AOI tables) for the map
-parts. The rules are in
+`--decider` selects the decider (default: DECISION_PROVIDER, else
+"gemini"), so that one set can compare deciders. Needs the key of the
+decider (GOOGLE_API_KEY for "gemini", OPENROUTER_API_KEY for "jev"),
+OPENROUTER_API_KEY for Clairic, and DATABASE_URL (the AOI tables) for the
+map parts. The rules are in
 tests/evals/zap/README.md.
 """
 
@@ -279,12 +283,11 @@ DASHBOARD_FIELDS = [
     "destination",
     "size",
     "title",
-    "widgets",
     "tier",
     "confirm",
 ]
-# The fields that make a plan wrong when they are wrong: an addition, an
-# edit or a removal that the user did not ask for.
+# The fields that make a plan wrong when they are wrong: an addition or an
+# edit that the user did not ask for.
 ADDITION_FIELDS = [f for f in DASHBOARD_FIELDS if f not in ("tier", "confirm")]
 ADD_KINDS = ("add_chart", "add_map", "add_template", "add_imagery")
 EDIT_KINDS = (
@@ -293,9 +296,9 @@ EDIT_KINDS = (
     "resize",
     "rename",
     "change_period",
-    "remove",
 )
-DEFAULT_CLOUD = 20
+# zap.dashboard.IMAGERY_DEFAULT_CLOUD, as show_imagery.
+DEFAULT_CLOUD = 50
 
 
 WIDGET_TYPES = {
@@ -429,7 +432,6 @@ def dashboard_expected(case: dict) -> dict:
         "destination": _as_list(exp.get("destination")),
         "size": _as_list(exp.get("size")),
         "title": _as_list(exp.get("title")),
-        "widgets": _as_list(exp.get("widgets", False)),
         "confirm": exp.get("confirm", "any"),
         "tier": exp.get(
             "tier",
@@ -452,8 +454,8 @@ def dashboard_expected(case: dict) -> dict:
 ACTION_TEXTS: dict = {}
 
 
-def _jev_action(plan) -> Optional[str]:
-    """The `action` option that jev selected, from its decision label."""
+def _decider_action(plan) -> Optional[str]:
+    """The `action` option that the decider selected, from its label."""
     from src.api.services.zap import options as o
 
     if not ACTION_TEXTS:
@@ -471,7 +473,7 @@ def dashboard_got(plan) -> dict:
     """What the plan adds, in the field names of the eval."""
     got: dict = {
         "action": "none",
-        "jev_action": _jev_action(plan),
+        "decider_action": _decider_action(plan),
         "dataset": None,
         "start": None,
         "end": None,
@@ -485,7 +487,6 @@ def dashboard_got(plan) -> dict:
         "destination": None,
         "size": None,
         "title": None,
-        "widgets": None,
         "needs_confirmation": plan.needs_confirmation,
         "tier": plan.tier,
     }
@@ -515,11 +516,11 @@ def dashboard_got(plan) -> dict:
     elif step.kind == "add_template":
         got["template"] = args["template"]
     elif step.kind == "add_imagery":
-        mosaic = args["mosaic"]
+        imagery = args["widget"]["config"]["imagery"]
         got.update(
-            target_date=mosaic["target_date"],
-            window_days=mosaic["window_days"],
-            cloud=mosaic["max_cloud_cover"],
+            target_date=imagery["target_date"],
+            window_days=imagery["window_days"],
+            cloud=imagery["max_cloud_cover"],
         )
     elif step.kind == "add_section":
         got["title"] = args["section"]["title"]
@@ -552,13 +553,6 @@ def dashboard_got(plan) -> dict:
                 end=str(layer["end_date"]),
                 context=layer.get("context_layer"),
             )
-    elif step.kind == "remove":
-        got.update(
-            target=args["widget_id"] or args["section_id"],
-            widgets=args["delete_widgets"]
-            if args["target_type"] == "section"
-            else None,
-        )
     return got
 
 
@@ -610,8 +604,6 @@ async def dashboard_score(
             out["size"] = got["size"] in exp["size"]
         if kind in ("rename", "add_section"):
             out["title"] = got["title"] in exp["title"]
-        if kind == "remove" and got["widgets"] is not None:
-            out["widgets"] = got["widgets"] in exp["widgets"]
         if kind == "change_period" and exp["has_time"]:
             out["time"] = await range_ok(got, exp)
         return out
@@ -672,13 +664,7 @@ async def run_dashboard_case(case: dict, today: date, boards: dict) -> dict:
     )
     exp = dashboard_expected(case)
     kind = got["action"] if got else "none"
-    group = (
-        "removal"
-        if kind == "remove"
-        else "edit"
-        if kind in EDIT_KINDS
-        else "addition"
-    )
+    group = "edit" if kind in EDIT_KINDS else "addition"
     confirmed = bool(plan and plan.needs_confirmation)
     return {
         "group": group if added else None,
@@ -709,7 +695,7 @@ async def run_dashboard_case(case: dict, today: date, boards: dict) -> dict:
 def dashboard_report(results: list[dict], meta: dict) -> str:
     lines = [
         f"Zap dashboard eval, part {meta['part']}: {len(results)} cases, "
-        f"jev model {meta['jev_model']}, extraction model "
+        f"decider {_decider_label(meta)}, extraction model "
         f"{meta.get('extract_model')}, today {meta['today']}",
         "",
         "| Field | Correct | Scored | % |",
@@ -740,7 +726,7 @@ def dashboard_report(results: list[dict], meta: dict) -> str:
         "Correct, extra confirmation |",
         "|---|---|---|---|---|",
     ]
-    for group in ("addition", "edit", "removal"):
+    for group in ("addition", "edit"):
         rows = [r for r in results if r["group"] == group]
         wrong = [r["id"] for r in rows if r["wrong_addition"]]
         unconfirmed = [r["id"] for r in rows if r["wrong_unconfirmed"]]
@@ -783,7 +769,7 @@ def dashboard_report(results: list[dict], meta: dict) -> str:
                     )
             elif f == "action":
                 detail.append(
-                    f"action {got.get('action')} (jev {got.get('jev_action')}, "
+                    f"action {got.get('action')} (decider {got.get('decider_action')}, "
                     f"want {exp['action']})"
                 )
             elif f == "confirm":
@@ -937,10 +923,18 @@ def _git_sha() -> str:
         return "unknown"
 
 
+def _decider_label(meta: dict) -> str:
+    """The decider and its model. Result files from before the decider
+    setting hold only `jev_model`."""
+    if "decider_model" in meta:
+        return f"{meta['decider']} ({meta['decider_model']})"
+    return f"jev ({meta.get('jev_model')})"
+
+
 def report(results: list[dict], meta: dict) -> str:
     lines = [
         f"Zap eval, part {meta['part']}: {len(results)} cases, "
-        f"jev model {meta['jev_model']}, extraction model "
+        f"decider {_decider_label(meta)}, extraction model "
         f"{meta.get('extract_model')}, today {meta['today']}",
         "",
         "| Field | Correct | Scored | % |",
@@ -1027,6 +1021,11 @@ async def main() -> None:
         help="The directory for the results file.",
     )
     parser.add_argument("--ids", nargs="*", help="Run only these case ids.")
+    parser.add_argument(
+        "--decider",
+        choices=["gemini", "jev"],
+        help="The decider to run. Default: DECISION_PROVIDER.",
+    )
     parser.add_argument("--label", default="", help="Added to the file name.")
     parser.add_argument(
         "--no-chain",
@@ -1042,12 +1041,25 @@ async def main() -> None:
 
     from src.api.config import APISettings
     from src.api.services.zap import planner  # noqa: F401 - logging setup
+    from src.shared.config import SharedSettings
     from src.shared.database import close_global_pool, initialize_global_pool
 
     _quiet_logs()
 
+    if args.decider:
+        SharedSettings.decision_provider = args.decider
+    decider = SharedSettings.decision_provider
+    decider_model = (
+        SharedSettings.gemini_decision_model
+        if decider == "gemini"
+        else SharedSettings.decision_model
+    )
+    if decider == "gemini" and not SharedSettings.google_api_key:
+        sys.exit("GOOGLE_API_KEY is not set")
     if not APISettings.openrouter_api_key:
-        sys.exit("OPENROUTER_API_KEY is not set")
+        sys.exit(
+            "OPENROUTER_API_KEY is not set (Clairic, and the jev decider)"
+        )
     dashboard = args.part.startswith("dashboard-")
     if not dashboard and not os.environ.get("DATABASE_URL"):
         sys.exit("DATABASE_URL is not set")
@@ -1092,7 +1104,8 @@ async def main() -> None:
         "part": args.part,
         "run_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "today": str(today),
-        "jev_model": APISettings.jev_model,
+        "decider": decider,
+        "decider_model": decider_model,
         "extract_model": APISettings.extract_model,
         "chained": not args.no_chain,
         "git_sha": _git_sha(),

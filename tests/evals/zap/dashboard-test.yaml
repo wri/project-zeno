@@ -103,7 +103,7 @@ cases:
     dashboard: sebangau
     kind: remove
     prompt: remove the imagery map
-    expect: {action: remove, target: w-seb-imagery, confirm: true}
+    expect: {action: none}
   - id: dt-20
     dashboard: para
     kind: rename
@@ -118,7 +118,7 @@ cases:
     dashboard: para
     kind: change-period
     prompt: show the loss chart for 2020 to 2025 only
-    expect: {action: change_period, target: w-para-loss-chart, start: "2020-01-01", end: "2025-12-31", confirm: true}
+    expect: {action: change_period, target: w-para-loss-chart, start: "2020-01-01", end: "2025-12-31", confirm: false}
   - id: dt-23
     dashboard: sebangau
     kind: resize
@@ -128,7 +128,7 @@ cases:
     dashboard: ghana
     kind: remove
     prompt: delete the alerts chart
-    expect: {action: remove, target: w-ghana-alerts-chart, confirm: true}
+    expect: {action: none}
   - id: dt-25
     dashboard: para
     kind: outside
@@ -243,33 +243,33 @@ cases:
     dashboard: sebangau
     kind: change-period
     prompt: show the fire chart for 2024 only
-    expect: {action: change_period, target: w-seb-fire-chart, start: "2024-01-01", end: "2024-12-31", confirm: true}
+    expect: {action: change_period, target: w-seb-fire-chart, start: "2024-01-01", end: "2024-12-31", confirm: false}
   - id: dt-46
     dashboard: para
     kind: change-period
     prompt: change the loss map to show 2010 to 2020
-    expect: {action: change_period, target: w-para-loss-map, start: "2010-01-01", end: "2020-12-31", confirm: true}
+    expect: {action: change_period, target: w-para-loss-map, start: "2010-01-01", end: "2020-12-31", confirm: false}
   - id: dt-47
     dashboard: ghana
     kind: change-period
     prompt: show the alerts chart for last month
-    expect: {action: change_period, target: w-ghana-alerts-chart, start: "2026-10-01", end: "2026-10-31", confirm: true}
-  # --- Phase 5: remove (always a confirmation) ---
+    expect: {action: change_period, target: w-ghana-alerts-chart, start: "2026-10-01", end: "2026-10-31", confirm: false}
+  # --- Phase 5: remove (zap removes nothing: no steps) ---
   - id: dt-48
     dashboard: sebangau
     kind: remove
     prompt: get rid of the carbon flux chart
-    expect: {action: remove, target: w-seb-flux-chart, confirm: true}
+    expect: {action: none}
   - id: dt-49
     dashboard: para
     kind: remove
     prompt: remove the Drivers section, keep its chart
-    expect: {action: remove, target: sec-para-drivers, widgets: false, confirm: true}
+    expect: {action: none}
   - id: dt-50
     dashboard: para
     kind: remove
     prompt: delete the Overview section with its charts
-    expect: {action: remove, target: sec-para-overview, widgets: true, confirm: true}
+    expect: {action: none}
   - id: dt-51
     dashboard: sebangau
     kind: remove
@@ -280,7 +280,7 @@ cases:
     dashboard: para
     kind: near-titles
     prompt: remove the tree cover loss per year chart
-    expect: {action: remove, target: w-para-loss-chart, confirm: true}
+    expect: {action: none}
   - id: dt-53
     dashboard: para
     kind: near-titles
@@ -294,7 +294,7 @@ cases:
     add_widgets:
       - {id: w-new-ghana-gain, kind: map, title: Tree cover gain, analysis: {dataset: 5, start: "2000-01-01", end: "2020-12-31"}}
     last: [w-new-ghana-gain]
-    expect: {action: remove, target: w-new-ghana-gain, confirm: true}
+    expect: {action: none}
   - id: dt-55
     dashboard: para
     kind: last-edit
@@ -310,7 +310,7 @@ cases:
     add_sections:
       - {id: sec-new-peat, title: Peat}
     last: [sec-new-peat]
-    expect: {action: remove, target: sec-new-peat, confirm: true}
+    expect: {action: none}
   # --- Phase 5: requests that must change nothing ---
   - id: dt-57
     dashboard: ghana

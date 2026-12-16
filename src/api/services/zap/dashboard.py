@@ -13,16 +13,16 @@ Three calls start at the same time:
   the cloud cover. There is no place: the area is the first area of the
   dashboard.
 - Clairic call B: the time, as for the map.
-- jev call 1: the `action`, the dataset, the scope, the template, and the
-  jev period for when call B fails.
+- decider call 1: the `action`, the dataset, the scope, the template, and the
+  decider period for when call B fails.
 
-For `add_chart` and `add_map`, jev call 2 selects the forest type of the
+For `add_chart` and `add_map`, decider call 2 selects the forest type of the
 dataset (and the canopy cover, when call A failed).
 
-An edit (`add_section`, `move`, `resize`, `rename`, `change_period`,
-`remove`) goes to `edits.plan_edit`, which asks jev call 2 for the target.
-An action that zap does not have (delete, publish, a note) gives no steps
-and a note, and so does a request for more than one area. Each decision has
+An edit (`add_section`, `move`, `resize`, `rename`, `change_period`) goes
+to `edits.plan_edit`, which asks decider call 2 for the target. Zap only
+adds and changes the layout: an action that zap does not have (remove,
+delete, publish, a note) gives no steps and a note, and so does a request for more than one area. Each decision has
 a `clear` flag (`tiers.py`). A plan with a decision that is not clear is
 tier 2 and needs a confirmation.
 """
@@ -33,11 +33,6 @@ from datetime import date, timedelta
 from typing import Optional
 
 from src.api.repositories import dashboard_writer  # noqa: F401 - tests
-from src.api.services.mosaic import (
-    MosaicRecipe,
-    MosaicResult,
-    encode_recipe,
-)
 from src.api.services.widget_configs import dataset_config, widget_config
 from src.api.services.zap import options as o
 from src.api.services.zap.board import (  # noqa: F401 - re-exported
@@ -47,6 +42,7 @@ from src.api.services.zap.board import (  # noqa: F401 - re-exported
     load_dashboard,
     widget_label,
 )
+from src.api.services.zap.decider import Answer, Question, build_state, decide
 from src.api.services.zap.edits import apply_choose, plan_edit
 from src.api.services.zap.edits import decision as edit_decision
 from src.api.services.zap.extract import (
@@ -56,7 +52,6 @@ from src.api.services.zap.extract import (
     extract_dashboard,
     snap_canopy,
 )
-from src.api.services.zap.jev import Answer, Question, build_state, decide
 from src.api.services.zap.models import (
     ZapAddChartArgs,
     ZapAddImageryArgs,
@@ -67,7 +62,6 @@ from src.api.services.zap.models import (
     ZapArea,
     ZapCurrent,
     ZapDecision,
-    ZapMosaicQuery,
     ZapPlan,
     ZapStep,
     ZapWidgetBody,
@@ -85,6 +79,7 @@ from src.api.services.zap.planner import (
     _value_decision,
 )
 from src.api.services.zap.tiers import dashboard_tier
+from src.shared.imagery_recipe import ImageryRecipe, encode_recipe
 from src.shared.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -96,7 +91,9 @@ logger = get_logger(__name__)
 IMAGERY_DEFAULT_WINDOW = 30
 IMAGERY_MIN_WINDOW = 7
 IMAGERY_MAX_WINDOW = 183
-IMAGERY_DEFAULT_CLOUD = 20
+# As show_imagery and the analysis templates: the browser puts the least
+# cloudy scenes on top, so a loose limit only adds fallback scenes.
+IMAGERY_DEFAULT_CLOUD = 50
 IMAGERY_MAX_ITEMS = 50
 SENTINEL2_START = date(2015, 6, 23)
 
@@ -106,8 +103,9 @@ NOTE_NOT_EDITABLE = (
 )
 NOTE_NO_AREA = "The dashboard has no area. Add an area to the dashboard first."
 NOTE_EDIT = (
-    "Zap cannot delete or publish a dashboard, or write a note. Use the "
-    "page controls, or ask the assistant."
+    "Zap only adds to a dashboard and changes its layout. To remove a "
+    "widget or a section, delete or publish the dashboard, or write a "
+    "note, use the page controls or ask the assistant."
 )
 NOTE_NONE = "Zap found nothing to add to the dashboard."
 NOTE_SCOPE = (
@@ -162,7 +160,7 @@ def _no_steps(
 def _time(
     time_x, answers: dict[str, Answer], first: dict[str, Question], today: date
 ) -> tuple[Optional[Range], Optional[ZapDecision]]:
-    """The time of the request: Clairic (or a calendar rule), else the jev
+    """The time of the request: Clairic (or a calendar rule), else the decider
     period. None when the request names no time."""
     if isinstance(time_x, TimeExtraction):
         return time_x.range, _value_decision(
@@ -217,27 +215,21 @@ def imagery_args(
     target: date,
     window_days: int,
     max_cloud_cover: int,
-    user_id: str,
 ) -> ZapAddImageryArgs:
-    """The mosaic request and the imagery widget. The mosaic id is the
-    recipe token that the mosaic service makes for the same request, so
-    the widget can name the tile URLs before the mosaic exists. A custom
-    area adds the user id to the recipe, as the endpoint does for its
-    caller (the owner)."""
-    recipe = MosaicRecipe(
+    """The imagery widget. The browser searches and draws the Sentinel-2
+    scenes from the recipe token in `mosaic_id`, as for the imagery of
+    show_imagery and of the analysis templates (Sentinel2ImageryProvider).
+    The widget has no tile URL."""
+    recipe = ImageryRecipe(
         aois=((area.source, area.src_id),),
         target_date=target,
         window_days=window_days,
         max_cloud_cover=max_cloud_cover,
         max_items=IMAGERY_MAX_ITEMS,
-        user_id=user_id if area.source == "custom" else None,
     )
-    mosaic = MosaicResult(mosaic_id=encode_recipe(recipe))
     snapshot = {
         "provider": "sentinel-2",
-        "tile_url": mosaic.tile_url,
-        "tilejson_url": mosaic.tilejson_url,
-        "mosaic_id": mosaic.mosaic_id,
+        "mosaic_id": encode_recipe(recipe),
         "target_date": str(target),
         "window_days": window_days,
         "max_cloud_cover": max_cloud_cover,
@@ -245,14 +237,6 @@ def imagery_args(
     }
     return ZapAddImageryArgs(
         dashboard_id=dashboard.id,
-        mosaic=ZapMosaicQuery(
-            source=area.source,
-            src_id=area.src_id,
-            target_date=str(target),
-            window_days=window_days,
-            max_cloud_cover=max_cloud_cover,
-            max_items=IMAGERY_MAX_ITEMS,
-        ),
         widget=ZapWidgetBody(
             widget_type="map",
             config=widget_config("imagery", snapshot, None),
@@ -367,7 +351,7 @@ async def plan_dashboard(
         decisions.append(_decision("scope", first["scope"], answers["scope"]))
         return _no_steps(current, decisions, [NOTE_SCOPE])
 
-    # The time: Clairic (or a calendar rule), else the jev period.
+    # The time: Clairic (or a calendar rule), else the decider period.
     if action != "add_template":
         requested, time_decision = _time(time_x, answers, first, today)
         if time_decision:
@@ -393,7 +377,7 @@ async def plan_dashboard(
             today,
         )
 
-    # add_chart and add_map: the dataset, then jev call 2 for its options.
+    # add_chart and add_map: the dataset, then decider call 2 for its options.
     dataset_answer = answers.get("dataset")
     new_dataset = (
         int(dataset_answer.choice)
@@ -642,7 +626,7 @@ def _imagery_plan(
         )
         decisions.append(decision)
         used.append(decision)
-    args = imagery_args(dashboard, area, target, window, cloud, user_id)
+    args = imagery_args(dashboard, area, target, window, cloud)
     tier = dashboard_tier(d.clear for d in used)
     return ZapPlan(
         steps=[

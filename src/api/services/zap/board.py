@@ -74,7 +74,7 @@ class ZapDashboard:
     """What the planner needs from a dashboard: its id, its name, its first
     area, its sections and its widgets.
 
-    `sections` and `widgets` are the short texts for the jev state, e.g.
+    `sections` and `widgets` are the short texts for the decider state, e.g.
     "chart: Tree cover loss per year". `section_items` and `widget_items`
     are the items that an edit selects from. Give one form or both: the
     missing form is made from the other.
@@ -130,7 +130,7 @@ def _widget_from_text(text: str, widget_id: str, position: int) -> BoardWidget:
 
 
 def widget_text(widget: BoardWidget) -> str:
-    """The short text of a widget for the jev state, as in phase 4."""
+    """The short text of a widget for the decider state, as in phase 4."""
     if widget.widget_type == "insight":
         return f"chart: {widget.title}"
     if widget.widget_type == "map":

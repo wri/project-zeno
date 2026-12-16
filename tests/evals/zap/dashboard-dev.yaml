@@ -97,7 +97,7 @@ cases:
     dashboard: para
     kind: remove
     prompt: remove the tree cover loss chart
-    expect: {action: remove, target: w-para-loss-chart, confirm: true}
+    expect: {action: none}
   - id: dd-19
     dashboard: ghana
     kind: move
@@ -117,7 +117,7 @@ cases:
     dashboard: ghana
     kind: change-period
     prompt: change the period of the alerts chart to the last 6 months
-    expect: {action: change_period, target: w-ghana-alerts-chart, start: "2026-05-12", end: "2026-11-12", relative: true, confirm: true}
+    expect: {action: change_period, target: w-ghana-alerts-chart, start: "2026-05-12", end: "2026-11-12", relative: true, confirm: false}
   - id: dd-23
     dashboard: sebangau
     kind: outside
@@ -253,28 +253,28 @@ cases:
     dashboard: para
     kind: change-period
     prompt: show the primary forest loss chart since 2015
-    expect: {action: change_period, target: w-para-primary-chart, start: "2015-01-01", end: "2026-11-12", confirm: true}
+    expect: {action: change_period, target: w-para-primary-chart, start: "2015-01-01", end: "2026-11-12", confirm: false}
   - id: dd-48
     dashboard: sebangau
     kind: change-period
     prompt: change the fire chart to the years 2019 to 2023
-    expect: {action: change_period, target: w-seb-fire-chart, start: "2019-01-01", end: "2023-12-31", confirm: true}
-  # --- Phase 5: remove (always a confirmation) ---
+    expect: {action: change_period, target: w-seb-fire-chart, start: "2019-01-01", end: "2023-12-31", confirm: false}
+  # --- Phase 5: remove (zap removes nothing: no steps) ---
   - id: dd-49
     dashboard: para
     kind: remove
     prompt: remove the driver chart
-    expect: {action: remove, target: w-para-driver-chart, confirm: true}
+    expect: {action: none}
   - id: dd-50
     dashboard: sebangau
     kind: remove
     prompt: remove the Imagery section but keep the map
-    expect: {action: remove, target: sec-seb-imagery, widgets: false, confirm: true}
+    expect: {action: none}
   - id: dd-51
     dashboard: sebangau
     kind: remove
     prompt: delete the Fires section and everything in it
-    expect: {action: remove, target: sec-seb-fires, widgets: true, confirm: true}
+    expect: {action: none}
   - id: dd-52
     dashboard: ghana
     kind: remove
@@ -285,7 +285,7 @@ cases:
     dashboard: para
     kind: near-titles
     prompt: remove the primary forest loss chart
-    expect: {action: remove, target: w-para-primary-chart, confirm: true}
+    expect: {action: none}
   - id: dd-54
     dashboard: para
     kind: near-titles
@@ -299,7 +299,7 @@ cases:
     add_widgets:
       - {id: w-new-fire-map, kind: map, title: Tree cover loss due to fires, analysis: {dataset: 10, start: "2001-01-01", end: "2025-12-31"}}
     last: [w-new-fire-map]
-    expect: {action: remove, target: w-new-fire-map, confirm: true}
+    expect: {action: none}
   - id: dd-56
     dashboard: ghana
     kind: last-edit
@@ -317,7 +317,7 @@ cases:
     add_widgets:
       - {id: w-new-nrt-chart, kind: chart, title: Integrated alerts by day, section: sec-new-nrt, analysis: {dataset: 11, start: "2026-10-13", end: "2026-11-12"}}
     last: [sec-new-nrt, w-new-nrt-chart]
-    expect: {action: remove, target: sec-new-nrt, widgets: true, confirm: true}
+    expect: {action: none}
   # --- Phase 5: requests that must change nothing ---
   - id: dd-58
     dashboard: para

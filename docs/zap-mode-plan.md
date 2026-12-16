@@ -7,13 +7,27 @@ frontend branch. The backend parts of phase 4 (the dashboard planner, tier
 "8. Dashboard step contract", "Phase 4 result" and "Phase 5 result". The
 other phases have no code.
 
+The decider is the decision model that answers the choice questions of zap.
+`DECISION_PROVIDER` selects it: `gemini` (Gemini Decision 1, the default)
+or `jev` (`typesafe/jev-1.13` on OpenRouter). Both take the same questions
+(`src/shared/decisions.py`), and `scripts/zap_eval.py --decider` runs the
+evals on each. All the results in this document ran on jev, before this
+setting. They are not yet measured on Gemini Decision 1.
+
+Zap only adds to a dashboard and changes its layout (agreed 2026-12-16). It
+removes no widget and no section, and `change_period` adds a new widget and
+keeps the old one. The `remove` action of phase 5 is gone. Sentinel-2
+imagery now renders in the browser from its recipe token (main, #940), so
+`add_imagery` no longer builds a mosaic. The phase 4 and phase 5 results
+below are from before these changes.
+
 ## Goal
 
 Zap mode changes the map from one request, with no agent and no text
 generation. This plan extends it in four directions:
 
 1. Read the place, the time and the numbers of a request with the Clairic
-   extraction model. Keep jev for the decisions.
+   extraction model. Keep the decider for the decisions.
 2. Keep a history of the requests in the browser. The history is a list of
    states, not a conversation.
 3. Add an undo button on the map.
@@ -27,12 +41,12 @@ can come later.
 ## Review of zap mode today
 
 Backend (`src/api/services/zap/`, PR #850): `POST /api/zap` is for admins
-only. It gets the prompt and the current dataset and area. It makes two jev
+only. It gets the prompt and the current dataset and area. It makes two decider
 calls and returns a plan of up to three steps: show a dataset, go to an
 area, chart the dataset for the area. It changes nothing on the server.
 
 Frontend (`wri/project-zeno-next`, branch `feat/zap-mode`, flag `ff=zap`):
-`runZap` runs the steps in order. `ZapPanel` shows the steps and the jev
+`runZap` runs the steps in order. `ZapPanel` shows the steps and the decider
 decisions. The store holds one plan. A new request replaces it.
 
 Limits that this plan removes:
@@ -46,18 +60,18 @@ Limits that this plan removes:
 | No history, no undo | The endpoint has no state, and the store holds one plan | |
 | Map only | `useZapMode` is off on `/dashboards/*`, and no step kind writes a dashboard | |
 | The chart step cannot select a chart | The step runs `/api/analyze`, which builds the default charts of the dataset | |
-| No eval | The tests mock jev. No labelled set measures the plan quality | |
+| No eval | The tests mock the decider. No labelled set measures the plan quality | |
 
 Limits that stay: one area for each request, English place names (this is a
 limit of `search_aois`, not of the model), datasets 9 and 12 not offered.
 
 ## Design
 
-### 1. Clairic for values, jev for decisions
+### 1. Clairic for values, the decider for decisions
 
 The stac-zap tests of 2026-11-12 (`stac-zap/docs/decision-models.md`, Test
 3) give the method. Clairic was correct on 84 of 85 values and on 16 of 16
-requests that option lists cannot hold. jev was correct on 80 of 85 and 0
+requests that option lists cannot hold. The decider (jev) was correct on 80 of 85 and 0
 of 16. The cost increased from $0.00042 to $0.00050 for each request.
 
 Clairic is on the OpenRouter extractions API (`/api/alpha/extractions`,
@@ -92,12 +106,12 @@ Rules that are new for Zeno:
 - `title` holds the words of the user for a name or a note, for example
   "rename the section to Fire season". Zap does not write text itself.
 
-jev keeps these questions: `dataset`, `scope`, the `area` from the
+The decider keeps these questions: `dataset`, `scope`, the `area` from the
 `search_aois` results, `context`, and the new `action`, `target` and
 `view` questions (see below).
 
-Sequence for one request: calls A and B and the first jev call start at the
-same time. Then `search_aois` runs on the place. Then the second jev call
+Sequence for one request: calls A and B and the first decider call start at the
+same time. Then `search_aois` runs on the place. Then the second decider call
 selects the area and the dataset options. The total time stays near 1 s.
 
 Fallback: when Clairic does not answer, the planner asks the `place`,
@@ -131,7 +145,7 @@ the state after it. It shows as a short list of rows:
 - A click on a row puts the map in that state.
 - A new request applies to the state of the selected row. If the row is
   not the last row, the later rows are removed, as in browser history.
-- A chip can open the other options of its decision. jev returns a
+- A chip can open the other options of its decision. The decider returns a
   probability for each option, so the plan can carry the top three. One
   click corrects a wrong dataset or area with no new request.
 
@@ -156,41 +170,40 @@ correct undo needs a stored snapshot or inverse operations. This plan does
 not include that. The user takes back an edit with a new request or with
 the page controls. Because of this:
 
-- A removal always gets a confirmation (see "Tiers and confirmation").
-- A removed widget does not delete its insight, so "add the tree cover loss
-  chart again" can bring it back.
+- Zap removes nothing and replaces nothing. A request to remove something
+  gets no steps and a note that points to the page controls. So a wrong
+  plan adds something or changes the layout, and loses nothing.
 - The row of the last edit names the widget or the section, so a follow-up
-  request such as "remove that" has a clear target. The planner gets the
+  request such as "move that" has a clear target. The planner gets the
   ids of the last edit in `current`, and the `target` question lists them
   first.
 
 ### 5. Zap on a dashboard
 
-On a dashboard page, the first jev call gets an `action` question. The
+On a dashboard page, the first decider call gets an `action` question. The
 area is the area of the dashboard, so the `place` field is not used.
 
 | Action | What zap does | Tier |
 |---|---|---|
 | `add_chart` | Runs `/api/analyze` for the dataset and the period, then adds the insight as a widget | 1 |
 | `add_map` | Adds a map widget for the dataset (`widget_configs.dataset_config`) | 1 |
-| `add_template` | Applies an analysis template. jev selects one of the three templates | 1 |
-| `add_imagery` | Adds a Sentinel-2 imagery widget. The date and `cloud` come from Clairic | 1 |
+| `add_template` | Applies an analysis template. The decider selects one of the four templates | 1 |
+| `add_imagery` | Adds a Sentinel-2 imagery widget, which the browser renders from the recipe token. The date and `cloud` come from Clairic | 1 |
 | `add_section` | Adds an empty section. The title is the `title` field | 1 |
 | `move` | Moves a widget to a section or to the top level | 1 |
 | `resize` | Sets a widget to half width or full width | 1 |
 | `rename` | Changes the name of the dashboard or the title of a section to the `title` field | 1 |
-| `change_period` | Builds one chart widget again for a new period and replaces it | 2 |
-| `remove` | Removes a widget, or a section with or without its widgets | 2 |
+| `change_period` | Adds one chart or map widget again for a new period. The old widget stays | 1 |
 | `none` | Changes nothing | |
 
-The `target` question: for `move`, `resize`, `rename`, `change_period` and
-`remove`, the second jev call selects the widget or the section. The options
+The `target` question: for `move`, `resize`, `rename` and `change_period`,
+the second decider call selects the widget or the section. The options
 are the titles of the widgets and the sections of the dashboard, and "none
-of these". jev selected correctly from up to 250 options in the stac-zap
+of these". The decider (jev) selected correctly from up to 250 options in the stac-zap
 tests, and a dashboard has fewer.
 
 The `view` question: when the dataset has more than one view in
-`src/api/services/charts/views.py`, jev selects the view for `add_chart`.
+`src/api/services/charts/views.py`, the decider selects the view for `add_chart`.
 This needs the view registry of the low AI mode plan (phase 1, not merged).
 
 ### 6. Tiers and confirmation
@@ -199,8 +212,8 @@ This needs the view registry of the low AI mode plan (phase 1, not merged).
 |---|---|---|
 | 0 | Map changes | Applied immediately. Undo is local |
 | 1 | Additions and layout changes on a dashboard | Applied immediately, if each decision is clear. No undo: a new request or the page controls take the edit back |
-| 2 | Removals, replacements, an edit of more than one widget, and each tier 1 edit with a decision that is not clear | The plan shows as a preview. The user confirms or corrects it |
-| 3 | Delete a dashboard, publish a dashboard, more than one area | Not in zap. A note sends the user to the page controls or to the assistant |
+| 2 | Each tier 1 edit with a decision that is not clear | The plan shows as a preview. The user confirms or corrects it |
+| 3 | Remove a widget or a section, delete a dashboard, publish a dashboard, more than one area | Not in zap. A note sends the user to the page controls or to the assistant |
 
 A decision is clear when the probability of the selected option is at
 least 0.7 and at least 0.25 above the second option. For a Clairic field,
@@ -231,13 +244,12 @@ step uses the dashboard endpoints that exist:
 |---|---|
 | `add_chart` | `POST /api/analyze`, then `POST /api/dashboards/{id}/widgets` with the insight |
 | `add_map` | `POST /api/dashboards/{id}/widgets`. The plan step holds the widget config |
-| `add_imagery` | `POST /mosaic/create/{source}/{src_id}`, then `POST /api/dashboards/{id}/widgets`. The plan step holds the widget config |
+| `add_imagery` | `POST /api/dashboards/{id}/widgets`. The plan step holds the widget config with the recipe token |
 | `add_template` | `POST /api/dashboards/{id}/sections/from-template` |
 | `add_section` | `POST /api/dashboards/{id}/sections` |
 | `move`, `resize` | `PATCH /api/dashboards/{id}/widgets/{widget_id}` |
 | `rename` | `PATCH /api/dashboards/{id}` or `PATCH .../sections/{section_id}` |
-| `change_period` | `POST /api/analyze`, add the new widget at the position of the old widget, then remove the old widget |
-| `remove` | `DELETE .../widgets/{widget_id}` or `DELETE .../sections/{section_id}` |
+| `change_period` | `POST /api/analyze` for a chart, then `POST /api/dashboards/{id}/widgets`. The old widget stays |
 
 These endpoints are for the owner only, so zap needs no new access rule
 and no new table. A plan with more than one step is not one transaction. If
@@ -283,17 +295,17 @@ decision fields `key` and `value`, and the edit steps (from
 - `last_widget_ids` and `last_section_ids` (phase 5): the ids of the
   widgets and the sections that the last plan on this dashboard added or
   changed. The `target` question lists these items first and marks them,
-  so "remove that" or "make it full width" selects them. After the steps
+  so "move that" or "make it full width" selects them. After the steps
   run, set them in the state from the responses of the endpoints: the new
   widget of `add_chart`, `add_map`, `add_imagery` and `change_period`, the
   new section of `add_section`, and the new section and its widgets of
   `add_template`. For `move`, `resize` and `rename` of a section, the
-  planner sets them in `plan.state`. After `remove`, they are null.
+  planner sets them in `plan.state`.
 
 `choose` (phase 5, optional) is next to `prompt` and `current`. It holds
 the options that the user selected, as `{decision key: option value}`, for
 example `{"target": "widget:5c1d..."}`. The planner uses these options in
-place of the jev answers. Use it for a chip of a tier 2 preview: send the
+place of the decider answers. Use it for a chip of a tier 2 preview: send the
 same prompt and `current` again, with the `key` of the decision and the
 `value` of the option of the chip. A value that is not an option of the
 question has no effect.
@@ -307,7 +319,7 @@ An admin gets no steps on the dashboard of another user.
 | Field | Content |
 |---|---|
 | `steps` | Zero or one step on a dashboard. |
-| `decisions` | The decisions, as on the map. Each jev decision has `options` (up to three other options, best first, with no "keep" and no "none" option) and `clear`. A Clairic or code decision has `clear` and no `options`. On a dashboard, the jev decisions also have `key` (the decision key for `choose`) and `value` (the id of the selected option), and each option has a `value`. A decision from `choose` has `source: "user"`. |
+| `decisions` | The decisions, as on the map. Each decider decision has `options` (up to three other options, best first, with no "keep" and no "none" option) and `clear`. A Clairic or code decision has `clear` and no `options`. On a dashboard, the decider decisions also have `key` (the decision key for `choose`) and `value` (the id of the selected option), and each option has a `value`. A decision from `choose` has `source: "user"`. |
 | `notes` | A note when the plan has no steps, or when a value changed (for example a canopy cover of 12% becomes 10%). Show the notes to the user. |
 | `state` | The state to send as `current` with the next request on this dashboard. It has the page, the dashboard id, the area of the dashboard, the data of the last addition or new period, and the last-edit ids that the planner knows. |
 | `tier` | 1: apply the steps immediately. 2: show the plan as a preview, and apply it only after the user confirms. Null when there are no steps. A map plan with steps has tier 0. |
@@ -315,11 +327,8 @@ An admin gets no steps on the dashboard of another user.
 
 The tier of a dashboard plan (`src/api/services/zap/tiers.py`):
 
-- `change_period` and `remove` are always tier 2.
-- A plan that changes more than one widget that exists is tier 2: the
-  removal of a section with its widgets, when the section has two or more
-  widgets.
-- Each other plan is tier 1 when all its decisions are clear, else tier 2.
+- A plan is tier 1 when all its decisions are clear, else tier 2. No
+  action is tier 2 on its own, because no action loses data.
 
 A decision option is `{"label": "...", "probability": 0.15}`. The label of
 a dataset option is the dataset name, and the label of an area option is
@@ -327,12 +336,9 @@ the area name. A selected option can go back to the planner as a new
 request, as in phase 3.
 
 For a tier 2 plan, the decisions with `clear: false` are the decisions to
-show with their `options`. A `change_period` or `remove` plan can be tier 2
-with all its decisions clear: then show the step and a confirm button. The
-`target` decision always carries the next targets in its `options`, so the
-preview can ask "Which widget?" with chips. A chip sends `choose` (see
-"Request"). The new plan of a `remove` or `change_period` is tier 2 again:
-show it again for the confirmation.
+show with their `options`. The `target` decision always carries the next
+targets in its `options`, so the preview can ask "Which widget?" with
+chips. A chip sends `choose` (see "Request").
 
 #### Steps
 
@@ -430,42 +436,32 @@ takes tens of seconds. The response has the new section, its widgets and
   "detail": "around 2025-03-16 · ±15 days · ≤10% clouds · Pará, Brazil",
   "args": {
     "dashboard_id": "5b0c4f9e-...",
-    "mosaic": {"source": "gadm", "src_id": "BRA.14_1", "target_date": "2025-03-16", "window_days": 15, "max_cloud_cover": 10, "max_items": 50},
     "widget": {
       "widget_type": "map",
       "insight_id": null,
       "config": {
         "default_view": "map",
-        "imagery": {"provider": "sentinel-2", "tile_url": "...", "tilejson_url": "...", "mosaic_id": "eyJh...", "target_date": "2025-03-16", "window_days": 15, "max_cloud_cover": 10, "aoi_names": ["Pará, Brazil"]}
+        "imagery": {"provider": "sentinel-2", "mosaic_id": "eyJh...", "target_date": "2025-03-16", "window_days": 15, "max_cloud_cover": 10, "aoi_names": ["Pará, Brazil"]}
       }
     }
   }
 }
 ```
 
-1. Send `POST /mosaic/create/{mosaic.source}/{mosaic.src_id}` with the
-   query `target_date`, `window_days`, `max_cloud_cover` and `max_items`
-   from `args.mosaic`. This builds the mosaic.
-2. If the call fails (404: no scenes, 422: the area is too large), stop
-   the step and show the error. Do not add the widget.
-3. Add the statistics of the response to `args.widget.config.imagery`:
-   `item_count`, `start_date` (from `date_start`), `end_date` (from
-   `date_end`), `mean_cloud_cover`, `min_cloud_cover` and
-   `max_cloud_cover_observed` (from `max_cloud_cover`).
-4. Send `args.widget` as the body of
-   `POST /api/dashboards/{dashboard_id}/widgets`.
-
-The planner computes `mosaic_id`, `tile_url` and `tilejson_url` from the
-same recipe as the mosaic service. Thus the `mosaic_id` of the response
-is the same as `config.imagery.mosaic_id`. If it is different, the tile
-URLs in the config are wrong: stop the step and do not add the widget.
+Send `args.widget` as the body of
+`POST /api/dashboards/{dashboard_id}/widgets`. The widget has no tile URL:
+the browser decodes the recipe token in `mosaic_id`, searches the
+Sentinel-2 scenes and draws them, as for the imagery of `show_imagery` and
+of the analysis templates (`src/shared/imagery_recipe.py`). The server
+builds no mosaic.
 
 The imagery dates: with no time in the request, the target date is today
 and the window is 30 days. For a period that runs to today ("recent",
 "the last 2 weeks"), the target date is today and the window is the length
 of the period, from 7 to 30 days. For a period in the past, the target date
 is the middle day and the window is half the period, from 7 to 183 days.
-The maximum cloud cover is the `cloud` value of Clairic, else 20.
+The maximum cloud cover is the `cloud` value of Clairic, else 50, as for
+`show_imagery`: the browser puts the least cloudy scenes on top.
 
 **`add_section`** (phase 5): an empty section. The title is the words of
 the user, from the Clairic `title` field.
@@ -556,14 +552,15 @@ For `target_type` `"section"`, send `args.patch` as the body of
 `"dashboard"`, `section_id` is null and `patch` is `{"name": "..."}`: send
 it as the body of `PATCH /api/dashboards/{dashboard_id}`.
 
-**`change_period`** (phase 5, always tier 2): one chart or one dataset map
-for a new period, in the place of the old widget.
+**`change_period`** (phase 5): one chart or one dataset map again, for a
+new period. The new widget goes to the end of the section of the old
+widget. The old widget stays.
 
 ```json
 {
   "kind": "change_period",
   "title": "New period: Chart \"Tree cover loss per year\"",
-  "detail": "2015–2020 (was 2001–2025) · replaces the widget",
+  "detail": "2015–2020 (was 2001–2025) · a new widget; the old one stays",
   "args": {
     "dashboard_id": "5b0c4f9e-...",
     "widget_id": "8a1e...",
@@ -571,7 +568,6 @@ for a new period, in the place of the old widget.
     "dataset_name": "Tree cover loss",
     "old_start_date": "2001-01-01",
     "old_end_date": "2025-12-31",
-    "replace": true,
     "analyze": {
       "aois": [{"source": "gadm", "src_id": "BRA.14_1", "subtype": "state-province"}],
       "dataset_id": 4,
@@ -584,7 +580,7 @@ for a new period, in the place of the old widget.
       "widget_type": "insight",
       "insight_id": null,
       "config": {"default_view": "chart", "size": "single"},
-      "position": 0,
+      "position": null,
       "section_id": "77c0..."
     }
   }
@@ -596,12 +592,10 @@ for a new period, in the place of the old widget.
    `args.widget.insight_id` to the new insight id. For a map, `analyze` is
    null and `args.widget.config.dataset` is the new map layer.
 2. Send `args.widget` as the body of
-   `POST /api/dashboards/{dashboard_id}/widgets`. It holds the position and
-   the section of the old widget.
-3. If `args.replace` is true, send
-   `DELETE /api/dashboards/{dashboard_id}/widgets/{widget_id}`. If step 1
-   or 2 fails, do not remove the old widget.
-4. Set `last_widget_ids` to the id of the new widget.
+   `POST /api/dashboards/{dashboard_id}/widgets`. It holds the section of
+   the old widget and no position, so the widget goes to the end of that
+   section.
+3. Set `last_widget_ids` to the id of the new widget.
 
 The new widget keeps `size`, `default_view` and `viewport` of the old
 config. It does not keep `chartIds` and `titles` (they name the old
@@ -610,51 +604,19 @@ The planner reads the data of a chart from the first statistics row of its
 insight. A chart with no statistics row (a chart that the agent made with
 code), imagery, an alerts list and a note get no step and a note.
 
-`replace` is false when `CHANGE_PERIOD_REPLACES` in
-`src/api/services/zap/edits.py` is false (open decision 2): then skip
-step 3, and the new widget stands next to the old widget.
-
-**`remove`** (phase 5, always tier 2): a widget, or a section with or
-without its widgets.
-
-```json
-{
-  "kind": "remove",
-  "title": "Remove section: \"Fires\"",
-  "detail": "its 1 widget moves to the top level",
-  "args": {
-    "dashboard_id": "5b0c4f9e-...",
-    "target_type": "section",
-    "widget_id": null,
-    "section_id": "77c0...",
-    "label": "Section \"Fires\" (1 widget)",
-    "delete_widgets": false,
-    "widget_labels": ["Chart \"Tree cover loss due to fires\" in section \"Fires\""]
-  }
-}
-```
-
-- For `target_type` `"widget"`, send
-  `DELETE /api/dashboards/{dashboard_id}/widgets/{widget_id}`. The insight
-  of the widget stays, so "add the chart again" can bring it back.
-- For `"section"`, send
-  `DELETE /api/dashboards/{dashboard_id}/sections/{section_id}?delete_widgets={delete_widgets}`.
-  With `false`, the widgets of the section go to the top level. Show
-  `widget_labels` in the preview.
-
 #### No steps
 
 The plan has no steps and one note when:
 
 - The dashboard does not exist, or the user is not its owner.
 - The dashboard has no area.
-- jev selects `edit` (delete or publish the dashboard, write a note) or
-  `none`.
+- The decider selects `edit` (remove a widget or a section, delete or
+  publish the dashboard, write a note) or `none`.
 - The request is about more than one area, or the parts of an area (for an
   addition only).
 - `add_section` or `rename` with no new name in the words of the user
   (Clairic `title`). Zap writes no text.
-- `move`, `resize`, `rename`, `change_period` or `remove` when jev selects
+- `move`, `resize`, `rename` or `change_period` when the decider selects
   "none of these" for the target. Zap does not guess a target.
 - `move` to a place that is not on the dashboard, or to the place where the
   widget is now. `move` on a dashboard with no section and no widget in a
@@ -670,17 +632,17 @@ The plan has no steps and one note when:
 
 #### The `action` question
 
-jev gets the `action` question in its first call on a dashboard page. The
+The decider gets the `action` question in its first call on a dashboard page. The
 options are `add_chart`, `add_map`, `add_template`, `add_imagery`,
-`add_section`, `move`, `resize`, `rename`, `change_period`, `remove`,
-`edit` and `none`. The `edit` option is not in section 5. It catches the
-actions that stay outside zap (tier 3), so that jev does not select an
+`add_section`, `move`, `resize`, `rename`, `change_period`, `edit` and
+`none`. The `edit` option is not in section 5. It catches the
+actions that stay outside zap (tier 3), so that the decider does not select an
 addition or an edit for them. `edit` and `none` give no steps.
 
 #### The `target` question
 
-For `move`, `resize`, `rename`, `change_period` and `remove`, a second jev
-call asks the `target` question. Its options are the items of the
+For `move`, `resize`, `rename` and `change_period`, a second decider call
+asks the `target` question. Its options are the items of the
 dashboard, each with a readable label, and "none of these":
 
 | Action | Options |
@@ -688,20 +650,16 @@ dashboard, each with a readable label, and "none of these":
 | `move`, `resize` | The widgets |
 | `change_period` | The charts and the dataset maps that zap can build again |
 | `rename` | The dashboard name and the sections |
-| `remove` | The widgets and the sections |
 
 A widget label is its kind, its title and its place:
 `Chart "Tree cover loss per year" in section "Overview"`. A section label
 has the number of its widgets: `Section "Fires" (2 widgets)`. The items of
 `last_widget_ids` and `last_section_ids` come first, with the mark
-"The last edit: ". The jev state also has a "Last edit" line.
+"The last edit: ". The decider state also has a "Last edit" line.
 
 The same call asks the other choices of the action: `destination` for
-`move` (each section and "the top level"), `size` for `resize` (half width
-or full width), and `widgets` for `remove` when the dashboard has sections
-("keep its widgets", the default, or "remove its widgets with the
-section"). The `widgets` decision is in the plan only when the target is a
-section.
+`move` (each section and "the top level") and `size` for `resize` (half
+width or full width).
 
 ## Eval
 
@@ -722,7 +680,7 @@ be measured.
 
 ## Baseline
 
-Run on 2026-11-12 with jev `typesafe/jev-1.13`, the planner of `main` at
+Run on 2026-11-12 with the decider jev (`typesafe/jev-1.13`), the planner of `main` at
 `1784eab6`, and the map set in `tests/evals/zap/` (51 dev cases, 53 test
 cases). `scripts/zap_eval.py` runs the set. `tests/evals/zap/README.md`
 gives the scoring rules. The raw results are in
@@ -757,18 +715,18 @@ Cases with all tested fields correct, for each kind of case:
 
 What the baseline shows:
 
-- **Time is the weakest field.** jev changes each free range to the nearest
+- **Time is the weakest field.** The decider changes each free range to the nearest
   option: "from 2015 to 2020" becomes "since 2015", "2010-2015" becomes
   the full record. Each month or day of the alerts becomes its year.
   "The last 3 months" and "the last 6 months" become the last 12 months.
   A range that ends before today, such as "between 2001 and 2024", also
   ends on the last date of the dataset.
 - **The area fails in the `place` question, not in the area question.**
-  In all 10 failures, the span that jev selected has extra words
+  In all 10 failures, the span that the decider selected has extra words
   ("Corona Forestal protected area", "in Cogo Eq Guinea", "Las Palmas
   Canarias ESP"), a possessive ("Indonesia's"), a name that is not English
   ("España"), or no word breaks (Chinese). Then `search_aois` finds no
-  area, or jev rejects all the areas that it finds.
+  area, or the decider rejects all the areas that it finds.
 - **Long place names did not fail.** `search_aois` found the area from a
   span of four words for all six cases. The limit of four words is real,
   but this set does not show it.
@@ -784,7 +742,7 @@ context layer and canopy cover.
 
 ## Phase 2 result
 
-Run on 2026-11-12 with jev `typesafe/jev-1.13`, Clairic
+Run on 2026-11-12 with the decider jev (`typesafe/jev-1.13`), Clairic
 `cloudflare/clairic` (`cloudflare/clairic-20261029`) and the same map set
 as the baseline. The field instructions and the calendar rules were tuned
 on the dev part only. The test part ran one time, after the tuning. The raw
@@ -830,12 +788,12 @@ What changed in the planner:
 
 - Clairic call A (the request only) gives the place and the canopy cover.
   Clairic call B (the app context, today's date and the request) gives the
-  time. Both calls and the first jev call start at the same time.
+  time. Both calls and the first decider call start at the same time.
 - Code makes the range for these time words: whole years ("in 2025",
   "2015-2020", "since 2015", "until 2010"), months in English ("March
   2026", "from January to April 2025", "since May"), seasons, quarters,
   half years, periods back from today, "recent" (the last 12 months, as the
-  jev option) and "all years". On the dev part, Clairic gave a wrong last
+  decider option) and "all years". On the dev part, Clairic gave a wrong last
   day for most years and some months, for example 2026-12-12 for "in 2025"
   and 2026-03-02 for "March 2026". "Today" or "now" alone names no time.
   In the two runs, code made 56 of the 104 ranges.
@@ -846,27 +804,27 @@ What changed in the planner:
 - The canopy cover snaps to the nearest value of the dataset. A value more
   than 5 points from a permitted value adds a note.
 - The planner starts from the full `current` and changes only what the
-  request names. jev gets a `keep` option for the forest type when the map
+  request names. The decider gets a `keep` option for the forest type when the map
   shows one. When the current dates are all the dates of the current
   dataset, they do not count as a selected period.
-- Each decision has a `source`: `jev`, `clairic` or `code`. `ZapPlan.state`
+- Each decision has a `source`: `decider`, `clairic` or `code`. `ZapPlan.state`
   is the state after the steps.
 - A Clairic call that gets a 429 or a 5xx error tries again one time after
   0.3 s. The dev runs got "Capacity temporarily exceeded" (429) when many
   calls ran at the same time.
 
-The fallback: the first jev call also asks the `place` and `period`
+The fallback: the first decider call also asks the `place` and `period`
 questions of phase 1, so a Clairic failure adds no time. When call A fails,
-the planner uses the jev place and asks the jev `canopy` question. When
-call B fails, or its answers make no range, the planner uses the jev period.
+the planner uses the decider place and asks the decider `canopy` question. When
+call B fails, or its answers make no range, the planner uses the decider period.
 The unit tests cover each case. A dev run with a wrong extractions URL
 (all Clairic calls fail) gave dataset 51/51, area 47/51, time 31/50, context
 layer 32/35, canopy cover 29/29, no change 4/5 and all fields 26/51, with
-each value from jev. This is near the dev baseline (45, 32, 32, 29, 4 and
+each value from the decider. This is near the dev baseline (45, 32, 32, 29, 4 and
 25).
 
 The cost: the median time of a plan increased by about 120 ms. The first
-jev call still asks the `place` and `period` questions, so the jev cost
+The decider call still asks the `place` and `period` questions, so the decider cost
 did not decrease, and the two Clairic calls add about $0.00004 each.
 
 The cases that still fail:
@@ -874,10 +832,10 @@ The cases that still fail:
 | Case | Field | Cause |
 |---|---|---|
 | d-14, d-16 | Area | The name is not English ("España", "中国"). Clairic gives the words of the request and does not translate them. `search_aois` finds English names only |
-| d-10 | Area | jev selects the municipality of Huelva, not the province (probability 0.5) |
+| d-10 | Area | The decider selects the municipality of Huelva, not the province (probability 0.5) |
 | t-05 | Area | The place words "Blackfeet Indian reservation in Montana USA" find no area, also in the cleaned form. The baseline found it from a shorter span. A new failure |
 | t-06 | Area | "Champoton community land in Mexico" finds no area. The baseline also failed |
-| d-23, t-12 | Context layer | jev selects no forest type for "deforestation". The baseline also failed |
+| d-23, t-12 | Context layer | The decider selects no forest type for "deforestation". The baseline also failed |
 | t-15 | Time | The request compares two months. Clairic gives the first month only. The expected range has both months |
 | t-20 | Time | The request compares two periods. Clairic gives the first period, 2000-2010. The expected range is the whole record. A new failure |
 | t-30 | Time | "last month": Clairic gives 2026-10-01 to 2026-10-12, not the full month. The rule for a period back from today leaves "last month" to Clairic |
@@ -891,7 +849,7 @@ t-30 and t-31 are in the test part.
 
 ## Phase 4 result
 
-The backend part of phase 4 ran on 2026-11-12 with jev `typesafe/jev-1.13`
+The backend part of phase 4 ran on 2026-11-12 with the decider jev (`typesafe/jev-1.13`)
 and Clairic `cloudflare/clairic`. The dashboard set is in
 `tests/evals/zap/` (`dashboards.yaml`, `dashboard-dev.yaml` with 32 cases,
 `dashboard-test.yaml` with 32 cases). `tests/evals/zap/README.md` gives the
@@ -935,11 +893,11 @@ The cases that fail:
 
 | Case | Field | Cause | Confirmation |
 |---|---|---|---|
-| dd-14 | Action | "add the analysis of natural forest loss since 2021": jev selects `add_chart` (0.55), not `add_template` (0.45). The chart is tree cover loss in natural forest since 2021, which is near to the request | Yes |
-| dd-30 | Action | "tree cover loss" alone: jev selects `none` (0.77). No steps, so nothing wrong is added | |
+| dd-14 | Action | "add the analysis of natural forest loss since 2021": the decider selects `add_chart` (0.55), not `add_template` (0.45). The chart is tree cover loss in natural forest since 2021, which is near to the request | Yes |
+| dd-30 | Action | "tree cover loss" alone: the decider selects `none` (0.77). No steps, so nothing wrong is added | |
 | dt-10 | Time | "the last month": Clairic gives 2026-10-01 to 2026-10-12. The same failure as t-30 of the map set | **No** |
 | dt-18 | Time | "December 2024 to February 2025": the month rule takes one year only. The same failure as t-31 of the map set. The imagery is around 2025-01-01, ±32 days, which is near to the request | **No** |
-| dt-32 | Dataset | "and a chart of it at 10% canopy" after tree cover loss: jev selects tree cover (2000), probability 0.63 | Yes |
+| dt-32 | Dataset | "and a chart of it at 10% canopy" after tree cover loss: the decider selects tree cover (2000), probability 0.63 | Yes |
 | dt-03 | Confirmation | "a chart of the integrated alerts in October 2026": correct, but the action probability is 0.62 | Yes, not necessary |
 | dt-29 | Confirmation | "deforestation": correct (a tree cover loss chart), but with no confirmation. The case expects one, because the request does not say chart or map | No |
 
@@ -997,7 +955,7 @@ dashboard.
 
 ## Phase 5 result
 
-The backend part of phase 5 ran on 2026-11-12 with jev `typesafe/jev-1.13`
+The backend part of phase 5 ran on 2026-11-12 with the decider jev (`typesafe/jev-1.13`)
 and Clairic `cloudflare/clairic`. It adds the actions `add_section`,
 `move`, `resize`, `rename`, `change_period` and `remove`, the `target`
 question, the Clairic `title` field, the last-edit ids, `choose`, and the
@@ -1078,9 +1036,9 @@ The cases that fail:
 
 | Case | Field | Cause | Confirmation |
 |---|---|---|---|
-| dd-02 | Action | "chart primary forest loss between 2002 and 2010": jev selects `change_period` (0.85) of the "Primary forest loss per year" chart. The new board has this chart, so the request can mean it | Yes (`change_period`) |
-| dd-12 | Action | "add the near real-time monitoring section": jev selects `add_section` (0.53), not `add_template` (0.47). The title is "near real-time monitoring section" | Yes |
-| dd-34 | Action | "add Sentinel-2 imagery from November 2023 to March 2024": jev selects `change_period` (0.88). No target fits, so the plan has no steps | No steps |
+| dd-02 | Action | "chart primary forest loss between 2002 and 2010": the decider selects `change_period` (0.85) of the "Primary forest loss per year" chart. The new board has this chart, so the request can mean it | Yes (`change_period`) |
+| dd-12 | Action | "add the near real-time monitoring section": the decider selects `add_section` (0.53), not `add_template` (0.47). The title is "near real-time monitoring section" | Yes |
+| dd-34 | Action | "add Sentinel-2 imagery from November 2023 to March 2024": the decider selects `change_period` (0.88). No target fits, so the plan has no steps | No steps |
 | dd-30 | Action | "tree cover loss" alone: `none`, as in phase 4 | No steps |
 | dt-32 | Dataset | "and a chart of it at 10% canopy": tree cover (2000), as in phase 4 | Yes |
 | dt-45 | Target | "show the fire chart for 2024 only": the flux chart (0.53), the fire chart second (0.28). The preview shows the fire chart as the first chip | Yes |
@@ -1150,7 +1108,7 @@ Each phase is one or more PRs and can ship alone behind `ff=zap`.
 | Phase | Content | Done when |
 |---|---|---|
 | 1 (done, 2026-11-12) | Map eval set and script. Baseline of zap today | The baseline numbers are in this document (see "Baseline") |
-| 2 (done, 2026-11-12) | `extract.py` with the jev fallback. Full `ZapCurrent`. `state` in the plan | The map set is better than the baseline on time and area, and not worse on dataset, context layer and canopy cover |
+| 2 (done, 2026-11-12) | `extract.py` with the decider fallback. Full `ZapCurrent`. `state` in the plan | The map set is better than the baseline on time and area, and not worse on dataset, context layer and canopy cover |
 | 3 | History trail in the browser, with its row limit, and undo on the map (frontend). Top options in the decisions (the backend sends them since phase 4) | A follow-up request keeps the earlier settings; undo and row selection restore the map |
 | 4 (backend done, 2026-11-12) | Zap on dashboards, tier 1 additions: `action` question, the dashboard steps in the frontend, the dashboard trail. Backend: the dashboard planner, the step contract ("8. Dashboard step contract"), `tier`, `needs_confirmation` and the top options of the decisions, the dashboard eval set | A request adds a chart, a map, a template or imagery to a dashboard, and the trail shows the edit |
 | 5 (backend done, 2026-11-12) | Tier 1 layout edits and tier 2 edits: `target` question, preview and confirmation, thresholds from the dashboard set. Backend: the edit steps and their contract, the `target` question, the Clairic `title`, the last-edit ids, `choose`, the month rules, the dashboard set for the edits ("Phase 5 result") | No wrong removal is applied with no confirmation in the dashboard set; "remove that" after an addition removes the added widget |
@@ -1159,8 +1117,8 @@ Each phase is one or more PRs and can ship alone behind `ff=zap`.
 ## Risks
 
 - **Alpha APIs.** The decisions API and the extractions API are alpha, and
-  Clairic is a preview. The fallback covers Clairic. Nothing covers jev.
-- **Declines.** jev declines poorly (PR #841). On a dashboard, a wrong
+  Clairic is a preview. The fallback covers Clairic. Nothing covers the decider.
+- **Declines.** The decider declines poorly (PR #841, measured on jev). On a dashboard, a wrong
   `action` is worse than on the map, because it writes data. Tier 2 and the
   thresholds are the protection, and the dashboard set must have decline
   cases.
@@ -1186,16 +1144,21 @@ Agreed on 2026-11-12:
 - **Undo on dashboards.** None in this plan. The user makes a new request
   to take back an edit. A real undo can come later.
 
+Agreed on 2026-12-16:
+
+- **Additive only.** Zap adds to a dashboard and changes its layout
+  (`move`, `resize`, `rename`). It removes nothing. `change_period` keeps
+  the old widget. This closes open decision 2.
+- **The decider.** `DECISION_PROVIDER` selects it, Gemini Decision 1 by
+  default. jev stays available for benchmarks.
+
 Open, for agreement before phase 2:
 
 1. **Where dashboard steps run.** Proposed: in the frontend, through the
    dashboard endpoints that exist. With no undo, a server apply endpoint
    has no clear benefit. It can come with a real undo.
-2. **`change_period`.** Proposed: replace the widget after a confirmation.
-   The alternative keeps the old widget and adds the new one next to it,
-   which loses nothing but leaves the user to remove the old one. Phase 5
-   replaces it. `CHANGE_PERIOD_REPLACES` in `src/api/services/zap/edits.py`
-   selects the alternative (the step then has `replace: false`).
+2. **`change_period`.** Closed on 2026-12-16: the new widget goes next to
+   the old one, and the old one stays.
 3. **Text.** Proposed: zap writes no text. A name or a note is the words of
    the user from the `title` field. Text widgets with new text stay with
    the assistant.

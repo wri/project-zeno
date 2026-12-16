@@ -1,5 +1,5 @@
 """Tests for the zap edits on a dashboard page (phase 5): add_section,
-move, resize, rename, change_period and remove, with jev and Clairic
+move, resize, rename, change_period and remove, with decider and Clairic
 mocked."""
 
 from datetime import date
@@ -10,12 +10,12 @@ from src.api.services.zap import dashboard as zd
 from src.api.services.zap import edits, planner
 from src.api.services.zap import options as o
 from src.api.services.zap.board import BoardSection, BoardWidget
+from src.api.services.zap.decider import Answer
 from src.api.services.zap.extract import (
     ExtractError,
     NumberExtraction,
     TimeExtraction,
 )
-from src.api.services.zap.jev import Answer
 from src.api.services.zap.models import ZapArea, ZapCurrent
 from src.api.services.zap.tiers import dashboard_tier
 
@@ -120,7 +120,7 @@ def _first(action):
 
 
 @pytest.fixture
-def jev(monkeypatch):
+def decider(monkeypatch):
     calls = []
 
     def install(*rounds):
@@ -180,8 +180,8 @@ def _target_options(calls):
 # --- add_section --------------------------------------------------------------
 
 
-async def test_add_section_uses_the_words_of_the_user(jev, clairic):
-    calls = jev(_first("add_section"))
+async def test_add_section_uses_the_words_of_the_user(decider, clairic):
+    calls = decider(_first("add_section"))
     clairic(title="Fire season")
 
     plan = await _plan("add a section called Fire season")
@@ -197,8 +197,8 @@ async def test_add_section_uses_the_words_of_the_user(jev, clairic):
     assert len(calls) == 1
 
 
-async def test_add_section_with_no_title_adds_nothing(jev, clairic):
-    jev(_first("add_section"))
+async def test_add_section_with_no_title_adds_nothing(decider, clairic):
+    decider(_first("add_section"))
     clairic(title=None)
 
     plan = await _plan("add a section")
@@ -208,9 +208,9 @@ async def test_add_section_with_no_title_adds_nothing(jev, clairic):
 
 
 async def test_add_section_with_a_title_that_is_not_clear_needs_a_confirmation(
-    jev, clairic
+    decider, clairic
 ):
-    jev(_first("add_section"))
+    decider(_first("add_section"))
     clairic(title="Fires", title_p=0.6)
 
     plan = await _plan("add a section Fires")
@@ -222,8 +222,8 @@ async def test_add_section_with_a_title_that_is_not_clear_needs_a_confirmation(
 # --- The target question -------------------------------------------------------
 
 
-async def test_target_options_are_the_widgets_with_labels(jev, clairic):
-    calls = jev(_first("resize"), _round(target="w1", size="double"))
+async def test_target_options_are_the_widgets_with_labels(decider, clairic):
+    calls = decider(_first("resize"), _round(target="w1", size="double"))
 
     await _plan("make the loss chart full width")
 
@@ -237,20 +237,22 @@ async def test_target_options_are_the_widgets_with_labels(jev, clairic):
     }
 
 
-async def test_remove_targets_hold_the_widgets_and_the_sections(jev, clairic):
-    calls = jev(_first("remove"), _round(target="s2", widgets="keep_widgets"))
+async def test_remove_is_not_an_action(decider, clairic):
+    calls = decider(_first("edit"))
 
-    await _plan("remove the fires section")
+    plan = await _plan("remove the fires section")
 
-    options = _target_options(calls)
-    assert options["s1"] == 'Section "Overview" (1 widget)'
-    assert options["s2"] == 'Section "Fires" (1 widget)'
-    assert "w4" in options
-    assert "widgets" in calls[-1][1]
+    assert "remove" not in calls[0][1]["action"].options
+    assert "remove" in calls[0][1]["action"].options["edit"]
+    assert plan.steps == []
+    assert plan.notes == [zd.NOTE_EDIT]
+    assert len(calls) == 1
 
 
-async def test_rename_targets_are_the_dashboard_and_the_sections(jev, clairic):
-    calls = jev(_first("rename"), _round(target="dashboard"))
+async def test_rename_targets_are_the_dashboard_and_the_sections(
+    decider, clairic
+):
+    calls = decider(_first("rename"), _round(target="dashboard"))
     clairic(title="Pará fires")
 
     await _plan("rename the dashboard to Pará fires")
@@ -258,11 +260,11 @@ async def test_rename_targets_are_the_dashboard_and_the_sections(jev, clairic):
     assert set(_target_options(calls)) == {"dashboard", "s1", "s2", o.NONE}
 
 
-async def test_last_edit_targets_come_first_and_are_marked(jev, clairic):
-    calls = jev(_first("remove"), _round(target="w3"))
+async def test_last_edit_targets_come_first_and_are_marked(decider, clairic):
+    calls = decider(_first("resize"), _round(target="w3", size="single"))
     current = PAGE.model_copy(update={"last_widget_ids": ["w-fire"]})
 
-    plan = await _plan("remove that", current=current)
+    plan = await _plan("make that half width", current=current)
 
     keys = list(_target_options(calls))
     assert keys[0] == "w3"
@@ -271,32 +273,37 @@ async def test_last_edit_targets_come_first_and_are_marked(jev, clairic):
     assert plan.steps[0].args["widget_id"] == "w-fire"
 
 
-async def test_last_section_ids_mark_a_section(jev, clairic):
-    calls = jev(_first("remove"), _round(target="s2", widgets="with_widgets"))
+async def test_last_section_ids_mark_a_section(decider, clairic):
+    calls = decider(_first("rename"), _round(target="s2"))
+    clairic(title="Fire season")
     current = PAGE.model_copy(update={"last_section_ids": ["sec-fires"]})
 
-    await _plan("remove that", current=current)
+    await _plan("rename that to Fire season", current=current)
 
+    # The dashboard name comes first, then the section of the last edit.
     assert list(_target_options(calls))[0] == "s2"
 
 
-async def test_a_target_that_is_not_found_changes_nothing(jev, clairic):
-    jev(_first("remove"), _round(target=o.NONE))
+async def test_a_target_that_is_not_found_changes_nothing(decider, clairic):
+    decider(_first("resize"), _round(target=o.NONE, size="double"))
 
-    plan = await _plan("remove the land cover chart")
+    plan = await _plan("make the land cover chart full width")
 
     assert plan.steps == []
     assert plan.notes == [edits.NOTE_NO_TARGET]
     assert plan.tier is None
 
 
-async def test_the_target_decision_holds_the_next_targets(jev, clairic):
-    jev(
-        _first("remove"),
-        _round(target=_answer("w1", 0.5, w3=0.4, w2=0.05, none=0.05)),
+async def test_the_target_decision_holds_the_next_targets(decider, clairic):
+    decider(
+        _first("resize"),
+        _round(
+            target=_answer("w1", 0.5, w3=0.4, w2=0.05, none=0.05),
+            size="double",
+        ),
     )
 
-    plan = await _plan("remove the loss chart")
+    plan = await _plan("make the loss chart full width")
 
     target = next(d for d in plan.decisions if d.key == "target")
     assert target.clear is False
@@ -308,8 +315,8 @@ async def test_the_target_decision_holds_the_next_targets(jev, clairic):
     assert target.options[0].label.startswith('Chart "Tree cover loss due')
 
 
-async def test_choose_replaces_the_jev_target(jev, clairic):
-    jev(
+async def test_choose_replaces_the_decider_target(decider, clairic):
+    decider(
         _first("move"),
         _round(target=_answer("w1", 0.5, w3=0.4), destination="top"),
     )
@@ -326,8 +333,10 @@ async def test_choose_replaces_the_jev_target(jev, clairic):
     assert plan.tier == 1
 
 
-async def test_choose_with_an_unknown_value_keeps_the_jev_answer(jev, clairic):
-    jev(_first("move"), _round(target="w1", destination="top"))
+async def test_choose_with_an_unknown_value_keeps_the_decider_answer(
+    decider, clairic
+):
+    decider(_first("move"), _round(target="w1", destination="top"))
 
     plan = await _plan(
         "move the loss chart to the top", choose={"target": "widget:nope"}
@@ -339,8 +348,8 @@ async def test_choose_with_an_unknown_value_keeps_the_jev_answer(jev, clairic):
 # --- move ---------------------------------------------------------------------
 
 
-async def test_move_to_a_section(jev, clairic):
-    jev(_first("move"), _round(target="w2", destination="s2"))
+async def test_move_to_a_section(decider, clairic):
+    decider(_first("move"), _round(target="w2", destination="s2"))
 
     plan = await _plan("move the loss map to the fires section")
 
@@ -357,8 +366,8 @@ async def test_move_to_a_section(jev, clairic):
     assert plan.state.last_widget_ids == ["w-map"]
 
 
-async def test_move_to_the_top_level_sends_a_null_section(jev, clairic):
-    jev(_first("move"), _round(target="w1", destination="top"))
+async def test_move_to_the_top_level_sends_a_null_section(decider, clairic):
+    decider(_first("move"), _round(target="w1", destination="top"))
 
     plan = await _plan("take the loss chart out of its section")
 
@@ -366,8 +375,8 @@ async def test_move_to_the_top_level_sends_a_null_section(jev, clairic):
     assert plan.steps[0].detail == "to the top level"
 
 
-async def test_move_to_the_same_place_changes_nothing(jev, clairic):
-    jev(_first("move"), _round(target="w1", destination="s1"))
+async def test_move_to_the_same_place_changes_nothing(decider, clairic):
+    decider(_first("move"), _round(target="w1", destination="s1"))
 
     plan = await _plan("move the loss chart to the overview")
 
@@ -375,8 +384,10 @@ async def test_move_to_the_same_place_changes_nothing(jev, clairic):
     assert "already in" in plan.notes[0]
 
 
-async def test_move_to_a_place_that_is_not_there_changes_nothing(jev, clairic):
-    jev(_first("move"), _round(target="w1", destination=o.NONE))
+async def test_move_to_a_place_that_is_not_there_changes_nothing(
+    decider, clairic
+):
+    decider(_first("move"), _round(target="w1", destination=o.NONE))
 
     plan = await _plan("move the loss chart to the drivers section")
 
@@ -384,8 +395,8 @@ async def test_move_to_a_place_that_is_not_there_changes_nothing(jev, clairic):
     assert plan.notes == [edits.NOTE_NO_DESTINATION]
 
 
-async def test_an_unclear_destination_needs_a_confirmation(jev, clairic):
-    jev(
+async def test_an_unclear_destination_needs_a_confirmation(decider, clairic):
+    decider(
         _first("move"),
         _round(target="w1", destination=_answer("s2", 0.55, top=0.4)),
     )
@@ -399,8 +410,8 @@ async def test_an_unclear_destination_needs_a_confirmation(jev, clairic):
 # --- resize -------------------------------------------------------------------
 
 
-async def test_resize_sends_the_full_config(jev, clairic):
-    jev(_first("resize"), _round(target="w1", size="double"))
+async def test_resize_sends_the_full_config(decider, clairic):
+    decider(_first("resize"), _round(target="w1", size="double"))
 
     plan = await _plan("make the loss chart full width")
 
@@ -418,9 +429,9 @@ async def test_resize_sends_the_full_config(jev, clairic):
     assert plan.tier == 1
 
 
-async def test_resize_to_the_same_width_changes_nothing(jev, clairic):
+async def test_resize_to_the_same_width_changes_nothing(decider, clairic):
     # A map with no size is full width.
-    jev(_first("resize"), _round(target="w2", size="double"))
+    decider(_first("resize"), _round(target="w2", size="double"))
 
     plan = await _plan("make the loss map full width")
 
@@ -431,8 +442,8 @@ async def test_resize_to_the_same_width_changes_nothing(jev, clairic):
 # --- rename -------------------------------------------------------------------
 
 
-async def test_rename_a_section(jev, clairic):
-    jev(_first("rename"), _round(target="s2"))
+async def test_rename_a_section(decider, clairic):
+    decider(_first("rename"), _round(target="s2"))
     clairic(title="Fire season")
 
     plan = await _plan("rename the fires section to Fire season")
@@ -451,8 +462,8 @@ async def test_rename_a_section(jev, clairic):
     assert plan.state.last_section_ids == ["sec-fires"]
 
 
-async def test_rename_the_dashboard(jev, clairic):
-    jev(_first("rename"), _round(target="dashboard"))
+async def test_rename_the_dashboard(decider, clairic):
+    decider(_first("rename"), _round(target="dashboard"))
     clairic(title="Pará fires")
 
     plan = await _plan("call this dashboard Pará fires")
@@ -463,8 +474,8 @@ async def test_rename_the_dashboard(jev, clairic):
     assert args["patch"] == {"name": "Pará fires"}
 
 
-async def test_rename_with_no_title_asks_no_target(jev, clairic):
-    calls = jev(_first("rename"))
+async def test_rename_with_no_title_asks_no_target(decider, clairic):
+    calls = decider(_first("rename"))
     clairic(title=None)
 
     plan = await _plan("rename the fires section")
@@ -474,8 +485,8 @@ async def test_rename_with_no_title_asks_no_target(jev, clairic):
     assert len(calls) == 1
 
 
-async def test_rename_when_clairic_fails_changes_nothing(jev, clairic):
-    jev(_first("rename"))
+async def test_rename_when_clairic_fails_changes_nothing(decider, clairic):
+    decider(_first("rename"))
     clairic(fail=True)
 
     plan = await _plan("rename the fires section to Fire season")
@@ -486,8 +497,8 @@ async def test_rename_when_clairic_fails_changes_nothing(jev, clairic):
 # --- change_period ------------------------------------------------------------
 
 
-async def test_change_period_of_a_chart_replaces_it(jev, clairic):
-    jev(_first("change_period"), _round(target="w1"))
+async def test_change_period_of_a_chart_adds_a_new_widget(decider, clairic):
+    decider(_first("change_period"), _round(target="w1"))
     clairic(time=("2015-01-01", "2020-12-31"))
 
     plan = await _plan("show the loss chart for 2015 to 2020")
@@ -496,7 +507,7 @@ async def test_change_period_of_a_chart_replaces_it(jev, clairic):
     assert step.kind == "change_period"
     args = step.args
     assert args["widget_id"] == "w-loss"
-    assert args["replace"] is True
+    assert "replace" not in args
     assert args["old_start_date"] == "2001-01-01"
     assert args["analyze"] == {
         "aois": [
@@ -512,22 +523,25 @@ async def test_change_period_of_a_chart_replaces_it(jev, clairic):
         "context_layer": "primary_forest",
         "canopy_cover": 30,
     }
-    # The place of the old widget; the old chart ids do not stay.
+    # The section of the old widget, at its end; the old chart ids do not
+    # stay. The old widget stays.
     assert args["widget"] == {
         "widget_type": "insight",
         "insight_id": None,
         "config": {"default_view": "chart", "size": "single"},
-        "position": 0,
+        "position": None,
         "section_id": "sec-overview",
     }
-    assert plan.tier == 2
-    assert plan.needs_confirmation is True
+    assert "the old one stays" in step.detail
+    # Nothing is lost, so clear decisions need no confirmation.
+    assert plan.tier == 1
+    assert plan.needs_confirmation is False
     assert plan.state.dataset_id == 4
     assert plan.state.start_date == "2015-01-01"
 
 
-async def test_change_period_of_a_map_gives_a_new_layer(jev, clairic):
-    jev(_first("change_period"), _round(target="w2"))
+async def test_change_period_of_a_map_gives_a_new_layer(decider, clairic):
+    decider(_first("change_period"), _round(target="w2"))
     clairic(time=("2020-01-01", "2020-12-31"))
 
     plan = await _plan("show 2020 on the loss map")
@@ -540,21 +554,8 @@ async def test_change_period_of_a_map_gives_a_new_layer(jev, clairic):
     assert args["widget"]["section_id"] is None
 
 
-async def test_change_period_can_keep_the_old_widget(
-    jev, clairic, monkeypatch
-):
-    monkeypatch.setattr(edits, "CHANGE_PERIOD_REPLACES", False)
-    jev(_first("change_period"), _round(target="w1"))
-    clairic(time=("2015-01-01", "2020-12-31"))
-
-    plan = await _plan("show the loss chart for 2015 to 2020")
-
-    assert plan.steps[0].args["replace"] is False
-    assert "next to it" in plan.steps[0].detail
-
-
-async def test_change_period_with_no_time_asks_no_target(jev, clairic):
-    calls = jev(_first("change_period"))
+async def test_change_period_with_no_time_asks_no_target(decider, clairic):
+    calls = decider(_first("change_period"))
 
     plan = await _plan("change the period of the loss chart")
 
@@ -563,8 +564,8 @@ async def test_change_period_with_no_time_asks_no_target(jev, clairic):
     assert len(calls) == 1
 
 
-async def test_change_period_targets_only_widgets_with_data(jev, clairic):
-    calls = jev(_first("change_period"), _round(target="w1"))
+async def test_change_period_targets_only_widgets_with_data(decider, clairic):
+    calls = decider(_first("change_period"), _round(target="w1"))
     clairic(time=("2015-01-01", "2020-12-31"))
 
     await _plan("show the loss chart since 2015")
@@ -573,8 +574,10 @@ async def test_change_period_targets_only_widgets_with_data(jev, clairic):
     assert "w4" not in _target_options(calls)
 
 
-async def test_change_period_to_the_same_dates_changes_nothing(jev, clairic):
-    jev(_first("change_period"), _round(target="w2"))
+async def test_change_period_to_the_same_dates_changes_nothing(
+    decider, clairic
+):
+    decider(_first("change_period"), _round(target="w2"))
     clairic(time=("2001-01-01", "2025-12-31"))
 
     plan = await _plan("show the loss map for 2001 to 2025")
@@ -583,77 +586,11 @@ async def test_change_period_to_the_same_dates_changes_nothing(jev, clairic):
     assert "already shows" in plan.notes[0]
 
 
-# --- remove -------------------------------------------------------------------
-
-
-async def test_remove_a_widget_always_needs_a_confirmation(jev, clairic):
-    jev(_first("remove"), _round(target="w2", widgets="keep_widgets"))
-
-    plan = await _plan("remove the loss map")
-
-    step = plan.steps[0]
-    assert step.kind == "remove"
-    assert step.args == {
-        "dashboard_id": BOARD.id,
-        "target_type": "widget",
-        "widget_id": "w-map",
-        "section_id": None,
-        "label": 'Map "Tree cover loss" at the top level',
-        "delete_widgets": False,
-        "widget_labels": [],
-    }
-    # Clear decisions, still tier 2.
-    assert all(d.clear for d in plan.decisions)
-    assert plan.tier == 2
-    assert plan.needs_confirmation is True
-    # The widgets question is not a decision of a widget removal.
-    assert "widgets" not in {d.key for d in plan.decisions}
-    assert plan.state.last_widget_ids is None
-
-
-async def test_remove_a_section_and_keep_its_widgets(jev, clairic):
-    jev(_first("remove"), _round(target="s2", widgets="keep_widgets"))
-
-    plan = await _plan("remove the fires section but keep the chart")
-
-    args = plan.steps[0].args
-    assert args["target_type"] == "section"
-    assert args["section_id"] == "sec-fires"
-    assert args["delete_widgets"] is False
-    assert args["widget_labels"] == [
-        'Chart "Tree cover loss due to fires" in section "Fires"'
-    ]
-    assert plan.steps[0].detail == "its 1 widget moves to the top level"
-    assert plan.needs_confirmation is True
-
-
-async def test_remove_a_section_with_its_widgets(jev, clairic):
-    jev(_first("remove"), _round(target="s2", widgets="with_widgets"))
-
-    plan = await _plan("remove the fires section and everything in it")
-
-    assert plan.steps[0].args["delete_widgets"] is True
-    assert plan.steps[0].detail == "and its 1 widget"
-    assert plan.tier == 2
-
-
-async def test_remove_on_an_empty_dashboard_asks_no_target(jev, clairic):
-    calls = jev(_first("remove"))
-    board = zd.ZapDashboard(id="d1", name="Empty", area=PARA)
-
-    plan = await planner.plan_zap(
-        "remove that", PAGE, "owner", TODAY, dashboard=board
-    )
-
-    assert plan.notes == [edits.NOTE_NOTHING["remove"]]
-    assert len(calls) == 1
-
-
 # --- Actions that stay outside zap -----------------------------------------------
 
 
-async def test_delete_and_publish_stay_outside_zap(jev, clairic):
-    calls = jev(_first("edit"))
+async def test_delete_and_publish_stay_outside_zap(decider, clairic):
+    calls = decider(_first("edit"))
 
     plan = await _plan("publish this dashboard")
 
@@ -662,10 +599,10 @@ async def test_delete_and_publish_stay_outside_zap(jev, clairic):
     assert len(calls) == 1
 
 
-async def test_an_edit_is_not_blocked_by_the_scope(jev, clairic):
+async def test_an_edit_is_not_blocked_by_the_scope(decider, clairic):
     first = _first("rename")
     first["scope"] = _answer("several")
-    jev(first, _round(target="s2"))
+    decider(first, _round(target="s2"))
     clairic(title="Pará and Amazonas")
 
     plan = await _plan("rename the fires section to Pará and Amazonas")
@@ -677,23 +614,16 @@ async def test_an_edit_is_not_blocked_by_the_scope(jev, clairic):
 
 
 @pytest.mark.parametrize(
-    ("clear", "action", "changed", "tier"),
+    ("clear", "tier"),
     [
-        ([True, True], "move", 1, 1),
-        ([True, False], "move", 1, 2),
-        ([True, True], "resize", 1, 1),
-        ([True, True], "rename", 0, 1),
-        ([True, True], "add_section", 0, 1),
-        ([True, True], "remove", 1, 2),
-        ([True, True], "change_period", 1, 2),
-        ([True, True], "remove", 0, 2),
-        # More than one widget.
-        ([True, True], "move", 2, 2),
-        ([True, None], "add_chart", 0, 1),
+        ([True, True], 1),
+        ([True, False], 2),
+        ([True, None], 1),
+        ([], 1),
     ],
 )
-def test_dashboard_tier(clear, action, changed, tier):
-    assert dashboard_tier(clear, action, changed) == tier
+def test_dashboard_tier(clear, tier):
+    assert dashboard_tier(clear) == tier
 
 
 def test_board_from_texts_gets_items():

@@ -1,4 +1,4 @@
-"""Tests for the zap planner: jev answers to plan steps."""
+"""Tests for the zap planner: decider answers to plan steps."""
 
 from datetime import date
 
@@ -7,12 +7,12 @@ import pytest
 
 from src.api.services.zap import options as o
 from src.api.services.zap import planner
+from src.api.services.zap.decider import Answer
 from src.api.services.zap.extract import (
     ExtractError,
     PlaceExtraction,
     TimeExtraction,
 )
-from src.api.services.zap.jev import Answer
 from src.api.services.zap.models import ZapArea, ZapCurrent
 
 TODAY = date(2026, 10, 1)
@@ -30,7 +30,7 @@ def _answers(**choices):
 
 
 @pytest.fixture
-def jev(monkeypatch):
+def decider(monkeypatch):
     """Answer each call with the next dict of choices; record the questions."""
     calls = []
 
@@ -49,7 +49,7 @@ def jev(monkeypatch):
 
     monkeypatch.setattr(planner, "search_aois", fake_search)
 
-    # These tests cover the jev path: Clairic does not answer.
+    # These tests cover the decider path: Clairic does not answer.
     async def no_clairic(prompt, today):
         error = ExtractError("no answer")
         return error, error
@@ -58,8 +58,8 @@ def jev(monkeypatch):
     return install
 
 
-async def test_new_dataset_and_area_plan_three_steps(jev):
-    calls = jev(
+async def test_new_dataset_and_area_plan_three_steps(decider):
+    calls = decider(
         dict(
             dataset="4",
             place="Huelva Spain",
@@ -87,16 +87,16 @@ async def test_new_dataset_and_area_plan_three_steps(jev):
     assert set(calls[1]) == {"area", "context", "canopy"}
 
 
-async def test_keep_everything_plans_nothing(jev):
-    jev(dict(dataset=o.KEEP, place=o.KEEP, scope="single", period=o.KEEP))
+async def test_keep_everything_plans_nothing(decider):
+    decider(dict(dataset=o.KEEP, place=o.KEEP, scope="single", period=o.KEEP))
 
     plan = await planner.plan_zap("hello", ZapCurrent(), "u", TODAY)
 
     assert plan.steps == []
 
 
-async def test_new_area_keeps_dataset_and_reruns_charts(jev):
-    jev(
+async def test_new_area_keeps_dataset_and_reruns_charts(decider):
+    decider(
         dict(dataset=o.KEEP, place="Huelva", scope="single", period=o.KEEP),
         dict(area="gadm:ESP.1.5_1", context=o.NONE, canopy=o.NONE),
     )
@@ -108,8 +108,8 @@ async def test_new_area_keeps_dataset_and_reruns_charts(jev):
     assert plan.steps[1].args["dataset_id"] == 4
 
 
-async def test_several_areas_go_to_the_assistant(jev):
-    calls = jev(
+async def test_several_areas_go_to_the_assistant(decider):
+    calls = decider(
         dict(dataset="4", place="countries", scope="global", period=o.KEEP),
         dict(context=o.NONE, canopy=o.NONE),
     )
@@ -123,8 +123,8 @@ async def test_several_areas_go_to_the_assistant(jev):
     assert "area" not in calls[1]
 
 
-async def test_new_context_on_current_area_charts_again(jev):
-    jev(
+async def test_new_context_on_current_area_charts_again(decider):
+    decider(
         dict(dataset=o.KEEP, place=o.KEEP, scope="single", period=o.KEEP),
         dict(context="primary_forest", canopy=o.NONE),
     )
@@ -160,13 +160,13 @@ def test_place_spans_are_word_groups():
     assert all(len(s.split()) <= o.MAX_SPAN for s in spans)
 
 
-# --- Clairic for the values, jev for the decisions --------------------------
+# --- Clairic for the values, decider for the decisions ------------------
 
 
 @pytest.fixture
-def clairic(monkeypatch, jev):
+def clairic(monkeypatch, decider):
     """Answer the Clairic calls. `place=None` or `time=None` makes that call
-    fail, so the planner uses jev for its values."""
+    fail, so the planner uses the decider for its values."""
 
     def install(place="unset", canopy=None, time="unset", source="clairic"):
         place_x = (
@@ -205,9 +205,9 @@ def _sources(plan):
 PARA = ZapArea(name="Pará", source="gadm", src_id="BRA.14_1")
 
 
-async def test_clairic_values_replace_the_jev_spans(jev, clairic):
-    calls = jev(
-        # jev also answers place and period; the planner does not use them.
+async def test_clairic_values_replace_the_decider_spans(decider, clairic):
+    calls = decider(
+        # The decider also answers place and period; the planner does not use them.
         dict(dataset="4", place="Huelva", scope="single", period="2020"),
         dict(area="gadm:ESP.1.5_1", context=o.NONE),
     )
@@ -222,7 +222,9 @@ async def test_clairic_values_replace_the_jev_spans(jev, clairic):
         searched.append(name)
         return pd.DataFrame([HUELVA])
 
-    planner.search_aois = fake_search  # restored by monkeypatch in jev
+    planner.search_aois = (
+        fake_search  # restored by monkeypatch in the decider fixture
+    )
 
     plan = await planner.plan_zap(
         "Loss in Huelva, Spain from 2015 to 2020 at 50% canopy",
@@ -238,15 +240,15 @@ async def test_clairic_values_replace_the_jev_spans(jev, clairic):
         "2020-12-31",
     )
     assert dataset["parameters"][0]["values"] == [50]
-    # Clairic gave the canopy cover, so jev does not get the question.
+    # Clairic gave the canopy cover, so the decider does not get the question.
     assert "canopy" not in calls[1]
     assert _sources(plan) == {
-        "Dataset": "jev",
-        "Scope": "jev",
+        "Dataset": "decider",
+        "Scope": "decider",
         "Area words": "clairic",
         "Time": "clairic",
-        "Area": "jev",
-        "Forest type": "jev",
+        "Area": "decider",
+        "Forest type": "decider",
         "Canopy cover": "clairic",
     }
     assert plan.state.dataset_id == 4
@@ -254,8 +256,8 @@ async def test_clairic_values_replace_the_jev_spans(jev, clairic):
     assert plan.state.canopy_cover == 50
 
 
-async def test_a_calendar_rule_is_recorded_as_code(jev, clairic):
-    jev(
+async def test_a_calendar_rule_is_recorded_as_code(decider, clairic):
+    decider(
         dict(dataset="11", place=o.KEEP, scope="single", period=o.KEEP),
         dict(context=o.NONE),
     )
@@ -269,8 +271,8 @@ async def test_a_calendar_rule_is_recorded_as_code(jev, clairic):
     assert plan.steps[0].args["start_date"] == "2026-03-01"
 
 
-async def test_canopy_snaps_to_a_permitted_value(jev, clairic):
-    jev(
+async def test_canopy_snaps_to_a_permitted_value(decider, clairic):
+    decider(
         dict(dataset="4", place=o.KEEP, scope="single", period=o.KEEP),
         dict(context=o.NONE),
     )
@@ -284,8 +286,8 @@ async def test_canopy_snaps_to_a_permitted_value(jev, clairic):
     assert plan.notes == []
 
 
-async def test_a_far_canopy_value_adds_a_note(jev, clairic):
-    jev(
+async def test_a_far_canopy_value_adds_a_note(decider, clairic):
+    decider(
         dict(dataset="4", place=o.KEEP, scope="single", period=o.KEEP),
         dict(context=o.NONE),
     )
@@ -299,8 +301,10 @@ async def test_a_far_canopy_value_adds_a_note(jev, clairic):
     assert any("90%" in note for note in plan.notes)
 
 
-async def test_place_call_fails_jev_gives_place_and_canopy(jev, clairic):
-    calls = jev(
+async def test_place_call_fails_decider_gives_place_and_canopy(
+    decider, clairic
+):
+    calls = decider(
         dict(dataset="4", place="Huelva", scope="single", period=o.KEEP),
         dict(area="gadm:ESP.1.5_1", context=o.NONE, canopy="75"),
     )
@@ -310,15 +314,15 @@ async def test_place_call_fails_jev_gives_place_and_canopy(jev, clairic):
 
     assert "canopy" in calls[1]
     sources = _sources(plan)
-    assert sources["Area words"] == "jev"
-    assert sources["Canopy cover"] == "jev"
+    assert sources["Area words"] == "decider"
+    assert sources["Canopy cover"] == "decider"
     assert sources["Time"] == "clairic"
     assert plan.state.canopy_cover == 75
     assert plan.state.start_date == "2020-01-01"
 
 
-async def test_time_call_fails_jev_gives_the_period(jev, clairic):
-    jev(
+async def test_time_call_fails_decider_gives_the_period(decider, clairic):
+    decider(
         dict(dataset="4", place=o.KEEP, scope="single", period="since-2015"),
         dict(context=o.NONE),
     )
@@ -326,12 +330,12 @@ async def test_time_call_fails_jev_gives_the_period(jev, clairic):
 
     plan = await planner.plan_zap("loss since 2015", ZapCurrent(), "u", TODAY)
 
-    assert _sources(plan)["Time"] == "jev"
+    assert _sources(plan)["Time"] == "decider"
     assert plan.steps[0].args["start_date"] == "2015-01-01"
 
 
-async def test_map_view_words_keep_the_area(jev, clairic):
-    calls = jev(
+async def test_map_view_words_keep_the_area(decider, clairic):
+    calls = decider(
         dict(dataset="10", place=o.KEEP, scope="single", period=o.KEEP),
         dict(context=o.NONE),
     )
@@ -359,8 +363,8 @@ FULL = ZapCurrent(
 )
 
 
-async def test_follow_up_keeps_forest_type_canopy_and_dates(jev, clairic):
-    calls = jev(
+async def test_follow_up_keeps_forest_type_canopy_and_dates(decider, clairic):
+    calls = decider(
         dict(dataset="10", place=o.KEEP, scope="single", period=o.KEEP),
         dict(context=o.KEEP),
     )
@@ -368,7 +372,7 @@ async def test_follow_up_keeps_forest_type_canopy_and_dates(jev, clairic):
 
     plan = await planner.plan_zap("fires instead", FULL, "u", TODAY)
 
-    # jev can keep the forest type of the map.
+    # The decider can keep the forest type of the map.
     assert o.KEEP in calls[1]["context"].options
     dataset = plan.steps[0].args
     assert dataset["dataset_id"] == 10
@@ -381,8 +385,8 @@ async def test_follow_up_keeps_forest_type_canopy_and_dates(jev, clairic):
     assert plan.state == FULL.model_copy(update={"dataset_id": 10})
 
 
-async def test_new_time_keeps_the_rest(jev, clairic):
-    jev(
+async def test_new_time_keeps_the_rest(decider, clairic):
+    decider(
         dict(dataset=o.KEEP, place=o.KEEP, scope="single", period=o.KEEP),
         dict(context=o.KEEP),
     )
@@ -396,8 +400,8 @@ async def test_new_time_keeps_the_rest(jev, clairic):
     assert plan.state.canopy_cover == 50
 
 
-async def test_nothing_named_changes_nothing(jev, clairic):
-    jev(
+async def test_nothing_named_changes_nothing(decider, clairic):
+    decider(
         dict(dataset=o.KEEP, place=o.KEEP, scope="single", period=o.KEEP),
         dict(context=o.KEEP),
     )
@@ -409,9 +413,9 @@ async def test_nothing_named_changes_nothing(jev, clairic):
     assert plan.state == FULL
 
 
-async def test_all_dates_of_a_dataset_are_not_a_period(jev, clairic):
+async def test_all_dates_of_a_dataset_are_not_a_period(decider, clairic):
     """The full dates of the old dataset give the full dates of the new."""
-    jev(
+    decider(
         dict(dataset="2", place=o.KEEP, scope="single", period=o.KEEP),
     )
     clairic()
@@ -431,8 +435,8 @@ async def test_all_dates_of_a_dataset_are_not_a_period(jev, clairic):
     )
 
 
-async def test_none_removes_the_forest_type(jev, clairic):
-    jev(
+async def test_none_removes_the_forest_type(decider, clairic):
+    decider(
         dict(dataset=o.KEEP, place=o.KEEP, scope="single", period=o.KEEP),
         dict(context=o.NONE),
     )
@@ -445,15 +449,15 @@ async def test_none_removes_the_forest_type(jev, clairic):
     assert plan.state.canopy_cover == 50
 
 
-async def test_state_shows_the_driver_layer(jev, clairic):
+async def test_state_shows_the_driver_layer(decider, clairic):
     """Tree cover loss by driver always has the "driver" layer, and a
     follow-up with that state changes nothing."""
-    jev(dict(dataset="8", place=o.KEEP, scope="single", period=o.KEEP))
+    decider(dict(dataset="8", place=o.KEEP, scope="single", period=o.KEEP))
     clairic()
     plan = await planner.plan_zap("drivers", ZapCurrent(area=PARA), "u", TODAY)
     assert plan.state.context_layer == "driver"
 
-    jev(dict(dataset=o.KEEP, place=o.KEEP, scope="single", period=o.KEEP))
+    decider(dict(dataset=o.KEEP, place=o.KEEP, scope="single", period=o.KEEP))
     again = await planner.plan_zap("thanks", plan.state, "u", TODAY)
     assert again.steps == []
 
@@ -461,7 +465,7 @@ async def test_state_shows_the_driver_layer(jev, clairic):
 # --- Phase 4: the other options of a decision, and the tier -----------------
 
 
-async def test_map_decisions_carry_their_other_options(monkeypatch, jev):
+async def test_map_decisions_carry_their_other_options(monkeypatch, decider):
     async def fake_decide(state, questions):
         if "dataset" in questions:
             return {
@@ -512,8 +516,8 @@ async def test_map_decisions_carry_their_other_options(monkeypatch, jev):
     assert plan.needs_confirmation is False
 
 
-async def test_a_map_plan_with_no_steps_has_no_tier(jev):
-    jev(dict(dataset=o.KEEP, place=o.KEEP, scope="single", period=o.KEEP))
+async def test_a_map_plan_with_no_steps_has_no_tier(decider):
+    decider(dict(dataset=o.KEEP, place=o.KEEP, scope="single", period=o.KEEP))
 
     plan = await planner.plan_zap("hello", ZapCurrent(), "u", TODAY)
 

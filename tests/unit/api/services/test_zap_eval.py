@@ -1,6 +1,6 @@
 """Checks for the zap eval set and the scoring of scripts/zap_eval.py.
 
-The eval itself calls jev live and is not run here.
+The eval itself calls the decider live and is not run here.
 """
 
 import importlib.util
@@ -313,10 +313,14 @@ async def test_dashboard_score_of_imagery():
         kind="add_imagery",
         title="",
         args={
-            "mosaic": {
-                "target_date": "2025-03-16",
-                "window_days": 15,
-                "max_cloud_cover": 10,
+            "widget": {
+                "config": {
+                    "imagery": {
+                        "target_date": "2025-03-16",
+                        "window_days": 15,
+                        "max_cloud_cover": 10,
+                    }
+                }
             }
         },
     )
@@ -356,34 +360,16 @@ async def test_dashboard_score_of_a_move():
     }
 
 
-async def test_dashboard_score_of_a_section_removal():
-    case = {
-        "expect": {
-            "action": "remove",
-            "target": "sec-1",
-            "widgets": True,
-            "confirm": True,
-        }
-    }
-    step = ZapStep(
-        kind="remove",
-        title="",
-        args={
-            "target_type": "section",
-            "widget_id": None,
-            "section_id": "sec-1",
-            "delete_widgets": False,
-        },
-    )
-    got = zap_eval.dashboard_got(
-        _dashboard_plan(step, needs_confirmation=True)
-    )
+async def test_dashboard_score_of_a_remove_request_with_no_steps():
+    # Zap removes nothing: a remove request is correct with no steps.
+    case = {"expect": {"action": "none"}}
+    got = zap_eval.dashboard_got(ZapPlan(steps=[], decisions=[]))
 
     scores = await zap_eval.dashboard_score(case, got, date(2026, 11, 12))
 
-    assert scores["target"] is True
-    assert scores["widgets"] is False
-    assert scores["tier"] is True
+    assert scores["action"] is True
+    assert scores["confirm"] is None
+    assert scores["target"] is None
 
 
 def test_case_board_adds_the_items_of_the_last_edit():

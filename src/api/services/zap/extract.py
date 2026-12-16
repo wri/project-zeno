@@ -3,7 +3,7 @@ Clairic, an extraction model on the OpenRouter extractions API.
 
 An extraction model does not select options. It gets a text and named, typed
 fields, and returns a value for each field, or null when the text does not
-have it. So it reads values that the option lists of jev cannot hold, for
+have it. So it reads values that the option lists of the decider cannot hold, for
 example "from 2015 to 2020", "March 2026" or "12% canopy cover".
 
 Ported from stac-zap (`src/zap/extract.ts`). The tests of that port are in
@@ -30,7 +30,7 @@ from typing import Any, Literal, Optional
 import httpx
 
 from src.api.config import APISettings
-from src.api.services.zap.jev import CONTEXT
+from src.api.services.zap.decider import CONTEXT
 
 # A date range. `(None, None)` is the whole record of the dataset.
 Range = tuple[Optional[str], Optional[str]]
@@ -297,7 +297,7 @@ async def extract_time(prompt: str, today: date) -> TimeExtraction:
 
     Raises:
         ExtractError: Also when the answers make no range, e.g. an end with
-            no start, so that the planner uses the jev period.
+            no start, so that the planner uses the decider period.
     """
     answers = await extract_fields(
         time_state(prompt, today), CALL_B, reference_date=today
@@ -485,7 +485,7 @@ def relative_range(words: str, today: date) -> Optional[Range]:
 
 def recent_range(words: str, today: date) -> Optional[Range]:
     """ "Recent" or "latest": the last 12 months, as the period option of
-    the jev path ("Recent: the last 12 months")."""
+    the decider path ("Recent: the last 12 months")."""
     if not re.search(r"\b(recent|recently|latest)\b", words, re.I):
         return None
     return str(_shift_months(today, 12)), str(today)

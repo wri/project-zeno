@@ -1,24 +1,26 @@
-"""The layout edits and the tier 2 edits of zap on a dashboard (phase 5 of
-docs/zap-mode-plan.md): `add_section`, `move`, `resize`, `rename`,
-`change_period` and `remove`.
+"""The edits of zap on a dashboard (phase 5 of docs/zap-mode-plan.md):
+`add_section`, `move`, `resize`, `rename` and `change_period`.
+
+Zap only adds to a dashboard and changes its layout. It never removes a
+widget or a section: `change_period` adds a new widget for the new period
+and keeps the old one. A request to remove something gets no steps and a
+note (the `edit` action in `dashboard.py`).
 
 The planner changes nothing on the server. Each edit is one step with
 typed args for a dashboard endpoint that exists, and the frontend runs it
 with no lookup. The step contract is in the plan document ("Dashboard step
 contract").
 
-jev call 1 (in `dashboard.py`) selects the action. For an edit with a
-target, jev call 2 asks the `target` question: the options are the widgets
+decider call 1 (in `dashboard.py`) selects the action. For an edit with a
+target, decider call 2 asks the `target` question: the options are the widgets
 and the sections of the dashboard (and the dashboard itself for a rename),
 each with a readable label, and "none of these". The items of the last edit
 (`current.last_widget_ids`, `current.last_section_ids`) come first and are
-marked, so that "remove that" selects them. Call 2 also asks the
-destination of a move, the width of a resize, and what happens to the
-widgets of a removed section. The new name of `rename` and `add_section` is
+marked, so that "move that" selects them. Call 2 also asks the
+destination of a move and the width of a resize. The new name of `rename` and `add_section` is
 the `title` field of Clairic: the words of the user. Zap writes no text.
 
-A target that jev does not find gives no steps and a note. `change_period`
-and `remove` always need a confirmation (`tiers.ALWAYS_CONFIRM`).
+A target that the decider does not find gives no steps and a note.
 """
 
 from dataclasses import dataclass
@@ -35,8 +37,8 @@ from src.api.services.zap.board import (
     section_label,
     widget_label,
 )
+from src.api.services.zap.decider import Answer, Question
 from src.api.services.zap.extract import NumberExtraction, Range
-from src.api.services.zap.jev import Answer, Question
 from src.api.services.zap.models import (
     ZapAddSectionArgs,
     ZapAnalyzeBody,
@@ -49,7 +51,6 @@ from src.api.services.zap.models import (
     ZapMoveArgs,
     ZapPlacedWidgetBody,
     ZapPlan,
-    ZapRemoveArgs,
     ZapRenameArgs,
     ZapResizeArgs,
     ZapStep,
@@ -64,12 +65,8 @@ from src.api.services.zap.tiers import (
     TOP_OPTIONS,
     clairic_clear,
     dashboard_tier,
-    jev_clear,
+    decider_clear,
 )
-
-# Set to False to keep the old widget of `change_period` and add the new
-# widget next to it (open decision 2 of the plan document).
-CHANGE_PERIOD_REPLACES = True
 
 LAST_EDIT = "The last edit: "
 
@@ -96,7 +93,6 @@ NOTE_NOTHING = {
     "move": "The dashboard has no widget to move.",
     "resize": "The dashboard has no widget to resize.",
     "change_period": "The dashboard has no chart or map to change.",
-    "remove": "The dashboard has no widget or section to remove.",
 }
 NOTE_NO_SECTIONS = (
     "The dashboard has no section to move the widget to. Add a section "
@@ -108,7 +104,7 @@ Ask = Callable[[str, dict[str, Question]], Awaitable[dict[str, Answer]]]
 
 @dataclass
 class Target:
-    key: str  # the jev option key, e.g. "w1"
+    key: str  # the decider option key, e.g. "w1"
     value: str  # the option id, e.g. "widget:<id>", "section:<id>"
     label: str  # the readable label, with no last-edit mark
     widget: Optional[BoardWidget] = None
@@ -127,7 +123,7 @@ def targets(
     last_widgets = set(current.last_widget_ids or [])
     last_sections = set(current.last_section_ids or [])
     found: list[Target] = []
-    if action in ("move", "resize", "change_period", "remove"):
+    if action in ("move", "resize", "change_period"):
         for i, w in enumerate(board.widget_items):
             if action == "change_period" and w.analysis is None:
                 continue
@@ -148,7 +144,7 @@ def targets(
                 label=f'The dashboard name "{board.name}"',
             )
         )
-    if action in ("rename", "remove"):
+    if action == "rename":
         for i, s in enumerate(board.section_items):
             found.append(
                 Target(
@@ -169,7 +165,7 @@ def apply_choose(
     choose: Optional[dict[str, str]],
     values: Optional[dict[str, dict[str, str]]] = None,
 ) -> set[str]:
-    """Replace the jev answers with the options that the user selected.
+    """Replace the decider answers with the options that the user selected.
     `values` maps the option keys of a question to their ids. Return the
     names of the questions that the user answered."""
     chosen: set[str] = set()
@@ -194,7 +190,7 @@ def decision(
     values: Optional[dict[str, str]] = None,
     chosen: bool = False,
 ) -> ZapDecision:
-    """A jev decision with its key and option ids, so that the frontend
+    """A decider decision with its key and option ids, so that the frontend
     can send a selected option back in `choose`. The other options are the
     next options, best first, with no "none" option."""
     values = values or {}
@@ -213,7 +209,7 @@ def decision(
         question=QUESTION_LABELS[name],
         label=_option_label(name, question, answer.choice),
         probability=round(answer.probability, 3),
-        source="user" if chosen else "jev",
+        source="user" if chosen else "decider",
         options=[
             ZapDecisionOption(
                 label=_option_label(name, question, option),
@@ -224,7 +220,7 @@ def decision(
         ],
         clear=True
         if chosen
-        else jev_clear(answer.choice, answer.probabilities),
+        else decider_clear(answer.choice, answer.probabilities),
         key=name,
         value=values.get(answer.choice, answer.choice),
     )
@@ -243,9 +239,8 @@ def _plan(
     decisions: list[ZapDecision],
     notes: list[str],
     state: ZapCurrent,
-    changed_widgets: int,
 ) -> ZapPlan:
-    tier = dashboard_tier((d.clear for d in used), action, changed_widgets)
+    tier = dashboard_tier(d.clear for d in used)
     return ZapPlan(
         steps=[step],
         decisions=decisions,
@@ -315,9 +310,9 @@ async def plan_edit(
                 dashboard_id=board.id, section={"title": numbers.title}
             ).model_dump(),
         )
-        return _plan(step, action, used, decisions, [], after, 0)
+        return _plan(step, action, used, decisions, [], after)
 
-    # Checks that need no jev call.
+    # Checks that need no decider call.
     if action == "rename":
         title = _title_decision(numbers)
         decisions.append(title)
@@ -341,7 +336,7 @@ async def plan_edit(
         if all(t.widget and t.widget.section_id is None for t in found):
             return _no_steps(current, decisions, [NOTE_NO_SECTIONS])
 
-    # jev call 2: the target, and the other choices of the action.
+    # Decider call 2: the target, and the other choices of the action.
     by_key = {t.key: t for t in found}
     second: dict[str, Question] = {
         "target": Question(
@@ -370,10 +365,6 @@ async def plan_edit(
         }
     if action == "resize":
         second["size"] = Question(o.SIZE_INSTRUCTIONS, dict(o.SIZES))
-    if action == "remove" and board.section_items:
-        second["widgets"] = Question(
-            o.WIDGETS_INSTRUCTIONS, dict(o.WIDGETS_CHOICES)
-        )
     answers = await ask(state_text, second)
     answers = {k: v for k, v in answers.items() if k in second}
     chosen = apply_choose(answers, second, choose, values)
@@ -425,14 +416,11 @@ async def plan_edit(
         return _rename(
             board, target, numbers.title, current, after, decisions, used
         )
-    if action == "change_period":
-        assert target.widget is not None and requested is not None
-        return await _change_period(
-            board, area, target, requested, current, after, decisions, used
-        )
-    # remove
-    widgets_answer = extra("widgets") if target.section else None
-    return _remove(board, target, widgets_answer, after, decisions, used)
+    # change_period
+    assert target.widget is not None and requested is not None
+    return await _change_period(
+        board, area, target, requested, current, after, decisions, used
+    )
 
 
 def _move(board, target, answer, current, after, decisions, used) -> ZapPlan:
@@ -464,7 +452,7 @@ def _move(board, target, answer, current, after, decisions, used) -> ZapPlan:
         ).model_dump(),
     )
     state = after.model_copy(update={"last_widget_ids": [widget.id]})
-    return _plan(step, "move", used, decisions, [], state, 1)
+    return _plan(step, "move", used, decisions, [], state)
 
 
 def _resize(board, target, answer, current, after, decisions, used) -> ZapPlan:
@@ -494,7 +482,7 @@ def _resize(board, target, answer, current, after, decisions, used) -> ZapPlan:
         ).model_dump(),
     )
     state = after.model_copy(update={"last_widget_ids": [widget.id]})
-    return _plan(step, "resize", used, decisions, [], state, 1)
+    return _plan(step, "resize", used, decisions, [], state)
 
 
 def _rename(board, target, title, current, after, decisions, used) -> ZapPlan:
@@ -528,7 +516,7 @@ def _rename(board, target, title, current, after, decisions, used) -> ZapPlan:
     state = after.model_copy(
         update={"last_section_ids": [section_id] if section_id else None}
     )
-    return _plan(step, "rename", used, decisions, [], state, 0)
+    return _plan(step, "rename", used, decisions, [], state)
 
 
 # The config keys of a widget that a new period keeps. The others refer to
@@ -590,12 +578,8 @@ async def _change_period(
         kind="change_period",
         title=f'New period: {widget.kind} "{widget.title}"',
         detail=(
-            f"{_years(*dates)} (was {_years(*old)}) · "
-            + (
-                "replaces the widget"
-                if CHANGE_PERIOD_REPLACES
-                else "a new widget next to it"
-            )
+            f"{_years(*dates)} (was {_years(*old)}) · a new widget; "
+            "the old one stays"
         ),
         args=ZapChangePeriodArgs(
             dashboard_id=board.id,
@@ -604,12 +588,12 @@ async def _change_period(
             dataset_name=result.dataset_name,
             old_start_date=old[0],
             old_end_date=old[1],
-            replace=CHANGE_PERIOD_REPLACES,
             analyze=analyze,
             widget=ZapPlacedWidgetBody(
                 widget_type=widget_type,
                 config=config,
-                position=widget.position,
+                # No position: the new widget goes to the end of the
+                # section of the old one, so no widget moves.
                 section_id=widget.section_id,
             ),
         ).model_dump(),
@@ -623,50 +607,4 @@ async def _change_period(
             "canopy_cover": canopy_cover,
         }
     )
-    return _plan(step, "change_period", used, decisions, [], state, 1)
-
-
-def _remove(board, target, widgets_answer, after, decisions, used) -> ZapPlan:
-    if target.widget is not None:
-        widget = target.widget
-        step = ZapStep(
-            kind="remove",
-            title=f'Remove: {widget.kind} "{widget.title}"',
-            detail="the widget only; its insight stays",
-            args=ZapRemoveArgs(
-                dashboard_id=board.id,
-                target_type="widget",
-                widget_id=widget.id,
-                label=target.label,
-            ).model_dump(),
-        )
-        return _plan(step, "remove", used, decisions, [], after, 1)
-    section = target.section
-    inside = board.widgets_of(section.id)
-    delete = bool(widgets_answer and widgets_answer.choice == "with_widgets")
-    labels = [widget_label(board, w) for w in inside]
-    count = len(inside)
-    noun = "widget" if count == 1 else "widgets"
-    if not inside:
-        detail = "an empty section"
-    elif delete:
-        detail = f"and its {count} {noun}"
-    else:
-        verb = "moves" if count == 1 else "move"
-        detail = f"its {count} {noun} {verb} to the top level"
-    step = ZapStep(
-        kind="remove",
-        title=f'Remove section: "{section.title}"',
-        detail=detail,
-        args=ZapRemoveArgs(
-            dashboard_id=board.id,
-            target_type="section",
-            section_id=section.id,
-            label=target.label,
-            delete_widgets=delete,
-            widget_labels=labels,
-        ).model_dump(),
-    )
-    return _plan(
-        step, "remove", used, decisions, [], after, count if delete else 0
-    )
+    return _plan(step, "change_period", used, decisions, [], state)

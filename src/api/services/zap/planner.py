@@ -6,12 +6,12 @@ Three calls start at the same time:
   canopy cover.
 - Clairic call B: the time, as a date range. Code makes the range of some
   time words (seasons, quarters, "the last 3 months").
-- jev call 1 (see `jev.py`): the dataset and the scope (one area, or
+- decider call 1 (see `decider.py`): the dataset and the scope (one area, or
   several). It also asks the `place` and `period` option questions of phase
   1, so that a Clairic failure costs no extra time: when a Clairic call
-  fails, the planner uses these jev answers instead.
+  fails, the planner uses these decider answers instead.
 
-Then `search_aois` runs on the place, and jev call 2 selects the area from
+Then `search_aois` runs on the place, and decider call 2 selects the area from
 its results and the context layer of the dataset (and the canopy cover, when
 Clairic call A failed). Each decision records the path that gave it
 (`ZapDecision.source`).
@@ -38,6 +38,7 @@ from src.agent.subagents.pick_dataset.schema import (
     DatasetSelectionResult,
 )
 from src.api.services.zap import options as o
+from src.api.services.zap.decider import Answer, Question, build_state, decide
 from src.api.services.zap.extract import (
     PlaceExtraction,
     Range,
@@ -47,7 +48,6 @@ from src.api.services.zap.extract import (
     place_search_names,
     snap_canopy,
 )
-from src.api.services.zap.jev import Answer, Question, build_state, decide
 from src.api.services.zap.models import (
     ZapAnalysis,
     ZapArea,
@@ -61,7 +61,7 @@ from src.api.services.zap.tiers import (
     TIER_MAP,
     TOP_OPTIONS,
     clairic_clear,
-    jev_clear,
+    decider_clear,
 )
 from src.shared.aoi_search import search_aois
 from src.shared.logging_config import get_logger
@@ -240,16 +240,16 @@ def _decision(
     answer: Answer,
     labels: Optional[dict[str, str]] = None,
 ) -> ZapDecision:
-    """A jev decision. `labels` replaces the option text in the other
+    """A decider decision. `labels` replaces the option text in the other
     options, e.g. the area name for "Pará (state-province, gadm)", so that
     a selected option reads as a request."""
     return ZapDecision(
         question=QUESTION_LABELS[name],
         label=_option_label(name, question, answer.choice),
         probability=round(answer.probability, 3),
-        source="jev",
+        source="decider",
         options=_other_options(name, question, answer, labels),
-        clear=jev_clear(answer.choice, answer.probabilities),
+        clear=decider_clear(answer.choice, answer.probabilities),
     )
 
 
@@ -276,7 +276,7 @@ def _context_label(value: str) -> str:
 
 
 def _state_lines(current: ZapCurrent, dataset_name: str) -> dict[str, str]:
-    """The current map for the jev state. The time, the forest type and the
+    """The current map for the decider state. The time, the forest type and the
     canopy cover are only given when the client sends them."""
     lines = {
         "Dataset": dataset_name,
@@ -336,7 +336,7 @@ async def plan_zap(
     decisions: list[ZapDecision] = []
     notes: list[str] = []
 
-    # Clairic calls A and B and jev call 1, at the same time.
+    # Clairic calls A and B and decider call 1, at the same time.
     first = {
         "dataset": Question(
             o.DATASET_INSTRUCTIONS,
@@ -385,7 +385,7 @@ async def plan_zap(
         current.dataset_id if current.dataset_id in o.DATASET_CARDS else None
     )
 
-    # The place: Clairic, else the jev span.
+    # The place: Clairic, else the decider span.
     if clairic_place:
         assert isinstance(place_x, PlaceExtraction)
         words = place_x.place or o.KEEP
@@ -416,7 +416,7 @@ async def plan_zap(
         )
         words = o.KEEP
 
-    # The time: Clairic (or a calendar rule), else the jev period.
+    # The time: Clairic (or a calendar rule), else the decider period.
     requested: Optional[Range] = None
     if clairic_time:
         assert isinstance(time_x, TimeExtraction)
@@ -446,7 +446,7 @@ async def plan_zap(
         requested if requested is not None else await _kept_range(current)
     )
 
-    # jev call 2: the area, and the options of the dataset.
+    # Decider call 2: the area, and the options of the dataset.
     second: dict[str, Question] = {}
     candidates: list[dict] = []
     if words != o.KEEP:

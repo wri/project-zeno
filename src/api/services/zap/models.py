@@ -21,7 +21,7 @@ class ZapCurrent(BaseModel):
     the dashboard `dashboard_id`.
 
     `last_widget_ids` and `last_section_ids` are the ids of the widgets and
-    the sections of the last dashboard edit, so that "remove that" has a
+    the sections of the last dashboard edit, so that "move that" has a
     target. The frontend sets them after it runs the steps.
     """
 
@@ -42,13 +42,13 @@ class ZapRequest(BaseModel):
     current: ZapCurrent = Field(default_factory=ZapCurrent)
     # On a dashboard: the options that the user selected, as
     # {decision key: option value}, e.g. {"target": "widget:<id>"}. The
-    # planner uses them in place of the jev answers. The frontend sends the
+    # planner uses them in place of the decider answers. The frontend sends the
     # same prompt again with the option of a chip.
     choose: Optional[dict[str, str]] = None
 
 
 class ZapDecisionOption(BaseModel):
-    """An other option of a jev decision. The frontend sends `label` as a
+    """An other option of a decider decision. The frontend sends `label` as a
     new request on the current state when the user selects it."""
 
     label: str
@@ -61,11 +61,11 @@ class ZapDecisionOption(BaseModel):
 class ZapDecision(BaseModel):
     """One answer, for the plan panel.
 
-    `source` tells which path gave the value: "jev" (an option of the
+    `source` tells which path gave the value: "decider" (an option of the
     decision model), "clairic" (a value of the extraction model) or "code"
     (a calendar rule on the time words of Clairic).
 
-    `options` holds up to three other options of a jev decision, best
+    `options` holds up to three other options of a decider decision, best
     first. The selected option is not in the list, and neither are the
     "keep" and "none" options. Absent for a Clairic or code value.
 
@@ -79,7 +79,7 @@ class ZapDecision(BaseModel):
     question: str
     label: str
     probability: float
-    source: Optional[Literal["jev", "clairic", "code", "user"]] = None
+    source: Optional[Literal["decider", "clairic", "code", "user"]] = None
     options: Optional[list[ZapDecisionOption]] = None
     clear: Optional[bool] = None
     # The decision key for `ZapRequest.choose` ("target", "destination",
@@ -162,27 +162,13 @@ class ZapAddTemplateArgs(BaseModel):
     args: dict[str, Any] = Field(default_factory=dict)
 
 
-class ZapMosaicQuery(BaseModel):
-    """The path values and the query of
-    `POST /mosaic/create/{source}/{src_id}`."""
-
-    source: str
-    src_id: str
-    target_date: str
-    window_days: int
-    max_cloud_cover: int
-    max_items: int
-
-
 class ZapAddImageryArgs(BaseModel):
-    """`add_imagery`: build the mosaic with `mosaic`. Then add the
-    statistics of the mosaic response to `widget.config.imagery`, and send
-    `widget` to `POST /api/dashboards/{dashboard_id}/widgets`. The planner
-    computes `mosaic_id`, `tile_url` and `tilejson_url` from the recipe, as
-    the mosaic service does."""
+    """`add_imagery`: send `widget` to
+    `POST /api/dashboards/{dashboard_id}/widgets`. `widget.config.imagery`
+    holds the Sentinel-2 recipe token (`mosaic_id`); the browser searches
+    and draws the scenes from it."""
 
     dashboard_id: str
-    mosaic: ZapMosaicQuery
     widget: ZapWidgetBody
 
 
@@ -243,12 +229,12 @@ class ZapRenameArgs(BaseModel):
 
 
 class ZapChangePeriodArgs(BaseModel):
-    """`change_period`: build the widget again for a new period. If
-    `analyze` is set (a chart), send it to `POST /api/analyze`, wait for
-    the job and set `widget.insight_id`. Send `widget` to
-    `POST /api/dashboards/{dashboard_id}/widgets`: it holds the position
-    and the section of the old widget. Then, if `replace` is true, send
-    `DELETE /api/dashboards/{dashboard_id}/widgets/{widget_id}`."""
+    """`change_period`: add the widget again for a new period, and keep
+    the old widget (`widget_id`). If `analyze` is set (a chart), send it to
+    `POST /api/analyze`, wait for the job and set `widget.insight_id`. Send
+    `widget` to `POST /api/dashboards/{dashboard_id}/widgets`: it holds the
+    section of the old widget and no position, so it goes to the end of
+    that section."""
 
     dashboard_id: str
     widget_id: str
@@ -256,25 +242,8 @@ class ZapChangePeriodArgs(BaseModel):
     dataset_name: str
     old_start_date: Optional[str] = None
     old_end_date: Optional[str] = None
-    replace: bool = True
     analyze: Optional[ZapAnalyzeBody] = None
     widget: ZapPlacedWidgetBody
-
-
-class ZapRemoveArgs(BaseModel):
-    """`remove`: for `target_type` "widget", send
-    `DELETE /api/dashboards/{dashboard_id}/widgets/{widget_id}`; for
-    "section", send
-    `DELETE /api/dashboards/{dashboard_id}/sections/{section_id}?delete_widgets={delete_widgets}`.
-    `widget_labels` are the widgets of the section, for the preview."""
-
-    dashboard_id: str
-    target_type: Literal["widget", "section"]
-    widget_id: Optional[str] = None
-    section_id: Optional[str] = None
-    label: str
-    delete_widgets: bool = False
-    widget_labels: list[str] = Field(default_factory=list)
 
 
 class ZapStep(BaseModel):
@@ -298,7 +267,6 @@ class ZapStep(BaseModel):
     - `resize`: `args` is a `ZapResizeArgs`.
     - `rename`: `args` is a `ZapRenameArgs`.
     - `change_period`: `args` is a `ZapChangePeriodArgs`.
-    - `remove`: `args` is a `ZapRemoveArgs`.
     """
 
     kind: Literal[
@@ -314,7 +282,6 @@ class ZapStep(BaseModel):
         "resize",
         "rename",
         "change_period",
-        "remove",
     ]
     title: str
     detail: str = ""
@@ -330,9 +297,8 @@ class ZapPlan(BaseModel):
     state: Optional[ZapCurrent] = None
     # The tier of the plan (docs/zap-mode-plan.md, "Tiers and
     # confirmation"): 0 for a map change, 1 for a dashboard addition or
-    # layout edit with clear decisions, 2 for a removal, a new period, an
-    # edit of more than one widget, or a decision that is not clear. None
-    # when the plan has no steps.
+    # layout edit with clear decisions, 2 for a dashboard plan with a
+    # decision that is not clear. None when the plan has no steps.
     tier: Optional[int] = None
     # True when the frontend must show the plan as a preview and apply it
     # only after the user confirms it.

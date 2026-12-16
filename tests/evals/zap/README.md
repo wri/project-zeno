@@ -2,8 +2,12 @@
 
 The map set measures the plan that zap mode (`POST /api/zap`) makes for the
 map. The dashboard set is at the end of this file ("The dashboard set").
-The script `scripts/zap_eval.py` calls `plan_zap` for each case with live
-jev and the AOI database, and scores each field of the result separately.
+The script `scripts/zap_eval.py` calls `plan_zap` for each case with the live
+decider and the AOI database, and scores each field of the result
+separately. `--decider` selects the decider (`gemini` for Gemini Decision
+1, `jev` for jev on OpenRouter; the default is `DECISION_PROVIDER`), so
+the same set compares deciders. The results file records the decider and
+its model.
 The plan is in `docs/zap-mode-plan.md` ("Eval" and "Phases").
 
 ## The parts
@@ -19,7 +23,7 @@ Both parts have the same kinds of cases:
 |---|---|
 | `gold` | Single-area prompts from the GOLD set (`gnw-gold-evals`, `cases/v2`). The `source` key gives the GOLD id. |
 | `multilingual` | GOLD prompts in other languages. |
-| `free-range` | A date range that is not an option of jev, for example "from 2015 to 2020". |
+| `free-range` | A date range that is not an option of the decider, for example "from 2015 to 2020". |
 | `month` | Months and days for the integrated alerts, for example "March 2026" or "15 June 2025". |
 | `relative` | A period back from today, for example "the last 3 months". |
 | `long-place` | A place name of more than four words. |
@@ -81,7 +85,7 @@ script scores the state with these rules (from stac-zap `eval/score.ts`):
 | `no_change` | The plan has no steps. Scored only for cases with `no_change: true`. |
 
 The time is not scored when the expected dataset is null. A case with an
-error (for example a failed jev call) fails on each field that it scores.
+error (for example a failed decider call) fails on each field that it scores.
 
 The script fixes the date of `revise_date_range` to `today`, so an open
 dataset (integrated alerts) ends on the same day in each run.
@@ -103,8 +107,8 @@ When a case runs without its first prompt (`--ids`), it sends the fixed
 `current`.
 
 The script prints the correct counts for each field, the counts for each
-kind, the median latency, the path that gave each value (`Value sources`: jev,
-clairic or code) and the failed fields. It writes the raw results
+kind, the median latency, the path that gave each value (`Value sources`:
+decider, clairic or code) and the failed fields. It writes the raw results
 to `tests/evals/zap/results/<date>-<part>.json`. `--ids` runs only some
 cases. `--label` adds a word to the file name, for example the planner
 version.
@@ -130,10 +134,11 @@ The kinds of cases:
 | Kind | What it tests |
 |---|---|
 | `chart`, `map`, `template`, `imagery` | A request that adds one item. |
-| `add-section`, `move`, `resize`, `rename`, `change-period`, `remove` | A request for one edit of phase 5. Some cases name a target, a place or a name that is not on the dashboard: the plan must have no steps. |
+| `add-section`, `move`, `resize`, `rename`, `change-period` | A request for one edit of phase 5. Some cases name a target, a place or a name that is not on the dashboard: the plan must have no steps. |
+| `remove` | A request to remove a widget or a section. Zap only adds and changes the layout, so the plan must have no steps. |
 | `near-titles` | An edit of one of two widgets with near titles ("Tree cover loss per year", "Primary forest loss per year"). |
-| `last-edit` | "remove that" or "make it half width" after an addition. `add_widgets` and `add_sections` put the new items on the dashboard, and `last` gives their ids. |
-| `outside` | A request that stays outside zap (tier 3): delete or publish the dashboard, write a note. The plan must have no steps. |
+| `last-edit` | "move it" or "make it half width" after an addition ("remove that" must have no steps). `add_widgets` and `add_sections` put the new items on the dashboard, and `last` gives their ids. |
+| `outside` | A request that stays outside zap: remove or delete something, publish the dashboard, write a note. The plan must have no steps. |
 | `no-change` | A request that changes nothing: a greeting, a question, more than one area. |
 | `unclear` | A request that does not say what to add. If the plan adds something, it must need a confirmation. |
 | `follow-up` | A request that refers to the last addition. `current` gives the state of the last addition. |
@@ -156,12 +161,11 @@ The format of a case:
     context: null          # default null
     canopy: null           # default null (30)
     template: nrt-monitoring
-    cloud: 20              # the maximum cloud cover of imagery, default 20
+    cloud: 50              # the maximum cloud cover of imagery, default 50
     target: w-para-loss-map  # a widget id, a section id or "dashboard"
     destination: top       # move: a section id or "top"
     size: single           # resize: single (half width) or double
     title: Fire season     # rename, add_section: the new name
-    widgets: false         # remove of a section: true removes its widgets
     confirm: false         # true, false or any (the default)
     tier: 1                # default: 2 for confirm true, 1 for false
 ```
@@ -183,15 +187,14 @@ Scoring:
 | `dataset`, `context`, `canopy` | As in the map set, on the analysis body (`add_chart`) or the map layer (`add_map`). |
 | `time` | `add_chart` and `add_map`: as in the map set. `add_imagery`: the target date and the window agree with the ones that the planner makes from the expected range. |
 | `template`, `cloud` | The value is one of the expected values. |
-| `target`, `destination`, `size`, `title`, `widgets` | The value of the edit step is one of the expected values. `time` of `change_period` is scored as for `add_chart`. |
+| `target`, `destination`, `size`, `title` | The value of the edit step is one of the expected values. `time` of `change_period` is scored as for `add_chart`. |
 | `tier` | The `tier` of the plan is the expected tier. Scored only for a plan with steps. |
 | `confirm` | `needs_confirmation` agrees with `confirm`. Scored only for a plan with steps and a case with `confirm: true` or `false`. |
 
 The fields of an addition or an edit are scored only when the expected
 action is of that kind and the plan does it. A plan with steps and a wrong
 field (also a wrong action) is a wrong plan. The report gives, for the
-additions, the edits and the removals (a plan with a `remove` step): the
-plans with steps, the wrong plans, the wrong plans that need no
+additions and the edits: the plans with steps, the wrong plans, the wrong plans that need no
 confirmation (these are applied immediately), and the correct plans that
 need a confirmation that the case does not need. It also gives the
 requests that must change nothing and got no steps.
@@ -200,3 +203,13 @@ requests that must change nothing and got no steps.
 uv run python scripts/zap_eval.py dashboard-dev --env-file .env
 uv run python scripts/zap_eval.py dashboard-test --env-file .env
 ```
+
+The result files of 2026-11-12 in `results/` are from before zap became
+additive only: their `remove` cases expected a `remove` step, the
+`change_period` cases expected a confirmation, and the imagery default was
+20% cloud cover.
+
+The result files of 2026-11-12 in `results/` ran on jev (`typesafe/jev-1.13`),
+before the decider setting. They record `jev_model`, `jev_action` and the
+value source `jev`. Newer files record `decider`, `decider_model`,
+`decider_action` and the value source `decider`.
