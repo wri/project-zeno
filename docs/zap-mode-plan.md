@@ -80,10 +80,10 @@ into values (`src/api/services/zap/words.py`):
 
 | Value | Options | Value from the selected option |
 |---|---|---|
-| Place | The groups of 1 to 6 words of the request (`word_spans`). A group that starts or ends with "in", "the", "of" or a similar word is not an option | `search_aois` on the words. When it finds nothing, on the cleaned words (`place_search_names`). "Here" or "this area" keeps the area of the map (`is_map_view`) |
-| Time | Each group of words that a calendar rule knows, with its dates (`time_options`): a year, a range of years, a month, a season, a quarter, a half year, "this year", "last year", "last month", "the last 3 months", "recent", "all years" | The dates of the rule |
+| Place | The groups of 1 to 6 words of the request (`word_spans`), as the request writes them, with commas and brackets ("Las Palmas, Canarias (ESP)"). A group that starts or ends with "in", "the", "of" or a similar word is not an option | `search_aois` on the words. When it finds nothing, on the cleaned words, then on the first name before a comma (`place_search_names`). "Here" or "this area" keeps the area of the map (`is_map_view`) |
+| Time | Each group of words that a calendar rule knows, with its dates (`time_options`): a day, a year, a range of years, a month, a season, a quarter, a half year, "this year", "last year", "last month", "the last 3 months", "recent", "all years" | The dates of the rule |
 | Time, when no rule knows the words | The period options: a year, "since a year", the last 12 months, the last 5 or 10 years, the whole record | The dates of the period |
-| Canopy cover | The thresholds of the dataset | The selected threshold |
+| Canopy cover | A percent with "canopy" or "density" near it is the value, with no question (`canopy_percent`). Else the thresholds of the dataset | The nearest threshold (a note when it is more than 5 points away), or the selected threshold |
 | Cloud cover (imagery) | 5, 10, 20, 30, 50 % | The selected value. Else 50 |
 | New name (`add_section`, `rename`) | A text in quotes is the name, with no question. Else the groups of words of the request | The selected words |
 
@@ -1039,6 +1039,36 @@ t-05, t-06 (area), d-23, t-12 (context layer), t-15 and t-20 (time).
   with fake rows only. No run used a real dashboard.
 - `choose` is tested with unit tests only. The eval runs no chip
   selection.
+
+## Simplification result
+
+Run on 2026-12-16 with Gemini Decision 1 on the four parts. The
+`gemini-clairic` run is the planner before the simplification (commit
+790386c1), with Clairic for the values. The `gemini-decider-2` run is the
+decider-only planner (commit 96422354). The counts leave out the `confirm`
+and `tier` scores of the older run. The result files are in
+`tests/evals/zap/results/`.
+
+| Part | All fields, gemini-clairic | All fields, gemini-decider-2 | Median latency, before → after |
+|---|---|---|---|
+| dev (53) | 48 | 47 | 1092 → 782 ms |
+| test (53) | 46 | 48 | 1071 → 763 ms |
+| dashboard-dev (60) | 55 | 55 | 894 → 517 ms |
+| dashboard-test (59) | 57 | 57 | 788 → 561 ms |
+
+No field is worse, except one `no_change` case on dev. The latency is
+about 30 % lower, because there is no Clairic call.
+
+The first decider-only run (`gemini-decider`) lost 7 areas, 2 canopy
+values and 2 day dates. The fixes: span options keep the commas and
+brackets of the request, the area search falls back to the first name
+before a comma, a percent next to "canopy" sets the canopy cover, and a
+day rule reads "15 June 2025". Some of these failures were on the test
+part, so the test part is not a clean holdout for this run.
+
+Open failure: d-51 ("what's the weather like today?") gets the period
+"2026" at 0.497, above `PERIOD_THRESHOLD` (0.35), so the plan shows the
+dataset for 2026. Clairic read "today" as no time.
 
 ## Phases
 
