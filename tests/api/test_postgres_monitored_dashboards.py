@@ -22,7 +22,7 @@ async def _dashboard(user_id, name, channels):
         dashboard_id=dashboard.id,
         aoi_id=dashboard.aois[0].id,
         user_id=user_id,
-        eligible_for_subscription=True,
+        eligible_datasets=frozenset(Dataset),
     )
     await PostgresSubscriptionRepository().set_channels(
         target, Dataset.INTEGRATED_ALERTS, channels

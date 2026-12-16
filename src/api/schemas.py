@@ -1126,6 +1126,13 @@ class DashboardWidgetResponse(BaseModel):
     insight: Optional[InsightResponse] = None
 
 
+class DashboardSubscriptionEligibility(BaseModel):
+    """Whether the dashboard has a widget each dataset's email needs."""
+
+    integrated_alerts: bool = False
+    viirs: bool = False
+
+
 class DashboardDatasetSubscription(BaseModel):
     # Empty when nothing is on.
     channels: List[SubscriptionChannel] = []
@@ -1142,6 +1149,11 @@ class DashboardResponse(BaseModel):
     # Whether the owner can subscribe to notification emails: the dashboard
     # has an integrated alerts widget.
     eligible_for_subscription: bool = False
+    # The same, per dataset. `eligible_for_subscription` is its
+    # `integrated_alerts` and stays for older readers.
+    eligibility: DashboardSubscriptionEligibility = Field(
+        default_factory=DashboardSubscriptionEligibility
+    )
     created_at: datetime
     updated_at: datetime
     aois: List[DashboardAoiResponse] = []
@@ -1165,20 +1177,37 @@ class DashboardSubscriptionsRequest(BaseModel):
 
 
 class BulkSubscriptionsRequest(BaseModel):
-    """Dashboards to subscribe to a channel, for every dataset."""
+    """Dashboards to subscribe to a channel: `dashboard_ids` for integrated
+    alerts, or `datasets` to name the dashboards of each dataset, as
+    `DELETE /api/subscriptions` listed them."""
 
     channel: SubscriptionChannel
-    dashboard_ids: List[UUID] = Field(min_length=1)
+    dashboard_ids: Optional[List[UUID]] = Field(default=None, min_length=1)
+    datasets: Optional[Dict[Dataset, List[UUID]]] = Field(
+        default=None, min_length=1
+    )
+
+    @model_validator(mode="after")
+    def _one_of_dashboards_or_datasets(self):
+        if (self.dashboard_ids is None) == (self.datasets is None):
+            raise ValueError("Send either dashboard_ids or datasets")
+        return self
 
 
 class BulkSubscriptionsResponse(BaseModel):
     dashboard_ids: List[UUID] = Field(
-        description="The dashboards whose subscription changed."
+        description="The dashboards whose subscription changed, for any "
+        "dataset."
+    )
+    datasets: Dict[Dataset, List[UUID]] = Field(
+        default_factory=dict,
+        description="The same dashboards per dataset, to send back to "
+        "restore exactly them.",
     )
     skipped: List[UUID] = Field(
         default_factory=list,
         description="Requested dashboards that are not the user's or not "
-        "eligible for subscription.",
+        "eligible for subscription, for at least one requested dataset.",
     )
 
 
