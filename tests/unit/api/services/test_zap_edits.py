@@ -1,6 +1,5 @@
 """Tests for the zap edits on a dashboard page (phase 5): add_section,
-move, resize, rename, change_period and remove, with decider and Clairic
-mocked."""
+move, resize, rename and change_period, with the decider mocked."""
 
 from datetime import date
 
@@ -11,12 +10,8 @@ from src.api.services.zap import edits, planner
 from src.api.services.zap import options as o
 from src.api.services.zap.board import BoardSection, BoardWidget
 from src.api.services.zap.decider import Answer
-from src.api.services.zap.extract import (
-    ExtractError,
-    NumberExtraction,
-    TimeExtraction,
-)
 from src.api.services.zap.models import ZapArea, ZapCurrent
+from src.api.services.zap.words import time_options
 
 TODAY = date(2026, 11, 12)
 PARA = ZapArea(
@@ -108,13 +103,23 @@ def _round(**choices):
     }
 
 
-def _first(action):
+def _first(action, **more):
     return _round(
         action=action,
         dataset=o.KEEP,
         template=o.NONE,
         scope="single",
         period=o.KEEP,
+        **more,
+    )
+
+
+def _time_key(prompt, rng):
+    """The key of the time option of `prompt` with the range `rng`."""
+    return next(
+        key
+        for key, (_, found) in time_options(prompt, TODAY).items()
+        if found == rng
     )
 
 
@@ -135,37 +140,6 @@ def decider(monkeypatch):
     return install
 
 
-@pytest.fixture
-def clairic(monkeypatch):
-    def install(title=None, title_p=0.97, time=None, fail=False):
-        numbers = (
-            ExtractError("no answer")
-            if fail
-            else NumberExtraction(
-                canopy=None,
-                canopy_probability=0.03,
-                cloud=None,
-                cloud_probability=0.03,
-                title=title,
-                title_probability=title_p if title else 0.02,
-            )
-        )
-        time_x = TimeExtraction(
-            when="words" if time else None,
-            range=time,
-            source="code",
-            probability=0.98,
-        )
-
-        async def fake_extract(prompt, today):
-            return numbers, time_x
-
-        monkeypatch.setattr(zd, "extract_dashboard", fake_extract)
-
-    install()
-    return install
-
-
 async def _plan(prompt, current=PAGE):
     return await planner.plan_zap(
         prompt, current, "owner", TODAY, dashboard=BOARD
@@ -179,9 +153,8 @@ def _target_options(calls):
 # --- add_section --------------------------------------------------------------
 
 
-async def test_add_section_uses_the_words_of_the_user(decider, clairic):
-    calls = decider(_first("add_section"))
-    clairic(title="Fire season")
+async def test_add_section_uses_the_words_of_the_user(decider):
+    calls = decider(_first("add_section", title="Fire season"))
 
     plan = await _plan("add a section called Fire season")
 
@@ -194,9 +167,8 @@ async def test_add_section_uses_the_words_of_the_user(decider, clairic):
     assert len(calls) == 1
 
 
-async def test_add_section_with_no_title_adds_nothing(decider, clairic):
-    decider(_first("add_section"))
-    clairic(title=None)
+async def test_add_section_with_no_title_adds_nothing(decider):
+    decider(_first("add_section", title=o.KEEP))
 
     plan = await _plan("add a section")
 
@@ -207,7 +179,7 @@ async def test_add_section_with_no_title_adds_nothing(decider, clairic):
 # --- The target question -------------------------------------------------------
 
 
-async def test_target_options_are_the_widgets_with_labels(decider, clairic):
+async def test_target_options_are_the_widgets_with_labels(decider):
     calls = decider(_first("resize"), _round(target="w1", size="double"))
 
     await _plan("make the loss chart full width")
@@ -222,7 +194,7 @@ async def test_target_options_are_the_widgets_with_labels(decider, clairic):
     }
 
 
-async def test_remove_is_not_an_action(decider, clairic):
+async def test_remove_is_not_an_action(decider):
     calls = decider(_first("edit"))
 
     plan = await _plan("remove the fires section")
@@ -234,18 +206,17 @@ async def test_remove_is_not_an_action(decider, clairic):
     assert len(calls) == 1
 
 
-async def test_rename_targets_are_the_dashboard_and_the_sections(
-    decider, clairic
-):
-    calls = decider(_first("rename"), _round(target="dashboard"))
-    clairic(title="Pará fires")
+async def test_rename_targets_are_the_dashboard_and_the_sections(decider):
+    calls = decider(
+        _first("rename", title="Pará fires"), _round(target="dashboard")
+    )
 
     await _plan("rename the dashboard to Pará fires")
 
     assert set(_target_options(calls)) == {"dashboard", "s1", "s2", o.NONE}
 
 
-async def test_last_edit_targets_come_first_and_are_marked(decider, clairic):
+async def test_last_edit_targets_come_first_and_are_marked(decider):
     calls = decider(_first("resize"), _round(target="w3", size="single"))
     current = PAGE.model_copy(update={"last_widget_ids": ["w-fire"]})
 
@@ -258,9 +229,8 @@ async def test_last_edit_targets_come_first_and_are_marked(decider, clairic):
     assert plan.steps[0].args["widget_id"] == "w-fire"
 
 
-async def test_last_section_ids_mark_a_section(decider, clairic):
-    calls = decider(_first("rename"), _round(target="s2"))
-    clairic(title="Fire season")
+async def test_last_section_ids_mark_a_section(decider):
+    calls = decider(_first("rename", title="Fire season"), _round(target="s2"))
     current = PAGE.model_copy(update={"last_section_ids": ["sec-fires"]})
 
     await _plan("rename that to Fire season", current=current)
@@ -269,7 +239,7 @@ async def test_last_section_ids_mark_a_section(decider, clairic):
     assert list(_target_options(calls))[0] == "s2"
 
 
-async def test_a_target_that_is_not_found_changes_nothing(decider, clairic):
+async def test_a_target_that_is_not_found_changes_nothing(decider):
     decider(_first("resize"), _round(target=o.NONE, size="double"))
 
     plan = await _plan("make the land cover chart full width")
@@ -278,7 +248,7 @@ async def test_a_target_that_is_not_found_changes_nothing(decider, clairic):
     assert plan.notes == [edits.NOTE_NO_TARGET]
 
 
-async def test_the_target_decision_holds_the_next_targets(decider, clairic):
+async def test_the_target_decision_holds_the_next_targets(decider):
     decider(
         _first("resize"),
         _round(
@@ -298,7 +268,7 @@ async def test_the_target_decision_holds_the_next_targets(decider, clairic):
 # --- move ---------------------------------------------------------------------
 
 
-async def test_move_to_a_section(decider, clairic):
+async def test_move_to_a_section(decider):
     decider(_first("move"), _round(target="w2", destination="s2"))
 
     plan = await _plan("move the loss map to the fires section")
@@ -315,7 +285,7 @@ async def test_move_to_a_section(decider, clairic):
     }
 
 
-async def test_move_to_the_top_level_sends_a_null_section(decider, clairic):
+async def test_move_to_the_top_level_sends_a_null_section(decider):
     decider(_first("move"), _round(target="w1", destination="top"))
 
     plan = await _plan("take the loss chart out of its section")
@@ -324,7 +294,7 @@ async def test_move_to_the_top_level_sends_a_null_section(decider, clairic):
     assert plan.steps[0].detail == "to the top level"
 
 
-async def test_move_to_the_same_place_changes_nothing(decider, clairic):
+async def test_move_to_the_same_place_changes_nothing(decider):
     decider(_first("move"), _round(target="w1", destination="s1"))
 
     plan = await _plan("move the loss chart to the overview")
@@ -333,9 +303,7 @@ async def test_move_to_the_same_place_changes_nothing(decider, clairic):
     assert "already in" in plan.notes[0]
 
 
-async def test_move_to_a_place_that_is_not_there_changes_nothing(
-    decider, clairic
-):
+async def test_move_to_a_place_that_is_not_there_changes_nothing(decider):
     decider(_first("move"), _round(target="w1", destination=o.NONE))
 
     plan = await _plan("move the loss chart to the drivers section")
@@ -347,7 +315,7 @@ async def test_move_to_a_place_that_is_not_there_changes_nothing(
 # --- resize -------------------------------------------------------------------
 
 
-async def test_resize_sends_the_full_config(decider, clairic):
+async def test_resize_sends_the_full_config(decider):
     decider(_first("resize"), _round(target="w1", size="double"))
 
     plan = await _plan("make the loss chart full width")
@@ -365,7 +333,7 @@ async def test_resize_sends_the_full_config(decider, clairic):
     assert plan.steps[0].detail == "full width (was half width)"
 
 
-async def test_resize_to_the_same_width_changes_nothing(decider, clairic):
+async def test_resize_to_the_same_width_changes_nothing(decider):
     # A map with no size is full width.
     decider(_first("resize"), _round(target="w2", size="double"))
 
@@ -378,9 +346,8 @@ async def test_resize_to_the_same_width_changes_nothing(decider, clairic):
 # --- rename -------------------------------------------------------------------
 
 
-async def test_rename_a_section(decider, clairic):
-    decider(_first("rename"), _round(target="s2"))
-    clairic(title="Fire season")
+async def test_rename_a_section(decider):
+    decider(_first("rename", title="Fire season"), _round(target="s2"))
 
     plan = await _plan("rename the fires section to Fire season")
 
@@ -397,9 +364,8 @@ async def test_rename_a_section(decider, clairic):
     }
 
 
-async def test_rename_the_dashboard(decider, clairic):
-    decider(_first("rename"), _round(target="dashboard"))
-    clairic(title="Pará fires")
+async def test_rename_the_dashboard(decider):
+    decider(_first("rename", title="Pará fires"), _round(target="dashboard"))
 
     plan = await _plan("call this dashboard Pará fires")
 
@@ -409,9 +375,8 @@ async def test_rename_the_dashboard(decider, clairic):
     assert args["patch"] == {"name": "Pará fires"}
 
 
-async def test_rename_with_no_title_asks_no_target(decider, clairic):
-    calls = decider(_first("rename"))
-    clairic(title=None)
+async def test_rename_with_no_title_asks_no_target(decider):
+    calls = decider(_first("rename", title=o.KEEP))
 
     plan = await _plan("rename the fires section")
 
@@ -420,21 +385,32 @@ async def test_rename_with_no_title_asks_no_target(decider, clairic):
     assert len(calls) == 1
 
 
-async def test_rename_when_clairic_fails_changes_nothing(decider, clairic):
-    decider(_first("rename"))
-    clairic(fail=True)
+async def test_rename_takes_a_title_in_quotes(decider):
+    calls = decider(_first("rename"), _round(target="s2"))
 
-    plan = await _plan("rename the fires section to Fire season")
+    plan = await _plan('rename the fires section to "Fire season"')
 
-    assert plan.notes == [edits.NOTE_NO_TITLE]
+    # No title question: the text in quotes is the new name.
+    assert "title" not in calls[0][1]
+    assert plan.steps[0].args["patch"] == {"title": "Fire season"}
+    title = next(d for d in plan.decisions if d.question == "New name")
+    assert (title.label, title.source) == ('"Fire season"', "code")
 
 
 # --- change_period ------------------------------------------------------------
 
 
-async def test_change_period_of_a_chart_adds_a_new_widget(decider, clairic):
-    decider(_first("change_period"), _round(target="w1"))
-    clairic(time=("2015-01-01", "2020-12-31"))
+async def test_change_period_of_a_chart_adds_a_new_widget(decider):
+    decider(
+        _first(
+            "change_period",
+            time=_time_key(
+                "show the loss chart for 2015 to 2020",
+                ("2015-01-01", "2020-12-31"),
+            ),
+        ),
+        _round(target="w1"),
+    )
 
     plan = await _plan("show the loss chart for 2015 to 2020")
 
@@ -470,9 +446,16 @@ async def test_change_period_of_a_chart_adds_a_new_widget(decider, clairic):
     assert "the old one stays" in step.detail
 
 
-async def test_change_period_of_a_map_gives_a_new_layer(decider, clairic):
-    decider(_first("change_period"), _round(target="w2"))
-    clairic(time=("2020-01-01", "2020-12-31"))
+async def test_change_period_of_a_map_gives_a_new_layer(decider):
+    decider(
+        _first(
+            "change_period",
+            time=_time_key(
+                "show 2020 on the loss map", ("2020-01-01", "2020-12-31")
+            ),
+        ),
+        _round(target="w2"),
+    )
 
     plan = await _plan("show 2020 on the loss map")
 
@@ -484,7 +467,7 @@ async def test_change_period_of_a_map_gives_a_new_layer(decider, clairic):
     assert args["widget"]["section_id"] is None
 
 
-async def test_change_period_with_no_time_asks_no_target(decider, clairic):
+async def test_change_period_with_no_time_asks_no_target(decider):
     calls = decider(_first("change_period"))
 
     plan = await _plan("change the period of the loss chart")
@@ -494,9 +477,16 @@ async def test_change_period_with_no_time_asks_no_target(decider, clairic):
     assert len(calls) == 1
 
 
-async def test_change_period_targets_only_widgets_with_data(decider, clairic):
-    calls = decider(_first("change_period"), _round(target="w1"))
-    clairic(time=("2015-01-01", "2020-12-31"))
+async def test_change_period_targets_only_widgets_with_data(decider):
+    calls = decider(
+        _first(
+            "change_period",
+            time=_time_key(
+                "show the loss chart since 2015", ("2015-01-01", str(TODAY))
+            ),
+        ),
+        _round(target="w1"),
+    )
 
     await _plan("show the loss chart since 2015")
 
@@ -504,11 +494,17 @@ async def test_change_period_targets_only_widgets_with_data(decider, clairic):
     assert "w4" not in _target_options(calls)
 
 
-async def test_change_period_to_the_same_dates_changes_nothing(
-    decider, clairic
-):
-    decider(_first("change_period"), _round(target="w2"))
-    clairic(time=("2001-01-01", "2025-12-31"))
+async def test_change_period_to_the_same_dates_changes_nothing(decider):
+    decider(
+        _first(
+            "change_period",
+            time=_time_key(
+                "show the loss map for 2001 to 2025",
+                ("2001-01-01", "2025-12-31"),
+            ),
+        ),
+        _round(target="w2"),
+    )
 
     plan = await _plan("show the loss map for 2001 to 2025")
 
@@ -519,7 +515,7 @@ async def test_change_period_to_the_same_dates_changes_nothing(
 # --- Actions that stay outside zap -----------------------------------------------
 
 
-async def test_delete_and_publish_stay_outside_zap(decider, clairic):
+async def test_delete_and_publish_stay_outside_zap(decider):
     calls = decider(_first("edit"))
 
     plan = await _plan("publish this dashboard")
@@ -529,11 +525,10 @@ async def test_delete_and_publish_stay_outside_zap(decider, clairic):
     assert len(calls) == 1
 
 
-async def test_an_edit_is_not_blocked_by_the_scope(decider, clairic):
-    first = _first("rename")
+async def test_an_edit_is_not_blocked_by_the_scope(decider):
+    first = _first("rename", title="Pará and Amazonas")
     first["scope"] = _answer("several")
     decider(first, _round(target="s2"))
-    clairic(title="Pará and Amazonas")
 
     plan = await _plan("rename the fires section to Pará and Amazonas")
 

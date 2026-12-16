@@ -47,14 +47,14 @@ class ZapDecision(BaseModel):
     """One answer, for the plan panel and the eval.
 
     `source` tells which path gave the value: "decider" (an option of the
-    decision model), "clairic" (a value of the extraction model) or "code"
-    (a calendar rule on the time words).
+    decision model) or "code" (a rule with no model, e.g. a new name in
+    quotes).
     """
 
     question: str
     label: str
     probability: float
-    source: Optional[Literal["decider", "clairic", "code"]] = None
+    source: Optional[Literal["decider", "code"]] = None
 
 
 class ZapAnalysis(BaseModel):

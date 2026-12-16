@@ -1,6 +1,5 @@
 """The option lists the decider picks from in zap mode."""
 
-import re
 from datetime import date, timedelta
 from typing import Optional
 
@@ -45,6 +44,14 @@ SCOPES = {
     "global": "The whole world, or a ranking of all countries",
 }
 
+TIME_INSTRUCTIONS = (
+    "Which words of the request name the time period to show? Each option "
+    "gives words of the request and the dates that they mean. Pick the "
+    "option with all the time words, e.g. 'from 2015 to 2020' and not "
+    "'2015'. A word that is not about time (e.g. 'may' in 'what may cause') "
+    f"is not a time. Pick '{KEEP}' when the request names no time."
+)
+
 PERIOD_INSTRUCTIONS = (
     "Which time period does the request ask about? "
     f"Pick '{KEEP}' when the request names no time."
@@ -73,22 +80,6 @@ CANOPY_INSTRUCTIONS = (
     f"Pick '{NONE}' when the request does not name a canopy cover or canopy "
     "density threshold."
 )
-
-MAX_SPAN = 4
-
-
-def place_spans(prompt: str) -> list[str]:
-    """All groups of 1 to MAX_SPAN words of the prompt, as stac-zap does."""
-    words = [w.strip(".") for w in re.findall(r"[\w'’.-]+", prompt)]
-    words = [w for w in words if w]
-    return sorted(
-        {
-            " ".join(words[i : i + n])
-            for n in range(1, MAX_SPAN + 1)
-            for i in range(len(words) - n + 1)
-        }
-    )
-
 
 FIRST_YEAR = 2001
 
@@ -126,6 +117,22 @@ def period_range(
 
 
 # --- The dashboard page -----------------------------------------------------
+
+CLOUD_INSTRUCTIONS = (
+    "Which maximum cloud cover does the request ask for, for satellite "
+    "imagery? Pick the nearest value; 'cloud-free' or 'no clouds' is the "
+    f"lowest value. Pick '{NONE}' when the request names no cloud cover. "
+    "Other percentages are not the cloud cover."
+)
+CLOUD_VALUES = (5, 10, 20, 30, 50)
+
+TITLE_INSTRUCTIONS = (
+    "Which words of the request are the new name or heading, e.g. 'Fire "
+    "season' in 'rename the section to Fire season' or 'Deforestation' in "
+    "'add a section called Deforestation'? The data or the widget that the "
+    f"request names is not a new name. Pick '{KEEP}' when the request "
+    "writes out no new name."
+)
 
 ACTION_INSTRUCTIONS = (
     "What does the user want to do on the dashboard? Pick an 'add' option "

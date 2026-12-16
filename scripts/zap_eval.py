@@ -22,8 +22,7 @@ fixed `current` of the case instead.
 `--decider` selects the decider (default: DECISION_PROVIDER, else
 "gemini"), so that one set can compare deciders. Needs the key of the
 decider (GOOGLE_API_KEY for "gemini", OPENROUTER_API_KEY for "jev"),
-OPENROUTER_API_KEY for Clairic, and DATABASE_URL (the AOI tables) for the
-map parts. The rules are in
+and DATABASE_URL (the AOI tables) for the map parts. The rules are in
 tests/evals/zap/README.md.
 """
 
@@ -691,8 +690,7 @@ async def run_dashboard_case(case: dict, today: date, boards: dict) -> dict:
 def dashboard_report(results: list[dict], meta: dict) -> str:
     lines = [
         f"Zap dashboard eval, part {meta['part']}: {len(results)} cases, "
-        f"decider {_decider_label(meta)}, extraction model "
-        f"{meta.get('extract_model')}, today {meta['today']}",
+        f"decider {_decider_label(meta)}, today {meta['today']}",
         "",
         "| Field | Correct | Scored | % |",
         "|---|---|---|---|",
@@ -912,8 +910,7 @@ def _decider_label(meta: dict) -> str:
 def report(results: list[dict], meta: dict) -> str:
     lines = [
         f"Zap eval, part {meta['part']}: {len(results)} cases, "
-        f"decider {_decider_label(meta)}, extraction model "
-        f"{meta.get('extract_model')}, today {meta['today']}",
+        f"decider {_decider_label(meta)}, today {meta['today']}",
         "",
         "| Field | Correct | Scored | % |",
         "|---|---|---|---|",
@@ -950,7 +947,7 @@ def report(results: list[dict], meta: dict) -> str:
         f"{q}={src}"
         for r in results
         for q, src in (r.get("sources") or {}).items()
-        if q in ("Area words", "Time", "Canopy cover")
+        if q in ("Area words", "Time", "Canopy cover", "New name")
     )
     if paths:
         lines.append(f"Value sources: {dict(sorted(paths.items()))}")
@@ -988,7 +985,7 @@ async def main() -> None:
     parser.add_argument(
         "--env-file",
         default=".env",
-        help="The .env file with OPENROUTER_API_KEY and DATABASE_URL.",
+        help="The .env file with the decider key and DATABASE_URL.",
     )
     parser.add_argument(
         "--out",
@@ -1014,7 +1011,6 @@ async def main() -> None:
 
     load_dotenv(args.env_file)
 
-    from src.api.config import APISettings
     from src.api.services.zap import planner  # noqa: F401 - logging setup
     from src.shared.config import SharedSettings
     from src.shared.database import close_global_pool, initialize_global_pool
@@ -1031,10 +1027,8 @@ async def main() -> None:
     )
     if decider == "gemini" and not SharedSettings.google_api_key:
         sys.exit("GOOGLE_API_KEY is not set")
-    if not APISettings.openrouter_api_key:
-        sys.exit(
-            "OPENROUTER_API_KEY is not set (Clairic, and the jev decider)"
-        )
+    if decider == "jev" and not SharedSettings.openrouter_api_key:
+        sys.exit("OPENROUTER_API_KEY is not set")
     dashboard = args.part.startswith("dashboard-")
     if not dashboard and not os.environ.get("DATABASE_URL"):
         sys.exit("DATABASE_URL is not set")
@@ -1081,7 +1075,6 @@ async def main() -> None:
         "today": str(today),
         "decider": decider,
         "decider_model": decider_model,
-        "extract_model": APISettings.extract_model,
         "chained": not args.no_chain,
         "git_sha": _git_sha(),
     }

@@ -17,8 +17,10 @@ and the sections of the dashboard (and the dashboard itself for a rename),
 each with a readable label, and "none of these". The items of the last edit
 (`current.last_widget_ids`, `current.last_section_ids`) come first and are
 marked, so that "move that" selects them. Call 2 also asks the
-destination of a move and the width of a resize. The new name of `rename` and `add_section` is
-the `title` field of Clairic: the words of the user. Zap writes no text.
+destination of a move and the width of a resize. The new name of
+`rename` and `add_section` is words of the user: a text in quotes, or the
+words that the decider selects in call 1 (`dashboard.new_title`). Zap
+writes no text.
 
 A target that the decider does not find gives no steps and a note.
 """
@@ -38,7 +40,6 @@ from src.api.services.zap.board import (
     widget_label,
 )
 from src.api.services.zap.decider import Answer, Question
-from src.api.services.zap.extract import NumberExtraction, Range
 from src.api.services.zap.models import (
     ZapAddSectionArgs,
     ZapAnalyzeBody,
@@ -56,10 +57,10 @@ from src.api.services.zap.models import (
 )
 from src.api.services.zap.planner import (
     CATALOG,
-    QUESTION_LABELS,
     _dataset_args,
     _decision,
 )
+from src.api.services.zap.words import Range
 
 LAST_EDIT = "The last edit: "
 
@@ -156,17 +157,6 @@ def _plan(step: ZapStep, decisions: list[ZapDecision]) -> ZapPlan:
     return ZapPlan(steps=[step], decisions=decisions)
 
 
-def _title_decision(numbers: Optional[NumberExtraction]) -> ZapDecision:
-    title = numbers.title if numbers else None
-    probability = numbers.title_probability if numbers else 0.0
-    return ZapDecision(
-        question=QUESTION_LABELS["title"],
-        label=f'"{title}"' if title else "No new name in the request",
-        probability=round(probability if title else 1 - probability, 3),
-        source="clairic",
-    )
-
-
 def _years(start: Optional[str], end: Optional[str]) -> str:
     if not start or not end:
         return "all years"
@@ -182,32 +172,29 @@ async def plan_edit(
     current: ZapCurrent,
     state_text: str,
     ask: Ask,
-    numbers: Optional[NumberExtraction],
+    title: Optional[str],
     requested: Optional[Range],
     decisions: list[ZapDecision],
     today: date,
 ) -> ZapPlan:
     """The plan of one edit. `decisions` already holds the action decision
-    (and the time decision for `change_period`)."""
+    (and the title or the time decision). `title` is the new name of
+    `add_section` and `rename`."""
+    if action in ("add_section", "rename") and not title:
+        return _no_steps(decisions, [NOTE_NO_TITLE])
     if action == "add_section":
-        decisions.append(_title_decision(numbers))
-        if not numbers or not numbers.title:
-            return _no_steps(decisions, [NOTE_NO_TITLE])
+        assert title is not None
         step = ZapStep(
             kind="add_section",
-            title=f'Add section: "{numbers.title}"',
+            title=f'Add section: "{title}"',
             detail="an empty section",
             args=ZapAddSectionArgs(
-                dashboard_id=board.id, section={"title": numbers.title}
+                dashboard_id=board.id, section={"title": title}
             ).model_dump(),
         )
         return _plan(step, decisions)
 
     # Checks that need no decider call.
-    if action == "rename":
-        decisions.append(_title_decision(numbers))
-        if not numbers or not numbers.title:
-            return _no_steps(decisions, [NOTE_NO_TITLE])
     if action == "change_period" and requested is None:
         return _no_steps(decisions, [NOTE_NO_PERIOD])
     found = targets(board, action, current)
@@ -262,8 +249,8 @@ async def plan_edit(
         assert target.widget is not None
         return _resize(board, target, answers.get("size"), decisions)
     if action == "rename":
-        assert numbers is not None and numbers.title
-        return _rename(board, target, numbers.title, decisions)
+        assert title is not None
+        return _rename(board, target, title, decisions)
     # change_period
     assert target.widget is not None and requested is not None
     return await _change_period(board, area, target, requested, decisions)

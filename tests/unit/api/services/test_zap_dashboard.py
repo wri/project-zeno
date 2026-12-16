@@ -1,4 +1,4 @@
-"""Tests for the zap planner on a dashboard page, with the decider and Clairic
+"""Tests for the zap planner on a dashboard page, with the decider
 mocked."""
 
 from datetime import date
@@ -11,12 +11,8 @@ from src.api.services.zap import dashboard as zd
 from src.api.services.zap import options as o
 from src.api.services.zap import planner
 from src.api.services.zap.decider import Answer
-from src.api.services.zap.extract import (
-    ExtractError,
-    NumberExtraction,
-    TimeExtraction,
-)
 from src.api.services.zap.models import ZapArea, ZapCurrent
+from src.api.services.zap.words import time_options
 from src.shared.imagery_recipe import ImageryRecipe, decode_recipe
 
 TODAY = date(2026, 11, 12)
@@ -66,49 +62,29 @@ def decider(monkeypatch):
     return install
 
 
-@pytest.fixture
-def clairic(monkeypatch):
-    def install(
-        canopy=None,
-        cloud=None,
-        time=None,
-        time_p=0.98,
-        source="clairic",
-        numbers_fail=False,
-    ):
-        numbers = (
-            ExtractError("no answer")
-            if numbers_fail
-            else NumberExtraction(
-                canopy=canopy,
-                canopy_probability=0.97,
-                cloud=cloud,
-                cloud_probability=0.95,
-            )
-        )
-        time_x = TimeExtraction(
-            when="words" if time else None,
-            range=time,
-            source=source,
-            probability=time_p,
-        )
-
-        async def fake_extract(prompt, today):
-            return numbers, time_x
-
-        monkeypatch.setattr(zd, "extract_dashboard", fake_extract)
-
-    install()
-    return install
+def _time_key(prompt, rng):
+    """The key of the time option of `prompt` with the range `rng`."""
+    return next(
+        key
+        for key, (_, found) in time_options(prompt, TODAY).items()
+        if found == rng
+    )
 
 
-def _first(action="add_chart", dataset="4", template=o.NONE, scope="single"):
+def _first(
+    action="add_chart",
+    dataset="4",
+    template=o.NONE,
+    scope="single",
+    **more,
+):
     return _round(
         action=action,
         dataset=dataset,
         template=template,
         scope=scope,
         period=o.KEEP,
+        **more,
     )
 
 
@@ -118,11 +94,14 @@ async def _plan(prompt, current=PAGE, dashboard=BOARD):
     )
 
 
-async def test_add_chart_gives_the_analyze_body(decider, clairic):
-    calls = decider(_first(), _round(context="primary_forest"))
-    clairic(canopy=50, time=("2015-01-01", "2020-12-31"))
+async def test_add_chart_gives_the_analyze_body(decider):
+    prompt = "add a chart of primary forest loss 2015-2020 at 50%"
+    calls = decider(
+        _first(time=_time_key(prompt, ("2015-01-01", "2020-12-31"))),
+        _round(context="primary_forest", canopy="50"),
+    )
 
-    plan = await _plan("add a chart of primary forest loss 2015-2020 at 50%")
+    plan = await _plan(prompt)
 
     assert [s.kind for s in plan.steps] == ["add_chart"]
     args = plan.steps[0].args
@@ -151,11 +130,11 @@ async def test_add_chart_gives_the_analyze_body(decider, clairic):
     assert "place" not in first
     assert "Current dashboard" in state
     assert "Tree cover loss per year" in state
-    # Clairic gave the canopy cover, so decider call 2 has only the context.
-    assert set(calls[1][1]) == {"context"}
+    assert set(first) >= {"action", "dataset", "time", "cloud", "title"}
+    assert set(calls[1][1]) == {"context", "canopy"}
 
 
-async def test_add_map_gives_the_widget_body(decider, clairic):
+async def test_add_map_gives_the_widget_body(decider):
     decider(_first(action="add_map", dataset="10"), _round(context=o.NONE))
 
     plan = await _plan("add a map of fire loss")
@@ -171,7 +150,7 @@ async def test_add_map_gives_the_widget_body(decider, clairic):
     assert "description" not in config["dataset"]
 
 
-async def test_add_template_gives_the_template_name(decider, clairic):
+async def test_add_template_gives_the_template_name(decider):
     decider(_first(action="add_template", template="forest-loss-drivers"))
 
     plan = await _plan("add the forest loss drivers section")
@@ -184,7 +163,7 @@ async def test_add_template_gives_the_template_name(decider, clairic):
     }
 
 
-async def test_add_template_with_no_fit_adds_nothing(decider, clairic):
+async def test_add_template_with_no_fit_adds_nothing(decider):
     decider(_first(action="add_template", template=o.NONE))
 
     plan = await _plan("add a section about water quality")
@@ -193,13 +172,17 @@ async def test_add_template_with_no_fit_adds_nothing(decider, clairic):
     assert plan.notes == [zd.NOTE_NO_TEMPLATE]
 
 
-async def test_add_imagery_gives_the_recipe_token_and_the_widget(
-    decider, clairic
-):
-    decider(_first(action="add_imagery"))
-    clairic(cloud=10, time=("2025-03-01", "2025-03-31"))
+async def test_add_imagery_gives_the_recipe_token_and_the_widget(decider):
+    prompt = "add imagery of March 2025 with less than 10% clouds"
+    decider(
+        _first(
+            action="add_imagery",
+            time=_time_key(prompt, ("2025-03-01", "2025-03-31")),
+            cloud="10",
+        )
+    )
 
-    plan = await _plan("add imagery of March 2025 with less than 10% clouds")
+    plan = await _plan(prompt)
 
     assert [s.kind for s in plan.steps] == ["add_imagery"]
     args = plan.steps[0].args
@@ -222,7 +205,7 @@ async def test_add_imagery_gives_the_recipe_token_and_the_widget(
     assert {d.question for d in plan.decisions} >= {"Cloud cover", "Time"}
 
 
-async def test_add_imagery_with_no_time_is_the_last_30_days(decider, clairic):
+async def test_add_imagery_with_no_time_is_the_last_30_days(decider):
     decider(_first(action="add_imagery"))
 
     plan = await _plan("add satellite imagery")
@@ -233,11 +216,17 @@ async def test_add_imagery_with_no_time_is_the_last_30_days(decider, clairic):
     assert imagery["max_cloud_cover"] == zd.IMAGERY_DEFAULT_CLOUD
 
 
-async def test_imagery_before_sentinel2_adds_nothing(decider, clairic):
-    decider(_first(action="add_imagery"))
-    clairic(time=("2010-01-01", "2010-12-31"))
+async def test_imagery_before_sentinel2_adds_nothing(decider):
+    decider(
+        _first(
+            action="add_imagery",
+            time=_time_key(
+                "add imagery in 2010", ("2010-01-01", "2010-12-31")
+            ),
+        )
+    )
 
-    plan = await _plan("add imagery from 2010")
+    plan = await _plan("add imagery in 2010")
 
     assert plan.steps == []
     assert plan.notes == [zd.NOTE_OLD_IMAGERY]
@@ -246,9 +235,7 @@ async def test_imagery_before_sentinel2_adds_nothing(decider, clairic):
 @pytest.mark.parametrize(
     ("action", "note"), [("edit", zd.NOTE_EDIT), (o.NONE, zd.NOTE_NONE)]
 )
-async def test_an_action_of_a_later_phase_adds_nothing(
-    decider, clairic, action, note
-):
+async def test_an_action_of_a_later_phase_adds_nothing(decider, action, note):
     calls = decider(_first(action=action))
 
     plan = await _plan("remove the tree cover loss chart")
@@ -259,7 +246,7 @@ async def test_an_action_of_a_later_phase_adds_nothing(
     assert len(calls) == 1
 
 
-async def test_several_areas_add_nothing(decider, clairic):
+async def test_several_areas_add_nothing(decider):
     decider(_first(scope="several"))
 
     plan = await _plan("compare loss in Pará and Amazonas")
@@ -268,7 +255,7 @@ async def test_several_areas_add_nothing(decider, clairic):
     assert plan.notes == [zd.NOTE_SCOPE]
 
 
-async def test_no_dataset_named_adds_nothing(decider, clairic):
+async def test_no_dataset_named_adds_nothing(decider):
     decider(_first(dataset=o.KEEP))
 
     plan = await _plan("add a chart")
@@ -277,9 +264,7 @@ async def test_no_dataset_named_adds_nothing(decider, clairic):
     assert plan.notes == [zd.NOTE_NO_DATASET]
 
 
-async def test_an_unclear_action_is_applied_with_no_confirmation(
-    decider, clairic
-):
+async def test_an_unclear_action_is_applied_with_no_confirmation(decider):
     decider(
         _round(
             action=_answer("add_chart", 0.5, add_map=0.4, none=0.1),
@@ -299,9 +284,8 @@ async def test_an_unclear_action_is_applied_with_no_confirmation(
     assert action.probability == 0.5
 
 
-async def test_numbers_call_fails_decider_gives_the_canopy(decider, clairic):
+async def test_the_decider_gives_the_canopy(decider):
     calls = decider(_first(), _round(context=o.NONE, canopy="75"))
-    clairic(numbers_fail=True)
 
     plan = await _plan("add a loss chart at 75% canopy")
 
@@ -309,7 +293,7 @@ async def test_numbers_call_fails_decider_gives_the_canopy(decider, clairic):
     assert plan.steps[0].args["analyze"]["canopy_cover"] == 75
 
 
-async def test_a_follow_up_keeps_the_last_dataset(decider, clairic):
+async def test_a_follow_up_keeps_the_last_dataset(decider):
     decider(_first(action="add_map", dataset=o.KEEP), _round(context=o.KEEP))
     current = PAGE.model_copy(
         update={
@@ -329,7 +313,7 @@ async def test_a_follow_up_keeps_the_last_dataset(decider, clairic):
 
 
 async def test_a_dashboard_the_user_cannot_edit_adds_nothing(
-    decider, clairic, monkeypatch
+    decider, monkeypatch
 ):
     calls = decider()
 
@@ -383,7 +367,7 @@ async def test_load_dashboard_is_for_the_owner_only(monkeypatch):
     assert board.widgets == ["map: Tree cover loss"]
 
 
-async def test_a_dashboard_with_no_area_adds_nothing(decider, clairic):
+async def test_a_dashboard_with_no_area_adds_nothing(decider):
     decider()
     board = zd.ZapDashboard(id="d1", name="Empty", area=None)
 

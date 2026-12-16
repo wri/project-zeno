@@ -8,12 +8,8 @@ import pytest
 from src.api.services.zap import options as o
 from src.api.services.zap import planner
 from src.api.services.zap.decider import Answer
-from src.api.services.zap.extract import (
-    ExtractError,
-    PlaceExtraction,
-    TimeExtraction,
-)
 from src.api.services.zap.models import ZapArea, ZapCurrent
+from src.api.services.zap.words import time_options
 
 TODAY = date(2026, 10, 1)
 HUELVA = {
@@ -48,13 +44,6 @@ def decider(monkeypatch):
         return pd.DataFrame([HUELVA])
 
     monkeypatch.setattr(planner, "search_aois", fake_search)
-
-    # These tests cover the decider path: Clairic does not answer.
-    async def no_clairic(prompt, today):
-        error = ExtractError("no answer")
-        return error, error
-
-    monkeypatch.setattr(planner, "extract", no_clairic)
     return install
 
 
@@ -152,52 +141,6 @@ def test_period_range(period, expected):
     assert o.period_range(period, TODAY) == expected
 
 
-def test_place_spans_are_word_groups():
-    spans = o.place_spans("Fires in Pará, Brazil")
-    assert "Pará" in spans
-    assert "Pará, Brazil" not in spans
-    assert "Pará Brazil" in spans
-    assert all(len(s.split()) <= o.MAX_SPAN for s in spans)
-
-
-# --- Clairic for the values, decider for the decisions ------------------
-
-
-@pytest.fixture
-def clairic(monkeypatch, decider):
-    """Answer the Clairic calls. `place=None` or `time=None` makes that call
-    fail, so the planner uses the decider for its values."""
-
-    def install(place="unset", canopy=None, time="unset", source="clairic"):
-        place_x = (
-            ExtractError("no answer")
-            if place is None
-            else PlaceExtraction(
-                place=None if place == "unset" else place,
-                place_probability=0.99,
-                canopy=canopy,
-                canopy_probability=0.97,
-            )
-        )
-        time_x = (
-            ExtractError("no answer")
-            if time is None
-            else TimeExtraction(
-                when=None if time == "unset" else "words",
-                range=None if time == "unset" else time,
-                source=source,
-                probability=0.98,
-            )
-        )
-
-        async def fake_extract(prompt, today):
-            return place_x, time_x
-
-        monkeypatch.setattr(planner, "extract", fake_extract)
-
-    return install
-
-
 def _after(plan, current):
     """The state that the frontend keeps after it runs the steps: a
     dataset step sets the dataset fields, an area step sets the area."""
@@ -232,16 +175,28 @@ def _sources(plan):
 PARA = ZapArea(name="Pará", source="gadm", src_id="BRA.14_1")
 
 
-async def test_clairic_values_replace_the_decider_spans(decider, clairic):
-    calls = decider(
-        # The decider also answers place and period; the planner does not use them.
-        dict(dataset="4", place="Huelva", scope="single", period="2020"),
-        dict(area="gadm:ESP.1.5_1", context=o.NONE),
+def _time_key(prompt, rng):
+    """The key of the time option of `prompt` with the range `rng`."""
+    return next(
+        key
+        for key, (_, found) in time_options(prompt, TODAY).items()
+        if found == rng
     )
-    clairic(
-        place="Huelva, Spain",
-        time=("2015-01-01", "2020-12-31"),
-        canopy=50,
+
+
+async def test_time_words_give_the_range(decider):
+    prompt = "Loss in Huelva from 2015 to 2020 at 50% canopy"
+    key = _time_key(prompt, ("2015-01-01", "2020-12-31"))
+    calls = decider(
+        # The decider also answers the period; the time words come first.
+        dict(
+            dataset="4",
+            place="Huelva",
+            scope="single",
+            period="2020",
+            time=key,
+        ),
+        dict(area="gadm:ESP.1.5_1", context=o.NONE, canopy="50"),
     )
     searched = []
 
@@ -253,122 +208,96 @@ async def test_clairic_values_replace_the_decider_spans(decider, clairic):
         fake_search  # restored by monkeypatch in the decider fixture
     )
 
-    plan = await planner.plan_zap(
-        "Loss in Huelva, Spain from 2015 to 2020 at 50% canopy",
-        ZapCurrent(),
-        "u",
-        TODAY,
-    )
+    plan = await planner.plan_zap(prompt, ZapCurrent(), "u", TODAY)
 
-    assert searched == ["Huelva, Spain"]
+    assert searched == ["Huelva"]
+    labels = calls[0]["time"].options
+    assert labels[key] == '2015-01-01 to 2020-12-31 ("2015 to 2020")'
+    assert labels[o.KEEP] == "The request names no time"
     dataset = plan.steps[0].args
     assert (dataset["start_date"], dataset["end_date"]) == (
         "2015-01-01",
         "2020-12-31",
     )
     assert dataset["parameters"][0]["values"] == [50]
-    # Clairic gave the canopy cover, so the decider does not get the question.
-    assert "canopy" not in calls[1]
-    assert _sources(plan) == {
-        "Dataset": "decider",
-        "Scope": "decider",
-        "Area words": "clairic",
-        "Time": "clairic",
-        "Area": "decider",
-        "Forest type": "decider",
-        "Canopy cover": "clairic",
-    }
+    assert "canopy" in calls[1]
+    assert set(_sources(plan).values()) == {"decider"}
+    time = next(d for d in plan.decisions if d.question == "Time")
+    assert time.label.startswith("2015-01-01 to 2020-12-31")
     state = _after(plan, ZapCurrent())
-    assert state.dataset_id == 4
     assert state.area.src_id == "ESP.1.5_1"
     assert state.canopy_cover == 50
 
 
-async def test_a_calendar_rule_is_recorded_as_code(decider, clairic):
+async def test_a_month_gets_its_calendar_dates(decider):
+    prompt = "alerts in March 2026"
     decider(
-        dict(dataset="11", place=o.KEEP, scope="single", period=o.KEEP),
+        dict(
+            dataset="11",
+            place=o.KEEP,
+            scope="single",
+            period=o.KEEP,
+            time=_time_key(prompt, ("2026-03-01", "2026-03-31")),
+        ),
         dict(context=o.NONE),
     )
-    clairic(time=("2026-03-01", "2026-03-31"), source="code")
 
-    plan = await planner.plan_zap(
-        "alerts in March 2026", ZapCurrent(), "u", TODAY
-    )
+    plan = await planner.plan_zap(prompt, ZapCurrent(), "u", TODAY)
 
-    assert _sources(plan)["Time"] == "code"
     assert plan.steps[0].args["start_date"] == "2026-03-01"
+    assert plan.steps[0].args["end_date"] == "2026-03-31"
 
 
-async def test_canopy_snaps_to_a_permitted_value(decider, clairic):
-    decider(
-        dict(dataset="4", place=o.KEEP, scope="single", period=o.KEEP),
-        dict(context=o.NONE),
+async def test_no_time_words_use_the_period(decider):
+    calls = decider(
+        dict(
+            dataset="4", place=o.KEEP, scope="single", period="last-10-years"
+        ),
+        dict(context=o.NONE, canopy=o.NONE),
     )
-    clairic(canopy=12)
 
     plan = await planner.plan_zap(
-        "loss at 12% canopy", ZapCurrent(), "u", TODAY
+        "loss over the decade", ZapCurrent(), "u", TODAY
     )
 
-    assert plan.steps[0].args["parameters"][0]["values"] == [10]
-    assert plan.notes == []
+    assert "time" not in calls[0]
+    assert plan.steps[0].args["start_date"] == "2016-01-01"
 
 
-async def test_a_far_canopy_value_adds_a_note(decider, clairic):
+async def test_keep_on_the_time_words_falls_back_to_the_period(decider):
     decider(
-        dict(dataset="4", place=o.KEEP, scope="single", period=o.KEEP),
-        dict(context=o.NONE),
+        dict(
+            dataset="4",
+            place=o.KEEP,
+            scope="single",
+            period="since-2015",
+            time=o.KEEP,
+        ),
+        dict(context=o.NONE, canopy=o.NONE),
     )
-    clairic(canopy=90)
 
-    plan = await planner.plan_zap(
-        "loss at 90% canopy", ZapCurrent(), "u", TODAY
-    )
+    plan = await planner.plan_zap("loss since 2015", ZapCurrent(), "u", TODAY)
 
-    assert plan.steps[0].args["parameters"][0]["values"] == [75]
-    assert any("90%" in note for note in plan.notes)
+    assert plan.steps[0].args["start_date"] == "2015-01-01"
 
 
-async def test_place_call_fails_decider_gives_place_and_canopy(
-    decider, clairic
-):
+async def test_the_decider_gives_the_canopy(decider):
     calls = decider(
         dict(dataset="4", place="Huelva", scope="single", period=o.KEEP),
         dict(area="gadm:ESP.1.5_1", context=o.NONE, canopy="75"),
     )
-    clairic(place=None, time=("2020-01-01", "2020-12-31"))
 
-    plan = await planner.plan_zap("Huelva 2020 75%", ZapCurrent(), "u", TODAY)
+    plan = await planner.plan_zap("Huelva 75%", ZapCurrent(), "u", TODAY)
 
     assert "canopy" in calls[1]
-    sources = _sources(plan)
-    assert sources["Area words"] == "decider"
-    assert sources["Canopy cover"] == "decider"
-    assert sources["Time"] == "clairic"
-    state = _after(plan, ZapCurrent())
-    assert state.canopy_cover == 75
-    assert state.start_date == "2020-01-01"
+    assert _after(plan, ZapCurrent()).canopy_cover == 75
 
 
-async def test_time_call_fails_decider_gives_the_period(decider, clairic):
-    decider(
-        dict(dataset="4", place=o.KEEP, scope="single", period="since-2015"),
-        dict(context=o.NONE),
-    )
-    clairic(time=None)
-
-    plan = await planner.plan_zap("loss since 2015", ZapCurrent(), "u", TODAY)
-
-    assert _sources(plan)["Time"] == "decider"
-    assert plan.steps[0].args["start_date"] == "2015-01-01"
-
-
-async def test_map_view_words_keep_the_area(decider, clairic):
+async def test_map_view_words_keep_the_area(decider):
     calls = decider(
-        dict(dataset="10", place=o.KEEP, scope="single", period=o.KEEP),
+        dict(dataset="10", place="this area", scope="single", period=o.KEEP),
         dict(context=o.NONE),
     )
-    clairic(place="this area")
 
     plan = await planner.plan_zap(
         "fires in this area", ZapCurrent(dataset_id=4, area=PARA), "u", TODAY
@@ -393,12 +322,11 @@ FULL = ZapCurrent(
 )
 
 
-async def test_follow_up_keeps_forest_type_canopy_and_dates(decider, clairic):
+async def test_follow_up_keeps_forest_type_canopy_and_dates(decider):
     calls = decider(
         dict(dataset="10", place=o.KEEP, scope="single", period=o.KEEP),
         dict(context=o.KEEP),
     )
-    clairic()
 
     plan = await planner.plan_zap("fires instead", FULL, "u", TODAY)
 
@@ -416,12 +344,17 @@ async def test_follow_up_keeps_forest_type_canopy_and_dates(decider, clairic):
     assert state == FULL.model_copy(update={"dataset_id": 10})
 
 
-async def test_new_time_keeps_the_rest(decider, clairic):
+async def test_new_time_keeps_the_rest(decider):
     decider(
-        dict(dataset=o.KEEP, place=o.KEEP, scope="single", period=o.KEEP),
+        dict(
+            dataset=o.KEEP,
+            place=o.KEEP,
+            scope="single",
+            period=o.KEEP,
+            time=_time_key("since 2015", ("2015-01-01", str(TODAY))),
+        ),
         dict(context=o.KEEP),
     )
-    clairic(time=("2015-01-01", "2026-10-01"))
 
     plan = await planner.plan_zap("since 2015", FULL, "u", TODAY)
 
@@ -432,12 +365,11 @@ async def test_new_time_keeps_the_rest(decider, clairic):
     assert state.canopy_cover == 50
 
 
-async def test_nothing_named_changes_nothing(decider, clairic):
+async def test_nothing_named_changes_nothing(decider):
     decider(
         dict(dataset=o.KEEP, place=o.KEEP, scope="single", period=o.KEEP),
         dict(context=o.KEEP),
     )
-    clairic()
 
     plan = await planner.plan_zap("thanks!", FULL, "u", TODAY)
 
@@ -446,12 +378,11 @@ async def test_nothing_named_changes_nothing(decider, clairic):
     assert state == FULL
 
 
-async def test_all_dates_of_a_dataset_are_not_a_period(decider, clairic):
+async def test_all_dates_of_a_dataset_are_not_a_period(decider):
     """The full dates of the old dataset give the full dates of the new."""
     decider(
         dict(dataset="2", place=o.KEEP, scope="single", period=o.KEEP),
     )
-    clairic()
     current = ZapCurrent(
         dataset_id=4,
         area=PARA,
@@ -468,12 +399,11 @@ async def test_all_dates_of_a_dataset_are_not_a_period(decider, clairic):
     )
 
 
-async def test_none_removes_the_forest_type(decider, clairic):
+async def test_none_removes_the_forest_type(decider):
     decider(
         dict(dataset=o.KEEP, place=o.KEEP, scope="single", period=o.KEEP),
         dict(context=o.NONE),
     )
-    clairic()
 
     plan = await planner.plan_zap("all tree cover", FULL, "u", TODAY)
 
@@ -483,15 +413,20 @@ async def test_none_removes_the_forest_type(decider, clairic):
     assert state.canopy_cover == 50
 
 
-async def test_state_shows_the_driver_layer(decider, clairic):
+async def test_state_shows_the_driver_layer(decider):
     """Tree cover loss by driver always has the "driver" layer, and a
     follow-up with that state changes nothing."""
-    decider(dict(dataset="8", place=o.KEEP, scope="single", period=o.KEEP))
-    clairic()
+    decider(
+        dict(dataset="8", place=o.KEEP, scope="single", period=o.KEEP),
+        dict(canopy=o.NONE),
+    )
     plan = await planner.plan_zap("drivers", ZapCurrent(area=PARA), "u", TODAY)
     state = _after(plan, ZapCurrent(area=PARA))
     assert state.context_layer == "driver"
 
-    decider(dict(dataset=o.KEEP, place=o.KEEP, scope="single", period=o.KEEP))
+    decider(
+        dict(dataset=o.KEEP, place=o.KEEP, scope="single", period=o.KEEP),
+        dict(canopy=o.NONE),
+    )
     again = await planner.plan_zap("thanks", state, "u", TODAY)
     assert again.steps == []

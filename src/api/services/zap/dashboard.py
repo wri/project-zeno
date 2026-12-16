@@ -6,17 +6,13 @@ Phase 4 of docs/zap-mode-plan.md (additions) and phase 5 (layout edits, in
 step through a dashboard endpoint that exists. The step contract is in the
 plan document ("Dashboard step contract") and in `models.py`.
 
-Three calls start at the same time:
+Decider call 1 selects the `action`, the dataset, the scope, the
+template, the time (as on the map, see `planner.requested_time`), the cloud
+cover of imagery, and the words of a new name. There is no place: the area
+is the first area of the dashboard.
 
-- Clairic call A on a dashboard (`extract_numbers`): the canopy cover and
-  the cloud cover. There is no place: the area is the first area of the
-  dashboard.
-- Clairic call B: the time, as for the map.
-- decider call 1: the `action`, the dataset, the scope, the template, and the
-  decider period for when call B fails.
-
-For `add_chart` and `add_map`, decider call 2 selects the forest type of the
-dataset (and the canopy cover, when call A failed).
+For `add_chart` and `add_map`, decider call 2 selects the forest type and
+the canopy cover of the dataset.
 
 An edit (`add_section`, `move`, `resize`, `rename`, `change_period`) goes
 to `edits.plan_edit`, which asks decider call 2 for the target. Zap only
@@ -26,7 +22,6 @@ for more than one area. The frontend runs the steps at once, with no
 confirmation, and can undo them.
 """
 
-import asyncio
 import math
 from datetime import date, timedelta
 from typing import Optional
@@ -43,13 +38,6 @@ from src.api.services.zap.board import (  # noqa: F401 - re-exported
 )
 from src.api.services.zap.decider import Answer, Question, build_state, decide
 from src.api.services.zap.edits import plan_edit
-from src.api.services.zap.extract import (
-    NumberExtraction,
-    Range,
-    TimeExtraction,
-    extract_dashboard,
-    snap_canopy,
-)
 from src.api.services.zap.models import (
     ZapAddChartArgs,
     ZapAddImageryArgs,
@@ -67,14 +55,20 @@ from src.api.services.zap.models import (
 from src.api.services.zap.planner import (
     CATALOG,
     CONTEXT_LABELS,
-    PERIOD_THRESHOLD,
     _canopy_values,
     _context_label,
     _dataset_args,
     _decision,
     _kept_range,
-    _range_label,
     _value_decision,
+    requested_time,
+    time_question,
+)
+from src.api.services.zap.words import (
+    Range,
+    quoted_title,
+    time_options,
+    word_spans,
 )
 from src.shared.imagery_recipe import ImageryRecipe, encode_recipe
 from src.shared.logging_config import get_logger
@@ -158,27 +152,40 @@ def _plan(
     return ZapPlan(steps=[step], decisions=decisions, notes=notes)
 
 
-def _time(
-    time_x, answers: dict[str, Answer], first: dict[str, Question], today: date
-) -> tuple[Optional[Range], Optional[ZapDecision]]:
-    """The time of the request: Clairic (or a calendar rule), else the decider
-    period. None when the request names no time."""
-    if isinstance(time_x, TimeExtraction):
-        return time_x.range, _value_decision(
-            "period",
-            _range_label(time_x.range)
-            if time_x.range is not None
-            else "The request names no time",
-            time_x.probability,
-            time_x.source,
+def new_title(
+    quoted: Optional[str],
+    answers: dict[str, Answer],
+    first: dict[str, Question],
+) -> tuple[Optional[str], ZapDecision]:
+    """The new name of `add_section` or `rename`, and its decision: the text
+    in quotes, else the words that the decider selects. None when the
+    request writes out no new name."""
+    if quoted:
+        return quoted, _value_decision("title", f'"{quoted}"', 1.0, "code")
+    answer = answers.get("title")
+    if answer is None:
+        return None, _value_decision(
+            "title", "No new name in the request", 1.0, "code"
         )
-    period = answers.get("period")
-    if period is None:
-        return None, None
-    requested = None
-    if period.choice != o.KEEP and period.probability >= PERIOD_THRESHOLD:
-        requested = o.period_range(period.choice, today)
-    return requested, _decision("period", first["period"], period)
+    decision = _decision("title", first["title"], answer)
+    if answer.choice == o.KEEP:
+        return None, decision
+    decision.label = f'"{answer.choice}"'
+    return answer.choice, decision
+
+
+def cloud_question() -> dict[str, Question]:
+    return {
+        "cloud": Question(
+            o.CLOUD_INSTRUCTIONS,
+            {
+                **{
+                    str(v): f"At most {v}% cloud cover" for v in o.CLOUD_VALUES
+                },
+                o.NONE: "The request names no cloud cover",
+            },
+        )
+    }
 
 
 def _imagery_window(rng: Optional[Range], today: date) -> tuple[date, int]:
@@ -271,6 +278,7 @@ async def plan_dashboard(
         if current.dataset_id in o.DATASET_CARDS
         else None
     )
+    times = time_options(prompt, today)
     first = {
         "action": Question(o.ACTION_INSTRUCTIONS, o.ACTIONS),
         "dataset": Question(
@@ -294,16 +302,19 @@ async def plan_dashboard(
                 o.KEEP: "The request names no time",
             },
         ),
+        **time_question(times),
+        **cloud_question(),
     }
-    (numbers_x, time_x), answers = await asyncio.gather(
-        extract_dashboard(prompt, today), decide(state, first)
-    )
-    clairic_numbers = isinstance(numbers_x, NumberExtraction)
-    clairic_time = isinstance(time_x, TimeExtraction)
-    if not clairic_numbers:
-        logger.warning("zap_clairic_numbers_failed", error=str(numbers_x))
-    if not clairic_time:
-        logger.warning("zap_clairic_time_failed", error=str(time_x))
+    quoted = quoted_title(prompt)
+    if not quoted:
+        first["title"] = Question(
+            o.TITLE_INSTRUCTIONS,
+            {
+                **{span: span for span in word_spans(prompt)},
+                o.KEEP: "The request writes out no new name",
+            },
+        )
+    answers = await decide(state, first)
 
     decisions: list[ZapDecision] = []
     action_answer = answers.get("action")
@@ -313,8 +324,14 @@ async def plan_dashboard(
 
     requested: Optional[Range] = None
     if action in o.EDIT_ACTIONS:
+        title: Optional[str] = None
+        if action in ("add_section", "rename"):
+            title, title_decision = new_title(quoted, answers, first)
+            decisions.append(title_decision)
         if action == "change_period":
-            requested, time_decision = _time(time_x, answers, first, today)
+            requested, time_decision = requested_time(
+                times, first, answers, today
+            )
             if time_decision:
                 decisions.append(time_decision)
         return await plan_edit(
@@ -324,7 +341,7 @@ async def plan_dashboard(
             current,
             state,
             decide,
-            numbers_x if isinstance(numbers_x, NumberExtraction) else None,
+            title,
             requested,
             decisions,
             today,
@@ -338,9 +355,8 @@ async def plan_dashboard(
         decisions.append(_decision("scope", first["scope"], answers["scope"]))
         return _no_steps(decisions, [NOTE_SCOPE])
 
-    # The time: Clairic (or a calendar rule), else the decider period.
     if action != "add_template":
-        requested, time_decision = _time(time_x, answers, first, today)
+        requested, time_decision = requested_time(times, first, answers, today)
         if time_decision:
             decisions.append(time_decision)
 
@@ -352,7 +368,8 @@ async def plan_dashboard(
             dashboard,
             area,
             requested,
-            numbers_x if isinstance(numbers_x, NumberExtraction) else None,
+            first,
+            answers,
             decisions,
             notes,
             today,
@@ -400,7 +417,7 @@ async def plan_dashboard(
             context_options,
         )
     canopy_values = _canopy_values(ds)
-    if canopy_values and not clairic_numbers:
+    if canopy_values:
         second["canopy"] = Question(
             o.CANOPY_INSTRUCTIONS,
             {
@@ -433,21 +450,7 @@ async def plan_dashboard(
         and dataset_id == current.dataset_id
         else None
     )
-    if clairic_numbers:
-        assert isinstance(numbers_x, NumberExtraction)
-        if numbers_x.canopy is not None and canopy_values:
-            canopy_cover, note = snap_canopy(numbers_x.canopy, canopy_values)
-            if note:
-                notes.append(note)
-            decisions.append(
-                _value_decision(
-                    "canopy",
-                    f"At least {canopy_cover}% canopy cover",
-                    numbers_x.canopy_probability,
-                    "clairic",
-                )
-            )
-    elif "canopy" in later and later["canopy"].choice.isdigit():
+    if "canopy" in later and later["canopy"].choice.isdigit():
         canopy_cover = int(later["canopy"].choice)
 
     start, end = (
@@ -548,7 +551,8 @@ def _imagery_plan(
     dashboard: ZapDashboard,
     area: ZapArea,
     requested: Optional[Range],
-    numbers: Optional[NumberExtraction],
+    first: dict[str, Question],
+    answers: dict[str, Answer],
     decisions: list[ZapDecision],
     notes: list[str],
     today: date,
@@ -557,16 +561,11 @@ def _imagery_plan(
     if target + timedelta(days=window) < SENTINEL2_START:
         return _no_steps(decisions, [NOTE_OLD_IMAGERY])
     cloud = IMAGERY_DEFAULT_CLOUD
-    if numbers is not None and numbers.cloud is not None:
-        cloud = max(1, min(round(numbers.cloud), 100))
-        decisions.append(
-            _value_decision(
-                "cloud",
-                f"At most {cloud}% cloud cover",
-                numbers.cloud_probability,
-                "clairic",
-            )
-        )
+    answer = answers.get("cloud")
+    if answer is not None:
+        decisions.append(_decision("cloud", first["cloud"], answer))
+        if answer.choice.isdigit():
+            cloud = int(answer.choice)
     args = imagery_args(dashboard, area, target, window, cloud)
     step = ZapStep(
         kind="add_imagery",

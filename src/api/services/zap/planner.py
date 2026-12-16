@@ -1,20 +1,14 @@
 """Turn one prompt into a plan for the map, with no agent.
 
-Three calls start at the same time:
+Two decider calls (see `decider.py`) answer choice questions:
 
-- Clairic call A (see `extract.py`): the words that name the area, and the
-  canopy cover.
-- Clairic call B: the time, as a date range. Code makes the range of some
-  time words (seasons, quarters, "the last 3 months").
-- decider call 1 (see `decider.py`): the dataset and the scope (one area, or
-  several). It also asks the `place` and `period` option questions of phase
-  1, so that a Clairic failure costs no extra time: when a Clairic call
-  fails, the planner uses these decider answers instead.
-
-Then `search_aois` runs on the place, and decider call 2 selects the area from
-its results and the context layer of the dataset (and the canopy cover, when
-Clairic call A failed). Each decision records the path that gave it
-(`ZapDecision.source`).
+- Call 1: the dataset, the scope (one area, or several), the words that
+  name the area, and the time. The time options are the groups of words
+  that a calendar rule knows (`words.time_options`), each with its dates.
+  When the request names no time that the rules know, the `period` options
+  (e.g. "the last 5 years") give the time.
+- Then `search_aois` runs on the place words, and call 2 selects the area
+  from its results, the context layer and the canopy cover of the dataset.
 
 The planner starts from the current state (`ZapCurrent`) and changes only
 what the request names, so a follow-up keeps the forest type, the canopy
@@ -23,9 +17,8 @@ the area, chart the dataset for the area. The frontend runs them in order,
 and sets its state from them.
 """
 
-import asyncio
 from datetime import date
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Literal, Optional
 
 import pandas as pd
 
@@ -39,15 +32,6 @@ from src.agent.subagents.pick_dataset.schema import (
 )
 from src.api.services.zap import options as o
 from src.api.services.zap.decider import Answer, Question, build_state, decide
-from src.api.services.zap.extract import (
-    PlaceExtraction,
-    Range,
-    TimeExtraction,
-    extract,
-    is_map_view,
-    place_search_names,
-    snap_canopy,
-)
 from src.api.services.zap.models import (
     ZapAnalysis,
     ZapArea,
@@ -55,6 +39,14 @@ from src.api.services.zap.models import (
     ZapDecision,
     ZapPlan,
     ZapStep,
+)
+from src.api.services.zap.words import (
+    Range,
+    is_map_view,
+    place_search_names,
+    snap_canopy,
+    time_options,
+    word_spans,
 )
 from src.shared.aoi_search import search_aois
 from src.shared.logging_config import get_logger
@@ -80,6 +72,7 @@ QUESTION_LABELS = {
     "place": "Area words",
     "scope": "Scope",
     "period": "Time",
+    "time": "Time",
     "area": "Area",
     "context": "Forest type",
     "canopy": "Canopy cover",
@@ -201,7 +194,10 @@ def _decision(name: str, question: Question, answer: Answer) -> ZapDecision:
 
 
 def _value_decision(
-    name: str, label: str, probability: float, source: str
+    name: str,
+    label: str,
+    probability: float,
+    source: Literal["decider", "code"],
 ) -> ZapDecision:
     return ZapDecision(
         question=QUESTION_LABELS[name],
@@ -209,12 +205,6 @@ def _value_decision(
         probability=round(probability, 3),
         source=source,
     )
-
-
-def _range_label(rng: Range) -> str:
-    if rng == (None, None):
-        return "The whole record of the dataset"
-    return f"{rng[0]} to {rng[1]}"
 
 
 def _context_label(value: str) -> str:
@@ -252,6 +242,43 @@ async def _kept_range(current: ZapCurrent) -> Range:
     return current.start_date, current.end_date
 
 
+def time_question(times: dict[str, tuple[str, Range]]) -> dict[str, Question]:
+    """The `time` question of decider call 1: the groups of words of the
+    request that a calendar rule knows. No question when there are none."""
+    if not times:
+        return {}
+    return {
+        "time": Question(
+            o.TIME_INSTRUCTIONS,
+            {
+                **{key: label for key, (label, _) in times.items()},
+                o.KEEP: "The request names no time",
+            },
+        )
+    }
+
+
+def requested_time(
+    times: dict[str, tuple[str, Range]],
+    first: dict[str, Question],
+    answers: dict[str, Answer],
+    today: date,
+) -> tuple[Optional[Range], Optional[ZapDecision]]:
+    """The time of the request, and its decision. The time words that the
+    decider selects give the range. Else the `period` option, when it is
+    likely enough. None when the request names no time."""
+    time = answers.get("time")
+    if time and time.choice in times:
+        return times[time.choice][1], _decision("time", first["time"], time)
+    period = answers.get("period")
+    if period is None:
+        return None, None
+    decision = _decision("period", first["period"], period)
+    if period.choice == o.KEEP or period.probability < PERIOD_THRESHOLD:
+        return None, decision
+    return o.period_range(period.choice, today), decision
+
+
 async def plan_zap(
     prompt: str,
     current: ZapCurrent,
@@ -278,7 +305,8 @@ async def plan_zap(
     decisions: list[ZapDecision] = []
     notes: list[str] = []
 
-    # Clairic calls A and B and decider call 1, at the same time.
+    # Decider call 1.
+    times = time_options(prompt, today)
     first = {
         "dataset": Question(
             o.DATASET_INSTRUCTIONS,
@@ -290,7 +318,7 @@ async def plan_zap(
         "place": Question(
             o.PLACE_INSTRUCTIONS,
             {
-                **{span: span for span in o.place_spans(prompt)},
+                **{span: span for span in word_spans(prompt)},
                 o.KEEP: "The request names no area",
             },
         ),
@@ -302,16 +330,9 @@ async def plan_zap(
                 o.KEEP: "The request names no time",
             },
         ),
+        **time_question(times),
     }
-    (place_x, time_x), answers = await asyncio.gather(
-        extract(prompt, today), decide(state, first)
-    )
-    clairic_place = isinstance(place_x, PlaceExtraction)
-    clairic_time = isinstance(time_x, TimeExtraction)
-    if not clairic_place:
-        logger.warning("zap_clairic_place_failed", error=str(place_x))
-    if not clairic_time:
-        logger.warning("zap_clairic_time_failed", error=str(time_x))
+    answers = await decide(state, first)
 
     for name in ("dataset", "scope"):
         if name in answers:
@@ -327,28 +348,12 @@ async def plan_zap(
         current.dataset_id if current.dataset_id in o.DATASET_CARDS else None
     )
 
-    # The place: Clairic, else the decider span.
-    if clairic_place:
-        assert isinstance(place_x, PlaceExtraction)
-        words = place_x.place or o.KEEP
-        decisions.append(
-            _value_decision(
-                "place",
-                place_x.place or "The request names no area",
-                place_x.place_probability
-                if place_x.place
-                else 1 - place_x.place_probability,
-                "clairic",
-            )
-        )
-        if words != o.KEEP and is_map_view(words):
-            words = o.KEEP
-    else:
-        words = answers["place"].choice if "place" in answers else o.KEEP
-        if "place" in answers:
-            decisions.append(
-                _decision("place", first["place"], answers["place"])
-            )
+    # The place words. "Here" or "this area" is the area of the map.
+    words = answers["place"].choice if "place" in answers else o.KEEP
+    if "place" in answers:
+        decisions.append(_decision("place", first["place"], answers["place"]))
+    if words != o.KEEP and is_map_view(words):
+        words = o.KEEP
 
     scope = answers["scope"].choice if "scope" in answers else "single"
     if scope != "single":
@@ -358,31 +363,9 @@ async def plan_zap(
         )
         words = o.KEEP
 
-    # The time: Clairic (or a calendar rule), else the decider period.
-    requested: Optional[Range] = None
-    if clairic_time:
-        assert isinstance(time_x, TimeExtraction)
-        requested = time_x.range
-        decisions.append(
-            _value_decision(
-                "period",
-                _range_label(time_x.range)
-                if time_x.range is not None
-                else "The request names no time",
-                time_x.probability,
-                time_x.source,
-            )
-        )
-    else:
-        period = answers.get("period")
-        if period:
-            decisions.append(_decision("period", first["period"], period))
-        if (
-            period
-            and period.choice != o.KEEP
-            and period.probability >= PERIOD_THRESHOLD
-        ):
-            requested = o.period_range(period.choice, today)
+    requested, time_decision = requested_time(times, first, answers, today)
+    if time_decision:
+        decisions.append(time_decision)
     time_named = requested is not None
     start, end = (
         requested if requested is not None else await _kept_range(current)
@@ -434,7 +417,7 @@ async def plan_zap(
     )
     if kept_canopy is not None and kept_canopy not in canopy_values:
         kept_canopy, _ = snap_canopy(kept_canopy, canopy_values)
-    if canopy_values and not clairic_place:
+    if canopy_values:
         second["canopy"] = Question(
             o.CANOPY_INSTRUCTIONS,
             {
@@ -474,21 +457,7 @@ async def plan_zap(
             context_layer = choice
 
     canopy_cover: Optional[int] = kept_canopy
-    if clairic_place:
-        assert isinstance(place_x, PlaceExtraction)
-        if place_x.canopy is not None and canopy_values:
-            canopy_cover, note = snap_canopy(place_x.canopy, canopy_values)
-            if note:
-                notes.append(note)
-            decisions.append(
-                _value_decision(
-                    "canopy",
-                    f"At least {canopy_cover}% canopy cover",
-                    place_x.canopy_probability,
-                    "clairic",
-                )
-            )
-    elif "canopy" in later and later["canopy"].choice.isdigit():
+    if "canopy" in later and later["canopy"].choice.isdigit():
         canopy_cover = int(later["canopy"].choice)
 
     # The steps.
