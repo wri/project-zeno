@@ -92,7 +92,9 @@ dataset (integrated alerts) ends on the same day in each run.
 
 ## Run the eval
 
-The script needs `OPENROUTER_API_KEY` and `DATABASE_URL`. Do not source
+The script needs the key of the decider (`GOOGLE_API_KEY` for `gemini`,
+`OPENROUTER_API_KEY` for `jev`) and, for the map parts, `DATABASE_URL`. Do
+not source
 `.env` in the shell, because that breaks docker. Give the file to the script:
 
 ```bash
@@ -109,7 +111,7 @@ When a case runs without its first prompt (`--ids`), it sends the fixed
 
 The script prints the correct counts for each field, the counts for each
 kind, the median latency, the path that gave each value (`Value sources`:
-decider, clairic or code) and the failed fields. It writes the raw results
+decider or code) and the failed fields. It writes the raw results
 to `tests/evals/zap/results/<date>-<part>.json`. `--ids` runs only some
 cases. `--label` adds a word to the file name, for example the planner
 version.
@@ -209,3 +211,9 @@ The result files of 2026-11-12 in `results/` ran on jev (`typesafe/jev-1.13`),
 before the decider setting. They record `jev_model`, `jev_action` and the
 value source `jev`. Newer files record `decider`, `decider_model`,
 `decider_action` and the value source `decider`.
+
+The `gemini-clairic` files of 2026-12-16 used Clairic for the values and
+scored `confirm` and `tier`. The `gemini-decider` files use the decider
+only (see "Simplification (2026-12-16)" in docs/zap-mode-plan.md). To
+compare them, leave out the `confirm` and `tier` scores of the older
+files.
