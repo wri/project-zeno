@@ -1,16 +1,21 @@
 output "api_base_url" {
   description = "Base URL of this environment"
-  value       = local.api_base_url
+  value       = module.app.api_base_url
 }
 
 output "cluster_name" {
   description = "Shared ECS cluster"
-  value       = data.aws_ecs_cluster.shared.cluster_name
+  value       = module.app.cluster_name
 }
 
 output "service_name" {
   description = "ECS service name"
-  value       = module.api.name
+  value       = module.app.service_name
+}
+
+output "task_definition_arn" {
+  description = "Task definition revision the service should be running"
+  value       = module.app.task_definition_arn
 }
 
 # Everything needed to run the migration task. Depends only on resources the

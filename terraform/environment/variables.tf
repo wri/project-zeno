@@ -66,38 +66,23 @@ variable "api_memory" {
   type        = number
 }
 
-variable "autoscaling_min_capacity" {
-  description = "Minimum API task count"
-  type        = number
+variable "autoscaling" {
+  description = "API task count range, and the average utilization percentages to scale on"
+  type = object({
+    min_capacity  = number
+    max_capacity  = number
+    cpu_target    = optional(number, 70)
+    memory_target = optional(number, 80)
+  })
 }
 
-variable "autoscaling_max_capacity" {
-  description = "Maximum API task count"
+variable "deregistration_delay" {
+  description = <<-EOT
+    Seconds a retiring task gets to finish open requests. Chat responses stream for
+    minutes, and whatever is still open after this is cut off.
+  EOT
   type        = number
-}
-
-variable "autoscaling_cpu_target" {
-  description = "Average CPU utilization percentage to scale on"
-  type        = number
-  default     = 70
-}
-
-variable "autoscaling_memory_target" {
-  description = "Average memory utilization percentage to scale on"
-  type        = number
-  default     = 80
-}
-
-variable "job_cpu" {
-  description = "Fargate CPU units for one-off jobs"
-  type        = number
-  default     = 512
-}
-
-variable "job_memory" {
-  description = "Fargate memory (MiB) for one-off jobs"
-  type        = number
-  default     = 1024
+  default     = 300
 }
 
 variable "migrations_enabled" {
@@ -110,20 +95,8 @@ variable "migrations_enabled" {
   default     = true
 }
 
-variable "langfuse_ingest_enabled" {
-  description = "Whether the daily Langfuse trace ingest runs. Enable in one place only per database."
-  type        = bool
-  default     = false
-}
-
-variable "langfuse_ingest_schedule" {
-  description = "Schedule for the Langfuse trace ingest"
-  type        = string
-  default     = "cron(0 2 * * ? *)"
-}
-
 variable "env_config" {
-  description = "Non-secret environment variables for the API and jobs"
+  description = "Non-secret environment variables for the API and the migration task"
   type        = map(string)
 }
 
@@ -136,5 +109,7 @@ variable "secret_env_names" {
     "WRI_BEARER_TOKEN",
     "LANGFUSE_PUBLIC_KEY",
     "LANGFUSE_SECRET_KEY",
+    "OPENROUTER_API_KEY",
+    "MAPBOX_API_TOKEN",
   ]
 }

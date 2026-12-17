@@ -124,12 +124,34 @@ jobs:
         if: ${{ !inputs.dry_run }}
         run: terraform apply -auto-approve $TF_VARS
 
-      - name: Wait for the service
+      # Not `aws ecs wait services-stable`: after the circuit breaker rolls back
+      # to the old revision the service is stable again, and that wait passes.
+      # Old tasks drain for up to the deregistration delay, so allow 25 minutes.
+      - name: Wait for the rollout
         if: ${{ !inputs.dry_run }}
         run: |
-          aws ecs wait services-stable \
-            --cluster "$(terraform output -raw cluster_name)" \
-            --services "$(terraform output -raw service_name)"
+          set -euo pipefail
+          cluster=$(terraform output -raw cluster_name)
+          service=$(terraform output -raw service_name)
+          expected=$(terraform output -raw task_definition_arn)
+          for attempt in $(seq 1 100); do
+            state=$(aws ecs describe-services --cluster "$cluster" --services "$service" \
+              --query "services[0].deployments[?taskDefinition=='$expected'] | [0].rolloutState" \
+              --output text)
+            case "$state" in
+              COMPLETED)
+                echo "Rolled out $expected"
+                exit 0 ;;
+              FAILED|None)
+                echo "Rollout of $expected failed (state: $state); the service is back on the previous revision"
+                aws ecs describe-services --cluster "$cluster" --services "$service" \
+                  --query 'services[0].events[:10].message' --output text
+                exit 1 ;;
+            esac
+            sleep 15
+          done
+          echo "Rollout of $expected did not complete in 25 minutes"
+          exit 1
 
       - name: Smoke check
         if: ${{ !inputs.dry_run }}

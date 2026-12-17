@@ -1,6 +1,6 @@
 output "api_base_url" {
   description = "Base URL for this deployment"
-  value       = "http://${data.aws_lb.shared.dns_name}:${local.listener_port}"
+  value       = module.app.api_base_url
 }
 
 output "listener_port" {
@@ -15,10 +15,10 @@ output "db_instance_identifier" {
 
 output "service_name" {
   description = "ECS service name"
-  value       = module.api.name
+  value       = module.app.service_name
 }
 
 output "cluster_name" {
   description = "Shared ECS cluster"
-  value       = data.aws_ecs_cluster.shared.cluster_name
+  value       = module.app.cluster_name
 }

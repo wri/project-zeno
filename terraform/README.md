@@ -7,12 +7,18 @@ staging. The load balancer, cluster and bastion are shared.
 terraform/shared/       long-lived: load balancer, cluster, bastion, IAM, secrets
 terraform/ephemeral/    one workspace per commit: database, service, target group,
                         listener
-terraform/environment/  one state per long-lived environment: service, listener,
-                        migration and scheduled jobs; uses an existing database
+terraform/environment/  one state per long-lived environment: autoscaled service,
+                        migration task; uses an existing database
+terraform/modules/api/  the API service, target group and listener, used by both
 ```
 
 Split so that destroying a deployment cannot take the shared infrastructure with
 it. The env stack finds shared resources by name (`var.shared_prefix`).
+
+Both deployment stacks run the API through `modules/api`, so a container change
+lands in both. What differs between them is a module input: task count and
+autoscaling, how long retiring tasks drain, and whether a task migrates its
+database as it starts.
 
 Day to day, use the **Ephemeral Environment** workflow rather than running Terraform
 directly; it takes a commit SHA and a create/destroy action.
@@ -92,5 +98,27 @@ aws ssm put-parameter --type SecureString \
   --value "postgresql+asyncpg://<user>:<password>@<host>/<database>"
 ```
 
-The daily Langfuse trace ingest is off by default (`langfuse_ingest_enabled`).
-Enable it in only one place per database.
+Secrets come from the same `/horizon-ephemeral/<NAME>` parameters as ephemeral
+deployments; `secret_env_names` in `terraform/environment/variables.tf` lists the
+ones it reads, which includes `OPENROUTER_API_KEY` and `MAPBOX_API_TOKEN`. Write
+any that are missing before deploying, or the tasks cannot start.
+
+Scheduled jobs such as the daily Langfuse trace ingest are not here: EKS still
+runs them against the shared database.
+
+### Moving staging onto `modules/api` (once)
+
+The deploy workflow applies with `-target`, which Terraform refuses while
+`moved` blocks are pending. Move the state once by hand before the first deploy
+of this change:
+
+```bash
+cd terraform/environment
+terraform init -backend-config=vars/backend-staging.tfvars
+terraform state mv module.api module.app.module.service
+terraform state mv aws_lb_target_group.api module.app.aws_lb_target_group.api
+terraform state mv aws_lb_listener.api module.app.aws_lb_listener.api
+```
+
+The `moved` blocks in `service.tf` then do nothing. They stay so that skipping
+this step fails the deploy with an error instead of recreating the service.

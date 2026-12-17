@@ -20,33 +20,8 @@ provider "aws" {
   region = var.aws_region
 }
 
-data "aws_caller_identity" "current" {}
-
 locals {
   prefix = "horizon-${var.environment}"
-
-  api_base_url = "http://${data.aws_lb.shared.dns_name}:${var.listener_port}"
-
-  secret_arn_prefix = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter${var.ssm_prefix}"
-
-  # Shared by the API service and the one-off jobs, so both see the same config.
-  container_environment = [
-    for name, value in merge(
-      var.env_config,
-      {
-        API_BASE_URL    = local.api_base_url
-        DEPLOYMENT_NAME = var.environment
-      },
-    ) : { name = name, value = value }
-  ]
-
-  container_secrets = concat(
-    [{ name = "DATABASE_URL", valueFrom = "${local.secret_arn_prefix}/${var.environment}/DATABASE_URL" }],
-    [for name in var.secret_env_names : {
-      name      = name
-      valueFrom = "${local.secret_arn_prefix}/${name}"
-    }],
-  )
 
   tags = {
     Project     = "Horizon"
@@ -57,22 +32,8 @@ locals {
   }
 }
 
-# --- shared infrastructure, looked up by name ------------------------------
-
 data "aws_lb" "shared" {
   name = var.shared_prefix
-}
-
-data "aws_ecs_cluster" "shared" {
-  cluster_name = var.shared_prefix
-}
-
-data "aws_iam_role" "task_execution" {
-  name = "${var.shared_prefix}-task-execution"
-}
-
-data "aws_iam_role" "task" {
-  name = "${var.shared_prefix}-task"
 }
 
 # --- network access --------------------------------------------------------

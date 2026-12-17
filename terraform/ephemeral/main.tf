@@ -20,8 +20,6 @@ provider "aws" {
   region = var.aws_region
 }
 
-data "aws_caller_identity" "current" {}
-
 locals {
   # One workspace per deployment; its name decides every derived value below.
   env_name = terraform.workspace
@@ -38,8 +36,6 @@ locals {
     aws_db_instance.main.address,
   )
 
-  secret_arn_prefix = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter${var.ssm_prefix}"
-
   tags = {
     Project     = "Horizon"
     Component   = "ephemeral-env"
@@ -53,18 +49,6 @@ locals {
 
 data "aws_lb" "shared" {
   name = var.shared_prefix
-}
-
-data "aws_ecs_cluster" "shared" {
-  cluster_name = var.shared_prefix
-}
-
-data "aws_iam_role" "task_execution" {
-  name = "${var.shared_prefix}-task-execution"
-}
-
-data "aws_iam_role" "task" {
-  name = "${var.shared_prefix}-task"
 }
 
 data "aws_security_group" "task" {

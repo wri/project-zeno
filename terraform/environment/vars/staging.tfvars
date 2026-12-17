@@ -17,10 +17,13 @@ db_security_group_id = "sg-0faa61711b77d9e14"
 # it no longer serves the API.
 migrations_enabled = false
 
-api_cpu                  = 1024
-api_memory               = 4096
-autoscaling_min_capacity = 2
-autoscaling_max_capacity = 5
+api_cpu    = 1024
+api_memory = 4096
+
+autoscaling = {
+  min_capacity = 2
+  max_capacity = 5
+}
 
 env_config = {
   LOG_FORMAT                   = "json"
@@ -28,7 +31,7 @@ env_config = {
   LOG_TO_FILE                  = "false"
   GNW_STAGE                    = "staging"
   AWS_DEFAULT_REGION           = "us-east-1"
-  DATASET_EMBEDDINGS_DB        = "gnw-dataset-index-gemini-v13"
+  DATASET_EMBEDDINGS_DB        = "gnw-dataset-index-gemini-v14"
   MODEL                        = "gemini-flash"
   SMALL_MODEL                  = "gemini-flash"
   CODING_MODEL                 = "gemini-3-flash-preview"
