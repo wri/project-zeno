@@ -53,13 +53,14 @@ async def test_new_dataset_and_area_plan_three_steps(decider):
             dataset="4",
             place="Huelva Spain",
             scope="single",
+            analysis="yes",
             period="since-2015",
         ),
         dict(area="gadm:ESP.1.5_1", context="primary_forest", canopy=o.NONE),
     )
 
     plan = await planner.plan_zap(
-        "Deforestation in Huelva since 2015", ZapCurrent(), "u", TODAY
+        "Chart deforestation in Huelva since 2015", ZapCurrent(), "u", TODAY
     )
 
     assert [s.kind for s in plan.steps] == ["dataset", "area", "analysis"]
@@ -86,12 +87,20 @@ async def test_keep_everything_plans_nothing(decider):
 
 async def test_new_area_keeps_dataset_and_reruns_charts(decider):
     decider(
-        dict(dataset=o.KEEP, place="Huelva", scope="single", period=o.KEEP),
+        dict(
+            dataset=o.KEEP,
+            place="Huelva",
+            scope="single",
+            analysis="yes",
+            period=o.KEEP,
+        ),
         dict(area="gadm:ESP.1.5_1", context=o.NONE, canopy=o.NONE),
     )
     current = ZapCurrent(dataset_id=4)
 
-    plan = await planner.plan_zap("what about Huelva?", current, "u", TODAY)
+    plan = await planner.plan_zap(
+        "how much was lost in Huelva?", current, "u", TODAY
+    )
 
     assert [s.kind for s in plan.steps] == ["area", "analysis"]
     assert plan.steps[1].args["dataset_id"] == 4
@@ -114,7 +123,13 @@ async def test_several_areas_go_to_the_assistant(decider):
 
 async def test_new_context_on_current_area_charts_again(decider):
     decider(
-        dict(dataset=o.KEEP, place=o.KEEP, scope="single", period=o.KEEP),
+        dict(
+            dataset=o.KEEP,
+            place=o.KEEP,
+            scope="single",
+            analysis="yes",
+            period=o.KEEP,
+        ),
         dict(context="primary_forest", canopy=o.NONE),
     )
     current = ZapCurrent(
@@ -122,10 +137,52 @@ async def test_new_context_on_current_area_charts_again(decider):
         area=ZapArea(name="Pará", source="gadm", src_id="BRA.14_1"),
     )
 
-    plan = await planner.plan_zap("only primary forest", current, "u", TODAY)
+    plan = await planner.plan_zap(
+        "chart only primary forest", current, "u", TODAY
+    )
 
     assert [s.kind for s in plan.steps] == ["dataset", "analysis"]
     assert plan.steps[1].args["area"]["src_id"] == "BRA.14_1"
+
+
+async def test_no_chart_unless_asked(decider):
+    decider(
+        dict(
+            dataset="4",
+            place="Huelva",
+            scope="single",
+            analysis="no",
+            period=o.KEEP,
+        ),
+        dict(area="gadm:ESP.1.5_1", context=o.NONE, canopy=o.NONE),
+    )
+
+    plan = await planner.plan_zap(
+        "show tree cover loss in Huelva", ZapCurrent(), "u", TODAY
+    )
+
+    assert [s.kind for s in plan.steps] == ["dataset", "area"]
+    assert "Chart" in [d.question for d in plan.decisions]
+
+
+async def test_chart_of_the_current_view(decider):
+    decider(
+        dict(
+            dataset=o.KEEP,
+            place=o.KEEP,
+            scope="single",
+            analysis="yes",
+            period=o.KEEP,
+        ),
+        dict(context=o.NONE, canopy=o.NONE),
+    )
+
+    plan = await planner.plan_zap(
+        "chart this", ZapCurrent(dataset_id=4, area=PARA), "u", TODAY
+    )
+
+    assert [s.kind for s in plan.steps] == ["analysis"]
+    assert plan.steps[0].args["area"]["src_id"] == PARA.src_id
 
 
 @pytest.mark.parametrize(
@@ -297,12 +354,21 @@ async def test_the_decider_gives_the_canopy(decider):
 
 async def test_map_view_words_keep_the_area(decider):
     calls = decider(
-        dict(dataset="10", place="this area", scope="single", period=o.KEEP),
+        dict(
+            dataset="10",
+            place="this area",
+            scope="single",
+            analysis="yes",
+            period=o.KEEP,
+        ),
         dict(context=o.NONE),
     )
 
     plan = await planner.plan_zap(
-        "fires in this area", ZapCurrent(dataset_id=4, area=PARA), "u", TODAY
+        "analyze fires in this area",
+        ZapCurrent(dataset_id=4, area=PARA),
+        "u",
+        TODAY,
     )
 
     assert "area" not in calls[1]

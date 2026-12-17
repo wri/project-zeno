@@ -36,6 +36,17 @@ PLACE_INSTRUCTIONS = (
     f"area. Pick '{KEEP}' when the request names no area."
 )
 
+ANALYSIS_INSTRUCTIONS = (
+    "Does the request ask for a chart or an analysis, or for numbers, "
+    "statistics, data or insights? Yes: 'chart the loss', 'analyze', 'how "
+    "much forest was lost', 'what are the trends', 'give me the data'. No: "
+    "'show tree cover loss in Peru', 'zoom to Brazil', 'fires in this area'."
+)
+ANALYSIS = {
+    "yes": "Yes: a chart, an analysis, numbers or data",
+    "no": "No: only the map",
+}
+
 SCOPE_INSTRUCTIONS = "How many areas does the request ask about?"
 SCOPES = {
     "single": "One named area, or no area at all",

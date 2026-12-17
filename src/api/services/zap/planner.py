@@ -13,7 +13,9 @@ Two decider calls (see `decider.py`) answer choice questions:
 The planner starts from the current state (`ZapCurrent`) and changes only
 what the request names, so a follow-up keeps the forest type, the canopy
 cover and the dates. The plan has up to three steps: show the dataset, go to
-the area, chart the dataset for the area. The frontend runs them in order,
+the area, chart the dataset for the area. The chart is there only when the
+request asks for a chart, an analysis, numbers or data (the `analysis`
+question). The frontend runs them in order,
 and sets its state from them.
 """
 
@@ -72,6 +74,7 @@ QUESTION_LABELS = {
     "dataset": "Dataset",
     "place": "Area words",
     "scope": "Scope",
+    "analysis": "Chart",
     "period": "Time",
     "time": "Time",
     "area": "Area",
@@ -338,6 +341,7 @@ async def plan_zap(
             },
         ),
         "scope": Question(o.SCOPE_INSTRUCTIONS, o.SCOPES),
+        "analysis": Question(o.ANALYSIS_INSTRUCTIONS, o.ANALYSIS),
         "period": Question(
             o.PERIOD_INSTRUCTIONS,
             {
@@ -349,7 +353,7 @@ async def plan_zap(
     }
     answers = await decide(state, first)
 
-    for name in ("dataset", "scope"):
+    for name in ("dataset", "scope", "analysis"):
         if name in answers:
             decisions.append(_decision(name, first[name], answers[name]))
 
@@ -533,13 +537,13 @@ async def plan_zap(
                 args=area.model_dump(),
             )
         )
+    # A chart only when the request asks for one, or for numbers or data:
+    # a chart is the only way zap shows data.
+    asks_analysis = (
+        "analysis" in answers and answers["analysis"].choice == "yes"
+    )
     analysis_area = area or current.area
-    if (
-        result
-        and dataset_id is not None
-        and analysis_area
-        and (dataset_step or area)
-    ):
+    if asks_analysis and result and dataset_id is not None and analysis_area:
         analysis = ZapAnalysis(
             dataset_id=dataset_id,
             dataset_name=result.dataset_name,
