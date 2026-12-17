@@ -7,6 +7,7 @@ the CRUD. ``src/api/services/aoi_sync.py`` holds that mirror.
 """
 
 import json
+from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi import (
@@ -35,15 +36,20 @@ from src.api.schemas import (
     CustomAreaNameResponse,
     CustomAreaUploadResponse,
     UploadedAreaSummary,
+    UploadFormatInfo,
+    UploadRequirements,
     UserModel,
 )
 from src.api.services.aoi_sync import upsert_custom_aoi
 from src.api.services.area_upload import (
+    FORMAT_BY_EXTENSION,
+    FORMATS,
+    MAX_AREA_KM2,
+    MAX_FEATURES,
+    MAX_UNCOMPRESSED_BYTES,
     MAX_UPLOAD_BYTES,
+    NAME_FALLBACK,
     UploadValidationError,
-    parse_csv,
-    parse_geojson,
-    parse_shapefile_zip,
 )
 from src.api.services.custom_aoi_analytics import (
     CustomAoiAnalyticsService,
@@ -159,21 +165,35 @@ async def upload_custom_areas(
     """Create custom areas from an uploaded file, one per feature.
 
     Accepts, as the multipart field ``file``, one of (any other extension
-    is a 415):
+    is a 415; ``GET /api/custom_areas/upload/requirements`` lists the
+    formats and limits for the frontend):
 
-    - A ``.csv`` file (UTF-8) with required columns (case-insensitive)
-      ``name`` and ``geom`` holding WKT ``POLYGON`` or ``MULTIPOLYGON`` in
+    - A ``.csv`` file (UTF-8) with a required ``geom`` column
+      (case-insensitive) holding WKT ``POLYGON`` or ``MULTIPOLYGON`` in
       WGS84 lon/lat degrees.
-    - A zipped shapefile (``.zip``) with a required ``name`` attribute
-      (case-insensitive). The ``.prj`` must be included; geometries are
-      reprojected to WGS84 and must be ``Polygon`` or ``MultiPolygon``.
+    - A zipped shapefile (``.zip``). The ``.prj`` must be included;
+      geometries are reprojected to WGS84 and must be ``Polygon`` or
+      ``MultiPolygon``.
     - A GeoJSON file (``.geojson`` or ``.json``): a ``FeatureCollection`` or
-      one ``Feature`` in WGS84 lon/lat, each feature with a ``name`` property
-      (case-insensitive) and a ``Polygon`` or ``MultiPolygon`` geometry.
+      one ``Feature`` in WGS84 lon/lat, each feature with a ``Polygon`` or
+      ``MultiPolygon`` geometry.
 
-    Every other column, attribute or property is stored in the area's
-    ``properties``.
-    Limits: 10 MB (413) and 500 features (422). Validation is all-or-nothing:
+    Each area takes its name from a ``name`` column, attribute or property
+    (case-insensitive), trimmed and cut to 100 characters. A feature with no
+    name, or a blank one, is named after the file and its position
+    (``plots 3``); one with both ``name`` and ``NAME`` is an error. Every
+    other column, attribute or property is stored in the area's
+    ``properties``, with a reserved ``_gnw`` object recording the file name,
+    the feature's position, its geometry type and whether it was repaired
+    (a user ``_gnw`` attribute is kept as ``_gnw_user``).
+
+    Geometries are stored in 2D. An invalid shape (a self-crossing bow tie,
+    say) is repaired, and the repaired shape is stored and used for analysis;
+    the response marks it ``repaired: true``. A shape with nothing left after
+    repair, or a ring whose last point is not its first, is an error.
+    Limits: 10 MB (413), 500 features (422), and 1,000,000 ha (10,000 km²)
+    per area after repair, measured on the WGS84 ellipsoid (422); the
+    response gives each area's ``area_km2``. Validation is all-or-nothing:
     any invalid row fails the whole upload with a 422 whose ``detail.errors``
     lists every problem, indexed by row where the problem belongs to one
     (``"row 3: geom is empty"``), and nothing is created.
@@ -187,18 +207,29 @@ async def upload_custom_areas(
     is ``docs/area-uploads.md``.
     """
     filename = (file.filename or "").lower()
-    if filename.endswith(".csv"):
-        parser = parse_csv
-    elif filename.endswith(".zip"):
-        parser = parse_shapefile_zip
-    elif filename.endswith((".geojson", ".json")):
-        parser = parse_geojson
-    else:
+
+    def log_upload(
+        outcome: str, *, areas: int = 0, repaired: int = 0, errors: int = 0
+    ) -> None:
+        logger.info(
+            "area_upload",
+            format=Path(filename).suffix or None,
+            file_bytes=file.size,
+            areas=areas,
+            repaired=repaired,
+            outcome=outcome,
+            errors=errors,
+        )
+
+    upload_format = FORMAT_BY_EXTENSION.get(Path(filename).suffix)
+    if upload_format is None:
+        log_upload("rejected", errors=1)
+        names = [f"{f.label} ({', '.join(f.extensions)})" for f in FORMATS]
         raise HTTPException(
             status_code=415,
             detail=(
-                "unsupported file type; upload a .csv file, a zipped "
-                "shapefile (.zip) or a GeoJSON file (.geojson)"
+                "unsupported file type; upload a "
+                f"{', '.join(names[:-1])} or {names[-1]} file"
             ),
         )
 
@@ -215,17 +246,22 @@ async def upload_custom_areas(
     # multipart overhead, so allow slack; the chunked read below is the exact cap.
     declared = request.headers.get("content-length", "")
     if declared.isdigit() and int(declared) > MAX_UPLOAD_BYTES + 4096:
+        log_upload("rejected", errors=1)
         raise too_large
 
     data = bytearray()
     while chunk := await file.read(1024 * 1024):
         data.extend(chunk)
         if len(data) > MAX_UPLOAD_BYTES:
+            log_upload("rejected", errors=1)
             raise too_large
 
     try:
-        features = await run_in_threadpool(parser, bytes(data))
+        features = await run_in_threadpool(
+            upload_format.parse, bytes(data), Path(file.filename or "").name
+        )
     except UploadValidationError as exc:
+        log_upload("rejected", errors=len(exc.errors))
         raise HTTPException(status_code=422, detail={"errors": exc.errors})
 
     batch_id = uuid4()
@@ -240,21 +276,64 @@ async def upload_custom_areas(
         for feature in features
     ]
     session.add_all(areas)
-    # Flush so that the mirror can read the rows, and their generated ids, in
-    # this same transaction. The rows and their aois projection then commit
-    # together.
-    await session.flush()
-    await upsert_custom_aoi(session, area_ids=[area.id for area in areas])
-    await session.commit()
+    try:
+        # Flush so that the mirror can read the rows, and their generated ids,
+        # in this same transaction. The rows and their aois projection then
+        # commit together.
+        await session.flush()
+        await upsert_custom_aoi(session, area_ids=[area.id for area in areas])
+        await session.commit()
+    except Exception:
+        # The request still fails as a 500; this keeps the upload in the log.
+        log_upload("failed", errors=1)
+        raise
     background_tasks.add_task(
         analytics_service.save, [custom_aoi_payload(area) for area in areas]
+    )
+    log_upload(
+        "created",
+        areas=len(areas),
+        repaired=sum(feature.repaired for feature in features),
     )
 
     return CustomAreaUploadResponse(
         upload_batch_id=batch_id,
         areas=[
-            UploadedAreaSummary(id=area.id, name=area.name) for area in areas
+            UploadedAreaSummary(
+                id=area.id,
+                name=area.name,
+                repaired=feature.repaired,
+                area_km2=feature.area_km2,
+            )
+            for area, feature in zip(areas, features, strict=True)
         ],
+    )
+
+
+@router.get(
+    "/api/custom_areas/upload/requirements", response_model=UploadRequirements
+)
+async def upload_requirements(response: Response) -> UploadRequirements:
+    """The rules ``POST /api/custom_areas/upload`` enforces. No sign-in.
+
+    Every value comes from the constants the upload itself checks, so the
+    frontend can show the rules without copying them.
+    """
+    response.headers["Cache-Control"] = "public, max-age=3600"
+    return UploadRequirements(
+        formats=[
+            UploadFormatInfo(
+                label=f.label, extensions=list(f.extensions), note=f.note
+            )
+            for f in FORMATS
+        ],
+        max_file_bytes=MAX_UPLOAD_BYTES,
+        max_uncompressed_bytes=MAX_UNCOMPRESSED_BYTES,
+        max_areas=MAX_FEATURES,
+        max_area_km2=MAX_AREA_KM2,
+        min_area_km2=None,
+        buffer=None,
+        name_fallback=NAME_FALLBACK,
     )
 
 

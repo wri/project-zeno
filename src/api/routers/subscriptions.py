@@ -19,10 +19,12 @@ from src.api.schemas import (
     UserModel,
 )
 from src.api.services.subscription import (
+    Dataset,
     NotEligibleForSubscriptionError,
     SubscriptionChannel,
     SubscriptionService,
     SubscriptionTarget,
+    eligible_datasets,
 )
 from src.shared.database import get_session_from_pool_dependency
 
@@ -65,7 +67,7 @@ async def set_dashboard_subscriptions(
         dashboard_id=dashboard.id,
         aoi_id=aoi.id,
         user_id=dashboard.user_id,
-        eligible_for_subscription=dashboard.eligible_for_subscription,
+        eligible_datasets=eligible_datasets(dashboard),
     )
     try:
         await service.update(target, set(body.datasets), set(body.channels))
@@ -87,7 +89,13 @@ async def turn_off_all_subscriptions(
     """Turns the channel off for every dashboard the user subscribed, in one
     transaction, and lists the dashboards that changed."""
     changed = await service.remove_for_user(user.id, channel)
-    return BulkSubscriptionsResponse(dashboard_ids=changed)
+    return BulkSubscriptionsResponse(
+        dashboard_ids=_union(changed), datasets=changed
+    )
+
+
+def _union(by_dataset: dict[Dataset, list[UUID]]) -> list[UUID]:
+    return list(dict.fromkeys(i for ids in by_dataset.values() for i in ids))
 
 
 @router.put("/api/subscriptions", response_model=BulkSubscriptionsResponse)
@@ -97,11 +105,20 @@ async def turn_on_subscriptions(
     service: SubscriptionService = Depends(get_subscription_service),
 ):
     """Turns the channel on for the user's own dashboards in the list, for
-    example to undo turning them all off. Dashboards that are not eligible, or
-    not the user's, are skipped and listed."""
-    result = await service.add_for_user(
-        user.id, body.channel, body.dashboard_ids
+    example to undo turning them all off. `dashboard_ids` turns on integrated
+    alerts; `datasets` names the dashboards of each dataset. Dashboards that
+    are not eligible for a dataset, or not the user's, are skipped and
+    listed."""
+    # ponytail: `dashboard_ids` is the pre-Fires request, kept while the old
+    # frontend is live; delete it with the next release.
+    requested = (
+        body.datasets
+        if body.datasets is not None
+        else {Dataset.INTEGRATED_ALERTS: body.dashboard_ids or []}
     )
+    result = await service.add_for_user(user.id, body.channel, requested)
     return BulkSubscriptionsResponse(
-        dashboard_ids=result.subscribed, skipped=result.skipped
+        dashboard_ids=_union(result.subscribed),
+        datasets=result.subscribed,
+        skipped=result.skipped,
     )

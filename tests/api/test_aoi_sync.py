@@ -10,9 +10,9 @@ must not change.
 from uuid import UUID
 
 import pytest
+import structlog
 from sqlalchemy import text
 
-from src.api.services import aoi_sync
 from src.api.services.aoi_sync import (
     prune_orphan_custom_aois,
     upsert_custom_aoi,
@@ -20,6 +20,7 @@ from src.api.services.aoi_sync import (
 from tests.conftest import (
     async_session_maker,
     has_lexeme,
+    logged,
     rebuild_search_tokens,
     seed_reference_aoi,
 )
@@ -258,29 +259,24 @@ async def test_degenerate_geometry_skipped_but_crud_succeeds(
 
 @pytest.mark.asyncio
 async def test_batch_warning_names_only_the_skipped_areas(
-    auth_override, client, monkeypatch
+    auth_override, client
 ):
     """A batch of 500 must not log 500 ids to report the one it dropped."""
     auth_override("test-user-wri")
     good_id = await _create_area(client, "Good")
     bad_id = await _create_area(client, "Degenerate", [_DEGENERATE])
 
-    warnings = []
-    monkeypatch.setattr(
-        aoi_sync.logger,
-        "warning",
-        lambda *args, **kwargs: warnings.append(kwargs),
-    )
+    # Only the batch upsert's warnings, not those of creating the areas.
+    with structlog.testing.capture_logs() as records:
+        async with async_session_maker() as session:
+            await upsert_custom_aoi(
+                session, area_ids=[UUID(good_id), UUID(bad_id)]
+            )
+            await session.commit()
 
-    async with async_session_maker() as session:
-        await upsert_custom_aoi(
-            session, area_ids=[UUID(good_id), UUID(bad_id)]
-        )
-        await session.commit()
-
-    assert len(warnings) == 1
-    assert warnings[0]["skipped"] == 1
-    assert warnings[0]["skipped_area_ids"] == [bad_id]
+    (warning,) = logged(records, "warning")
+    assert warning["skipped"] == 1
+    assert warning["skipped_area_ids"] == [bad_id]
 
 
 @pytest.mark.asyncio

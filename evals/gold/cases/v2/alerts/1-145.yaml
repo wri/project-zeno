@@ -1,0 +1,24 @@
+id: 1-145
+uid: da4b4c0403763997
+status: not doing
+group: alerts
+query: How many hectares of highest confidence alerts were there in the past week?
+expected:
+  aoi_ids: BRA.14_1
+  aoi_source: gadm
+  dataset_id: '11'
+  period: latest_week
+  ground_truth: sum(area_ha) WHERE alert_confidence=highest
+  scope: analyse
+view_context:
+  page: dashboard
+  dashboard: para
+graded_on:
+- ground_truth_answer
+notes:
+  scenario: Asked from the seeded Pará dashboard's page, so the agent must answer for the
+    dashboard on screen without being told its area.
+  env_gated: Needs the monitoring profile (`--ff monitoring`), which binds the dashboard and
+    analytics MCP tools.
+  status_reason: '2026-12-03: not doing while gold runs target the default profile. Needs
+    a 3-trial ff=monitoring pass before promoting.'

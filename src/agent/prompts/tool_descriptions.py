@@ -6,6 +6,8 @@ docstrings of the tools named here (agent_config.ALL_SPECS); a tool not
 named here keeps its docstring.
 """
 
+from src.shared.imagery_recipe import MAX_AREA_KM2
+
 _DEFAULT_DASHBOARD = (
     "`dashboard_id` defaults to the dashboard in state or on screen. "
     "Only the user's own dashboards can be edited."
@@ -55,8 +57,10 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "need those details to answer."
     ),
     "show_imagery": (
-        "Show Sentinel-2 imagery of the AOI in state (pick_aoi first; "
-        "regional areas up to about 50,000 km²). Global, any date. "
+        "Show Sentinel-2 imagery of the AOI in state (pick_aoi first; the "
+        f"bounding box of all AOIs in state together must be {MAX_AREA_KM2:,} "
+        "km² or less, else an error). "
+        "Global, any date. "
         "`target_date` (YYYY-MM-DD) centres a search of ±`window_days` "
         "(default 7, max 183); null means about the past two weeks. With "
         "alert data, use the alert period's end_date. The least cloudy "
@@ -75,8 +79,9 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "gives the latest month (tell the user that it is the most recent "
         'available Planet imagery). For other places or for "latest" or '
         '"recent" imagery, use show_imagery. Outside its footprint the tool '
-        "falls back to Sentinel-2 by itself and says so. Regional areas "
-        "up to about 50,000 km²."
+        "falls back to Sentinel-2 by itself and says so. "
+        "Regional areas only: the bounding box of all AOIs together must be "
+        f"{MAX_AREA_KM2:,} km² or less."
     ),
     "search_blogs": (
         "Research subagent: searches the WRI and LCL Insights articles and "

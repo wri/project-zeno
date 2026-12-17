@@ -3,7 +3,7 @@ dataset_name: Global natural/semi-natural grassland extent
 context_layers: null
 parameters: null
 variables: Natural/Semi-Natural Grassland
-tile_url: /raster/collections/grasslands-v-1/items/grasslands-{year}/tiles/WebMercatorQuad/{{z}}/{{x}}/{{y}}.png?colormap=%7B%220%22%3A%20%5B0%2C%200%2C%200%2C%200%5D%2C%20%221%22%3A%20%5B0%2C%200%2C%200%2C%200%5D%2C%20%222%22%3A%20%5B255%2C%20153%2C%2022%2C%20255%5D%2C%20%223%22%3A%20%5B0%2C%200%2C%200%2C%200%5D%7D&assets=asset&expression=asset%2A%28asset%3C4%29%2A%28asset%3E%3D0%29&asset_as_band=True
+tile_url: https://tiles.globalforestwatch.org/cog/basic/tiles/WebMercatorQuad/{{z}}/{{x}}/{{y}}@1x.png?url=s3://gfw-data-lake/gfw_grasslands/v1/geotiff/grasslands_{year}.tif&colormap=%7B%220%22%3A+%5B0%2C+0%2C+0%2C+0%5D%2C+%221%22%3A+%5B0%2C+0%2C+0%2C+0%5D%2C+%222%22%3A+%5B255%2C+153%2C+22%2C+255%5D%2C+%223%22%3A+%5B0%2C+0%2C+0%2C+0%5D%7D&expression=b1%2A%28b1%3C4%29%2A%28b1%3E%3D0%29
 license: CC by 4.0
 geographic_coverage: 90°N to 90°S
 resolution: 30 x 30 meters

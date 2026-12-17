@@ -6,7 +6,7 @@ import pytest
 
 from src.agent.subagents.analyst.charts.model import Insight, InsightChart
 from src.api.repositories import insight_writer
-from src.shared import text_sanitize
+from tests.conftest import logged
 
 
 @pytest.fixture(autouse=True)
@@ -24,9 +24,7 @@ async def test_update_insight_malformed_id_is_false(bad):
     assert await insight_writer.update_insight(bad, insight) is False
 
 
-def test_add_insight_rows_tags_chart_row_warnings_as_create(monkeypatch):
-    logger = MagicMock()
-    monkeypatch.setattr(text_sanitize, "logger", logger)
+def test_add_insight_rows_tags_chart_row_warnings_as_create(captured_logs):
     insight = Insight(
         charts=[
             InsightChart(
@@ -49,9 +47,9 @@ def test_add_insight_rows_tags_chart_row_warnings_as_create(monkeypatch):
         statistics_ids_exact=True,
     )
 
-    (call,) = logger.warning.call_args_list
-    assert call.args == ("control_chars_stripped",)
-    assert call.kwargs["field"] == "chart_row:create"
+    (record,) = logged(captured_logs, "warning")
+    assert record["event"] == "control_chars_stripped"
+    assert record["field"] == "chart_row:create"
 
 
 @pytest.mark.parametrize("exact", [True, False])

@@ -79,7 +79,7 @@ class TestDashboardCreateRequest:
 
 class TestWidgetType:
     @pytest.mark.parametrize(
-        "widget_type", ["insight", "map", "text", "alerts"]
+        "widget_type", ["insight", "map", "text", "alerts", "fire_alerts"]
     )
     def test_known_types_accepted(self, widget_type):
         config = {
@@ -87,6 +87,7 @@ class TestWidgetType:
             "map": {"dataset": DATASET_SNAPSHOT},
             "text": {"text": "# Hello"},
             "alerts": ALERTS_CONFIG,
+            "fire_alerts": ALERTS_CONFIG,
         }[widget_type]
         body = DashboardWidgetCreateRequest(
             widget_type=widget_type, config=config
@@ -273,6 +274,12 @@ def _alerts(change: dict) -> dict:
 
 
 class TestAlertsWidgetConfig:
+    def test_fire_alerts_widgets_need_the_same_area(self):
+        with pytest.raises(ValidationError, match="config.alerts.aoi"):
+            DashboardWidgetCreateRequest(
+                widget_type="fire_alerts", config=_alerts({"aoi": None})
+            )
+
     def test_valid_config_accepted(self):
         body = DashboardWidgetCreateRequest(
             widget_type="alerts", config=ALERTS_CONFIG

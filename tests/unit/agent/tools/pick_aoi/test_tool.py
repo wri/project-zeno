@@ -17,7 +17,10 @@ from src.shared import geocoding_helpers
 from src.shared.aoi_search import EXACT_TIER
 from src.shared.decisions import Answer as DecisionAnswer
 from src.shared.decisions import DecisionError
-from src.shared.geocoding_helpers import fetch_aoi_bbox
+from src.shared.geocoding_helpers import (
+    fetch_aoi_bbox,
+    fetch_aoi_bbox_or_none,
+)
 from tests.unit.agent.tools.pick_aoi.conftest import (
     _lookup,
     _patch_search,
@@ -158,6 +161,28 @@ async def test_fetch_aoi_bbox_null_bbox_returns_default(monkeypatch):
     assert await fetch_aoi_bbox("gadm", "BRA") == [-180.0, -90.0, 180.0, 90.0]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("row", [None, (None,)], ids=["no_row", "null_bbox"])
+async def test_fetch_aoi_bbox_or_none_returns_none_for_a_missing_bbox(
+    monkeypatch, row
+):
+    """The imagery area check must not measure the world bbox."""
+
+    def fake_pool():
+        return _fake_conn_context({}, row)
+
+    monkeypatch.setattr(
+        geocoding_helpers, "get_connection_from_pool", fake_pool
+    )
+
+    assert await fetch_aoi_bbox_or_none("gadm", "BRA") is None
+
+
+@pytest.mark.asyncio
+async def test_fetch_aoi_bbox_or_none_unknown_source_returns_none():
+    assert await fetch_aoi_bbox_or_none("unknown_source", "some_id") is None
+
+
 # ---------------------------------------------------------------------------
 # pick_aoi tool / Geocoder wiring — the thin tool delegates to the geocoding
 # subagent, which extracts place(s) from the question then looks them up.
@@ -263,7 +288,7 @@ async def test_pick_aoi_does_not_search_a_named_concession(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_pick_aoi_logs_geocoding_miss_when_no_place_extracted(
-    monkeypatch,
+    monkeypatch, captured_logs
 ):
     """A total extraction miss must be logged even though the tool message
     itself reports status="success" (it's a clarification, not an error)."""
@@ -272,8 +297,6 @@ async def test_pick_aoi_logs_geocoding_miss_when_no_place_extracted(
         return PlaceQuery(places=[], subregion=None)
 
     monkeypatch.setattr(Geocoder, "extract", fake_extract)
-    mock_logger = MagicMock()
-    monkeypatch.setattr(tool_module, "logger", mock_logger)
 
     await pick_aoi.ainvoke(
         {
@@ -287,11 +310,12 @@ async def test_pick_aoi_logs_geocoding_miss_when_no_place_extracted(
         }
     )
 
-    mock_logger.warning.assert_any_call(
-        "geocoding_miss",
-        reason="no_place_extracted",
-        question="show me tree cover loss",
-    )
+    assert {
+        "event": "geocoding_miss",
+        "log_level": "warning",
+        "reason": "no_place_extracted",
+        "question": "show me tree cover loss",
+    } in captured_logs
 
 
 @pytest.mark.asyncio
@@ -407,7 +431,9 @@ async def test_select_best_aoi_survives_a_transient_503(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_pick_aoi_returns_no_match_when_db_search_empty(monkeypatch):
+async def test_pick_aoi_returns_no_match_when_db_search_empty(
+    monkeypatch, captured_logs
+):
     """When the DB returns no candidates, pick_aoi should return a helpful
     message instead of crashing."""
 
@@ -423,8 +449,6 @@ async def test_pick_aoi_returns_no_match_when_db_search_empty(monkeypatch):
     monkeypatch.setattr(
         tool_module, "query_aoi_database", fake_query_aoi_database
     )
-    mock_logger = MagicMock()
-    monkeypatch.setattr(tool_module, "logger", mock_logger)
 
     command = await pick_aoi.ainvoke(
         {
@@ -443,17 +467,18 @@ async def test_pick_aoi_returns_no_match_when_db_search_empty(monkeypatch):
         "no matching location"
         in str(command.update["messages"][0].content).lower()
     )
-    mock_logger.warning.assert_any_call(
-        "geocoding_miss",
-        reason="no_candidates",
-        question="trees around Nonexistent Place",
-        unmatched_places=["Nonexistent Place"],
-    )
+    assert {
+        "event": "geocoding_miss",
+        "log_level": "warning",
+        "reason": "no_candidates",
+        "question": "trees around Nonexistent Place",
+        "unmatched_places": ["Nonexistent Place"],
+    } in captured_logs
 
 
 @pytest.mark.asyncio
 async def test_pick_aoi_reports_unmatched_places_alongside_matches(
-    monkeypatch,
+    monkeypatch, captured_logs
 ):
     """When some places match and others don't, pick_aoi should still return
     the matches but name the place(s) it couldn't find rather than silently
@@ -479,8 +504,6 @@ async def test_pick_aoi_reports_unmatched_places_alongside_matches(
     monkeypatch.setattr(
         tool_module, "query_aoi_database", fake_query_aoi_database
     )
-    mock_logger = MagicMock()
-    monkeypatch.setattr(tool_module, "logger", mock_logger)
 
     command = await pick_aoi.ainvoke(
         {
@@ -499,12 +522,13 @@ async def test_pick_aoi_reports_unmatched_places_alongside_matches(
     selection = command.update["aoi_selection"]
     assert selection["aois"][0]["src_id"] == "BRA.14_1"
     assert "Nonexistent Place" in str(command.update["messages"][0].content)
-    mock_logger.warning.assert_any_call(
-        "geocoding_partial_miss",
-        question="tree cover loss in Para, Brazil and Nonexistent Place",
-        unmatched_places=["Nonexistent Place"],
-        matched_places=["Para, Brazil"],
-    )
+    assert {
+        "event": "geocoding_partial_miss",
+        "log_level": "warning",
+        "question": "tree cover loss in Para, Brazil and Nonexistent Place",
+        "unmatched_places": ["Nonexistent Place"],
+        "matched_places": ["Para, Brazil"],
+    } in captured_logs
 
 
 # ---------------------------------------------------------------------------
