@@ -51,6 +51,7 @@ def analytics_area(aoi: dict) -> Optional[dict]:
 def describe(dashboard: MonitoredDashboard) -> dict:
     return {
         "id": str(dashboard.id),
+        "link": f"/dashboards/{dashboard.id}",
         "name": dashboard.name,
         "area_name": dashboard.aoi["name"],
         "aoi": analytics_area(dashboard.aoi),

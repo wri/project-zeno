@@ -199,7 +199,7 @@
       "tools_total": 15241
     },
     "monitoring": {
-      "system_prompt": 13653,
+      "system_prompt": 14073,
       "tools": {
         "add_dashboard_section": 864,
         "add_map_widget": 771,
