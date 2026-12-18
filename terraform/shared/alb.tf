@@ -40,7 +40,7 @@ module "alb" {
         to_port     = pair[0]
         ip_protocol = "tcp"
         cidr_ipv4   = "${pair[1]}/32"
-        description = "Long-lived environment listener, from the VPC's NAT gateway"
+        description = "Long-lived environment listener, from the VPC NAT gateway"
       }
     },
   )
