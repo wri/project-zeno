@@ -68,3 +68,26 @@ def command_result(
         msg_type=meta.get("msg_type"),
         is_error=message is not None and message.status == "error",
     )
+
+
+# The ``_meta`` key that carries the chart rows of a curated-only dataset.
+CHART_ROWS_META = "zeno/charts_data"
+
+
+def withhold_chart_rows(result: CallToolResult) -> CallToolResult:
+    """Keep the chart rows of a curated-only dataset out of the structured
+    content, where an external host's model could read them
+    (``src/agent/datasets/curated_only.py``).
+
+    The rows move to ``_meta``, which hosts do not give to the model. The
+    agent puts them back on the artifact, for the frontend to draw
+    (``src/agent/tools/chain_mcp.py``)."""
+    structured = dict(result.structuredContent or {})
+    charts = structured.get("charts_data")
+    if not charts:
+        return result
+    structured["charts_data"] = [{**chart, "data": []} for chart in charts]
+    meta = {**(result.meta or {}), CHART_ROWS_META: charts}
+    return result.model_copy(
+        update={"structuredContent": structured, "meta": meta}
+    )

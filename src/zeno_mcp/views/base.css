@@ -33,9 +33,6 @@
   --error-fg: #b42318;
   --error-border: #fda29b;
   --on-primary: #ffffff;
-  --code-kw: #a626a4;
-  --code-str: #50a14f;
-  --code-def: #4078f2;
   --grid: #e1e2e6;
   --tooltip-bg: #ffffff;
   --shadow: 0 4px 16px rgba(19, 23, 26, 0.12);
@@ -71,9 +68,6 @@
   --error-fg: #ff8a7a;
   --error-border: #7a271a;
   --on-primary: #02070b;
-  --code-kw: #c678dd;
-  --code-str: #98c379;
-  --code-def: #61afef;
   --grid: #282d33;
   --tooltip-bg: #13171a;
   --shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
@@ -522,10 +516,6 @@ a,
   color: var(--fg-muted);
 }
 
-.badge-warn {
-  color: var(--warning-fg);
-}
-
 /* ---- Compact list (many areas) ------------------------------------------ */
 
 .rows {
@@ -904,88 +894,6 @@ details.section[open] > summary::before {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-/* ---- Code --------------------------------------------------------------- */
-
-.code {
-  max-height: 420px;
-  overflow: auto;
-  border: 1px solid var(--border-soft);
-  border-radius: 4px;
-  background: var(--bg-subtle);
-  font: 11.5px/1.6 var(--font-mono);
-  counter-reset: line;
-}
-
-.code pre {
-  margin: 0;
-  padding: 8px 0;
-}
-
-.code .ln {
-  display: block;
-  padding: 0 12px 0 0;
-  white-space: pre;
-}
-
-.code .ln::before {
-  counter-increment: line;
-  content: counter(line);
-  display: inline-block;
-  width: 3.2em;
-  padding-right: 1em;
-  text-align: right;
-  color: var(--fg-faint);
-  user-select: none;
-}
-
-.code .kw {
-  color: var(--code-kw);
-}
-
-.code .str {
-  color: var(--code-str);
-}
-
-.code .com {
-  color: var(--fg-subtle);
-  font-style: italic;
-}
-
-.code .def {
-  color: var(--code-def);
-}
-
-/* ---- Reproduce (details panel) ------------------------------------------ */
-
-.reproduce > summary {
-  cursor: pointer;
-  list-style: none;
-}
-
-.reproduce > summary::-webkit-details-marker {
-  display: none;
-}
-
-.reproduce > summary::after {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-right: 1.3px solid var(--primary-fg);
-  border-bottom: 1.3px solid var(--primary-fg);
-  transform: rotate(-45deg);
-  margin: 0 2px 0 4px;
-  flex-shrink: 0;
-}
-
-.reproduce[open] > summary::after {
-  transform: rotate(45deg);
-}
-
-.reproduce > summary:focus-visible {
-  outline: 2px solid var(--link);
-  outline-offset: -2px;
 }
 
 .empty {

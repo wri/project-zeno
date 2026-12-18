@@ -13,10 +13,12 @@ request headers (``src/zeno_mcp/caller.py``).
 from typing import Any, Literal, Optional
 
 from mcp.server.fastmcp import Context, FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult
 from starlette.requests import Request
 
 from src.agent.agent_config import default_registry
+from src.agent.datasets.curated_only import is_curated_only
 from src.agent.prompts.tool_descriptions import TOOL_DESCRIPTIONS
 from src.agent.selection_refs import (
     SelectionRefError,
@@ -24,7 +26,7 @@ from src.agent.selection_refs import (
     format_dataset_ref,
     resolve_aois,
 )
-from src.agent.subagents.analyst.tool import ChartRoute, generate
+from src.agent.subagents.analyst.tool import ChartRoute, generate, load_pulls
 from src.agent.subagents.analyst.tool import (
     generate_insights as local_generate_insights,
 )
@@ -33,15 +35,17 @@ from src.agent.subagents.pick_dataset.tool import DatasetSelector
 from src.agent.tool_spec import set_bound_availability
 from src.agent.tools.pull_data import pull
 from src.agent.tools.pull_data import pull_data as local_pull_data
-from src.api.repositories.statistics_reader import load_statistics
 from src.shared.logging_config import get_logger
 from src.zeno_mcp.caller import Caller, Unauthenticated, bind_caller
-from src.zeno_mcp.results import command_result, tool_result
+from src.zeno_mcp.results import (
+    command_result,
+    tool_result,
+    withhold_chart_rows,
+)
 from src.zeno_mcp.views import register_views, tool_meta
 from src.zeno_mcp.views.payloads import (
     areas_view,
     charts_view,
-    columns_to_rows,
     data_view,
     datasets_view,
 )
@@ -68,6 +72,13 @@ mcp_server = FastMCP(
     stateless_http=True,
     json_response=True,
     streamable_http_path="/",
+    # FastMCP turns on DNS rebinding protection by default and then accepts
+    # only a localhost Host header: behind the API's own host every call got
+    # a 421. The protection is for unauthenticated local servers; this one
+    # checks the bearer token of each call.
+    transport_security=TransportSecuritySettings(
+        enable_dns_rebinding_protection=False
+    ),
 )
 # The MCP Apps views (ui://gnw/*.html) that hosts draw for the results.
 register_views(mcp_server)
@@ -198,9 +209,7 @@ async def pull_data(
             "start_date": outcome.start_date,
             "end_date": outcome.end_date,
             "view": data_view(
-                statistics,
-                columns_to_rows(outcome.raw),
-                outcome.date_range_clamped,
+                statistics, outcome.raw, outcome.date_range_clamped
             ),
         },
     )
@@ -222,27 +231,31 @@ async def generate_insights(
         caller = await _caller(ctx)
     except Unauthenticated as e:
         return _refused(e)
+    pulls = await load_pulls(statistics_ids, CORE_CALL_ID)
+    if not isinstance(pulls, list):
+        return command_result(pulls)
     route: ChartRoute = chart
     command = await generate(
         query=query,
-        statistics_ids=statistics_ids,
+        statistics=pulls,
         chart=route,
         language=caller.language,
         tool_call_id=CORE_CALL_ID,
     )
-    update = command.update or {}
-    pull = None
-    if update.get("charts_data"):
-        # The pull the charts come from, for the view's areas and dates.
-        pulls = await load_statistics(statistics_ids[-1:], caller.user_id)
-        pull = pulls[0] if pulls else None
-    return command_result(command, {"view": charts_view(update, pull)})
+    # The charts come from the latest pull: its areas and dates.
+    pull = pulls[-1]
+    result = command_result(
+        command, {"view": charts_view(command.update or {}, pull)}
+    )
+    if is_curated_only(pull.get("dataset_id")):
+        result = withhold_chart_rows(result)
+    return result
 
 
-def build_app():
-    """The ASGI app for ``/mcp``. Its session manager runs in the API's
-    lifespan (``mcp_server.session_manager.run()``)."""
-    return mcp_server.streamable_http_app()
+# The ASGI app for ``/mcp``: the API mounts it, and the agent calls it in
+# process (``src/agent/tools/chain_mcp.py``). Its session manager runs in the
+# API's lifespan (``mcp_server.session_manager.run()``).
+mcp_app = mcp_server.streamable_http_app()
 
 
 class ExactMountPath:

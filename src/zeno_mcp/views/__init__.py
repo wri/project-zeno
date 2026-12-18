@@ -20,7 +20,6 @@ and the WRI and Land & Carbon Lab logos of its footer are inlined. It needs
 no network except the IBM Plex fonts, which its CSP allows.
 """
 
-from functools import cache
 from pathlib import Path
 from typing import Optional
 
@@ -31,7 +30,7 @@ VIEW_DIR = Path(__file__).parent
 
 UI_MIME_TYPE = "text/html;profile=mcp-app"
 
-SHARED_SCRIPTS = ("bridge.js", "components.js", "charts.js", "reproduce.js")
+SHARED_SCRIPTS = ("bridge.js", "components.js", "charts.js")
 
 # The partners of the footer, as inline SVG.
 LOGOS = ("logos/wri.svg", "logos/lcl.svg")
@@ -60,8 +59,6 @@ VIEW_RESOURCE_UI = {
             "https://fonts.gstatic.com",
         ]
     },
-    # The Reproduce panel's Copy buttons write to the clipboard.
-    "permissions": {"clipboardWrite": {}},
     "prefersBorder": False,
 }
 
@@ -99,7 +96,6 @@ def _read(filename: str) -> str:
     return (VIEW_DIR / filename).read_text(encoding="utf-8")
 
 
-@cache
 def render_view(name: str) -> str:
     """The HTML document of a view, with its CSS and scripts inlined."""
     title, script = VIEWS[name]

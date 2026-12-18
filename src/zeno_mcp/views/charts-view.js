@@ -1,6 +1,6 @@
-// generate_insights (ported from curated_charts): each chart as an insight card, with the curated
-// caption, the Chart / Table toggle, the generator that drew it and the
-// pull it comes from.
+// generate_insights (ported from curated_charts): each chart as an insight
+// card, with the curated caption, the Chart / Table toggle and the pull it
+// comes from.
 
 function chartCard(chart, data) {
   // The server says when it held the values back; an empty chart is empty.
@@ -22,7 +22,6 @@ function chartCard(chart, data) {
 
 function render(data, args) {
   const charts = data.charts || [];
-  const generator = data.generator || {};
   return h(
     "div",
     { class: "stack" },
@@ -37,17 +36,7 @@ function render(data, args) {
     charts.length
       ? charts.map((chart) => chartCard(chart, data))
       : note("info", "The pull returned no data to chart."),
-    reproducePanel(data),
-    provenanceFooter(
-      data,
-      generator.code_url &&
-        h(
-          "span",
-          {},
-          "Drawn by ",
-          linkButton(generator.name, generator.code_url, "code")
-        )
-    )
+    provenanceFooter(data)
   );
 }
 

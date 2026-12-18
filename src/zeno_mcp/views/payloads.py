@@ -11,12 +11,14 @@ artifact; an MCP Apps host gives it to the view.
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from src.agent.datasets.config import DATASETS
+from src.agent.datasets.config import catalog_entry
+from src.agent.datasets.curated_only import is_curated_only
 from src.agent.datasets.palette import get_dataset_palette
 from src.agent.selection_refs import format_aoi_ref
+from src.api.services.charts.base import column_to_rows
 
-# The most rows a data view gets. The view shows a table and a quick chart;
-# the full result stays at the analytics URL.
+# The most rows a data view or a chart of a view gets. The view shows a table
+# and a chart; the full result stays at the analytics URL.
 MAX_VIEW_ROWS = 500
 
 # Catalog fields of the dataset detail view.
@@ -56,19 +58,13 @@ def areas_view(update: dict) -> dict:
             "selection_name": None,
             "areas": [],
             "candidates": [view_area(a) for a in nudge.get("data") or []],
+            "options": list(nudge.get("options") or []),
         }
     selection = update.get("aoi_selection") or {}
     return {
         "selection_name": selection.get("name"),
         "areas": [view_area(a) for a in selection.get("aois") or []],
     }
-
-
-def _catalog(dataset_id: Optional[int]) -> dict:
-    for entry in DATASETS:
-        if entry.get("dataset_id") == dataset_id:
-            return entry
-    return {}
 
 
 def _colors(dataset_id: Optional[int]) -> Optional[dict]:
@@ -89,7 +85,7 @@ def _colors(dataset_id: Optional[int]) -> Optional[dict]:
 
 
 def dataset_summary(dataset: dict) -> dict:
-    entry = _catalog(dataset.get("dataset_id"))
+    entry = catalog_entry(dataset.get("dataset_id")) or {}
     return {
         "dataset_id": dataset.get("dataset_id"),
         "dataset_name": dataset.get("dataset_name")
@@ -108,7 +104,7 @@ def dataset_summary(dataset: dict) -> dict:
 
 def dataset_detail(dataset: dict) -> dict:
     """The catalog entry of the picked dataset, with the picked options."""
-    entry = _catalog(dataset.get("dataset_id"))
+    entry = catalog_entry(dataset.get("dataset_id")) or {}
     return {
         **dataset_summary(dataset),
         **{key: _text(entry.get(key)) for key in _DETAIL_FIELDS},
@@ -152,34 +148,32 @@ def datasets_view(update: dict) -> dict:
     return {**dataset_detail(dataset), "choices": choices}
 
 
-def columns_to_rows(raw: Optional[dict]) -> list[dict]:
-    """The analytics result (one list per column) as rows."""
-    if not isinstance(raw, dict):
-        return []
-    columns = {k: v for k, v in raw.items() if isinstance(v, list)}
-    if not columns:
-        return []
-    length = min(len(v) for v in columns.values())
-    return [{k: v[i] for k, v in columns.items()} for i in range(length)]
-
-
 def _pull_areas(statistics: dict) -> list[dict]:
     names = statistics.get("aoi_names") or []
     ids = statistics.get("aoi_ids") or []
     sources = statistics.get("aoi_sources") or []
     return [
-        {"name": name, "aoi_id": f"{source}:{src_id}"}
+        {
+            "name": name,
+            "aoi_id": format_aoi_ref({"source": source, "src_id": src_id}),
+        }
         for name, src_id, source in zip(names, ids, sources)
     ]
 
 
 def data_view(
-    statistics: dict, rows: list[dict], date_range_clamped: bool = False
+    statistics: dict, raw: Optional[dict], date_range_clamped: bool = False
 ) -> dict:
-    """``pull_data``: the rows of the pull, its areas, dates and options."""
+    """``pull_data``: the rows of the pull (``raw``, one list per column),
+    its areas, dates and options.
+
+    A curated-only dataset sends no rows (``withheld``): no model may read
+    its values (``src/agent/datasets/curated_only.py``)."""
+    withheld = is_curated_only(statistics.get("dataset_id"))
+    rows = [] if withheld or not isinstance(raw, dict) else column_to_rows(raw)
     return {
         "dataset_name": statistics.get("dataset_name"),
-        "statistics_id": statistics.get("id"),
+        "withheld": withheld,
         "row_count": len(rows),
         "rows": rows[:MAX_VIEW_ROWS],
         "rows_truncated": len(rows) > MAX_VIEW_ROWS,
@@ -194,13 +188,15 @@ def data_view(
     }
 
 
-def view_chart(chart: dict) -> dict:
-    """A chart of ``charts_data`` (the frontend's camelCase) in the view's
-    spec (snake_case)."""
+def view_chart(chart: dict, withheld: bool = False) -> dict:
+    """A chart of ``charts_data`` (the frontend's camelCase) in the spec of
+    the views' chart code (snake_case), with at most ``MAX_VIEW_ROWS``
+    rows, or none when ``withheld``."""
+    rows = [] if withheld else (chart.get("data") or [])[:MAX_VIEW_ROWS]
     return {
         "title": chart.get("title"),
         "chart_type": chart.get("type"),
-        "chart_data": chart.get("data") or [],
+        "chart_data": rows,
         "x_axis": chart.get("xAxis"),
         "y_axis": chart.get("yAxis"),
         "color_field": chart.get("colorField"),
@@ -215,14 +211,20 @@ def view_chart(chart: dict) -> dict:
 
 def charts_view(update: dict, pull: Optional[dict] = None) -> dict:
     """``generate_insights``: the charts of the insight, with the pull they
-    come from. Curated charts have no code; a model-written chart has."""
+    come from. Curated charts have no code; a model-written chart has.
+
+    A curated-only dataset sends no chart rows (``withheld``)."""
     pull = pull or {}
+    withheld = is_curated_only(pull.get("dataset_id"))
     return {
         "dataset_name": pull.get("dataset_name"),
-        "insight_id": update.get("insight_id"),
+        "withheld": withheld,
         "insight": update.get("insight"),
         "curated": not update.get("codeact_parts"),
-        "charts": [view_chart(c) for c in update.get("charts_data") or []],
+        "charts": [
+            view_chart(chart, withheld)
+            for chart in update.get("charts_data") or []
+        ],
         "areas": _pull_areas(pull),
         "start_date": pull.get("start_date"),
         "end_date": pull.get("end_date"),

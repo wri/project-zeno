@@ -21,7 +21,7 @@ from typing import Any, Iterable, Optional
 
 from sqlalchemy import text
 
-from src.agent.datasets.config import DATASETS, catalog_layers
+from src.agent.datasets.config import catalog_entry, catalog_layers
 from src.shared.database import get_connection_from_pool
 from src.shared.geocoding_helpers import VALID_AOI_SOURCES
 from src.shared.request_context import current_user_id
@@ -136,10 +136,10 @@ async def resolve_aois(refs: list[str]) -> list[dict]:
 
 
 def _catalog_entry(dataset_id: int) -> dict:
-    for dataset in DATASETS:
-        if dataset["dataset_id"] == dataset_id:
-            return dataset
-    raise SelectionRefError(f"Unknown dataset id {dataset_id}.")
+    entry = catalog_entry(dataset_id)
+    if entry is None:
+        raise SelectionRefError(f"Unknown dataset id {dataset_id}.")
+    return entry
 
 
 def format_dataset_ref(selection: dict) -> str:
@@ -174,7 +174,8 @@ def _match_values(raw: str, allowed: list[Any], name: str, ref: str) -> list:
 
 def parse_dataset_ref(ref: str) -> dict:
     """The selection of ``ref``: ``dataset_id``, ``context_layer``,
-    ``selected_layer`` and ``parameters`` (as ``pick_dataset`` sets them)."""
+    ``selected_layer`` and ``parameters`` (as ``pick_dataset`` sets them),
+    and the catalog's ``dataset_name``."""
     head, *parts = [p.strip() for p in (ref or "").strip().split(";")]
     try:
         dataset_id = int(head)
@@ -242,6 +243,7 @@ def parse_dataset_ref(ref: str) -> dict:
                 f"keys: {', '.join(valid)}."
             )
     selection["parameters"] = parameters or None
+    selection["dataset_name"] = entry["dataset_name"]
     return selection
 
 

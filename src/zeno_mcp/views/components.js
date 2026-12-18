@@ -212,7 +212,7 @@ function displayColumns(rows) {
 
 // ---- Pieces -----------------------------------------------------------------
 
-function panel({ iconName, title, count, children, headerExtra }) {
+function panel({ iconName, title, count, children }) {
   return h(
     "section",
     { class: "panel" },
@@ -222,8 +222,7 @@ function panel({ iconName, title, count, children, headerExtra }) {
       iconName && icon(iconName, 16),
       h("h2", { title }, title),
       count !== undefined && h("span", { class: "count" }, count),
-      h("span", { class: "spacer" }),
-      headerExtra
+      h("span", { class: "spacer" })
     ),
     h("div", { class: "panel-body" }, children)
   );
@@ -361,14 +360,11 @@ function clampNote(data, args) {
   );
 }
 
-function provenanceFooter(data, extra) {
+function provenanceFooter(data) {
   return h(
     "div",
     { class: "footer" },
-    extra,
     data.source_url && linkButton("Analytics result", data.source_url),
-    data.result_id &&
-      h("span", { class: "mono", title: "Analytics result id" }, data.result_id),
     data.retrieved_at &&
       h(
         "span",

@@ -7,6 +7,7 @@ const Bridge = (() => {
   const METHOD_NOT_FOUND = -32601;
   const pending = new Map();
   const handlers = {};
+  const HOST_REQUESTS = new Set(["ui/resource-teardown", "ping"]);
   let nextId = 1;
   let hostContext = {};
   // What the host answered ui/initialize with; null when no host answered.
@@ -49,8 +50,10 @@ const Bridge = (() => {
     }
     const handler = handlers[message.method];
     if (handler) handler(message.params || {});
-    // Host requests (resource teardown) expect an answer.
-    if (message.id !== undefined) post({ id: message.id, result: {} });
+    if (message.id === undefined) return;
+    // The host's requests to a view: teardown and ping need only an answer.
+    if (HOST_REQUESTS.has(message.method)) post({ id: message.id, result: {} });
+    else post({ id: message.id, error: { code: METHOD_NOT_FOUND, message: "Method not found" } });
   });
 
   function applyContext(context) {
@@ -137,16 +140,9 @@ const Bridge = (() => {
     }
   }
 
-  /** Call a tool on this server through the host. */
-  function callTool(name, args) {
-    return request("tools/call", { name, arguments: args }, 60000);
-  }
-
   return {
     start,
     openLink,
     sendMessage,
-    callTool,
-    context: () => hostContext,
   };
 })();

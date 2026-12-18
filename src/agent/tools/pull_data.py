@@ -10,7 +10,6 @@ from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
 from langgraph.types import Command
 
-from src.agent.datasets.config import DATASETS
 from src.agent.datasets.curated_only import is_curated_only
 from src.agent.datasets.handlers.analytics_handler import (
     AnalyticsHandler,
@@ -191,14 +190,7 @@ async def pull(
         return PullOutcome(message=str(e), feedback=True)
 
     # Data-layer guard: never pull a dataset the current agent profile hides.
-    entry_name = next(
-        (
-            d["dataset_name"]
-            for d in DATASETS
-            if d["dataset_id"] == selection["dataset_id"]
-        ),
-        "",
-    )
+    entry_name = selection["dataset_name"]
     if entry_name in bound_availability().excluded_datasets:
         return PullOutcome(
             message=await t(
@@ -238,16 +230,15 @@ async def pull(
         parameters=selection["parameters"],
         reason="Given as a dataset reference.",
     )
-    dataset_result = await build_dataset_result(option, start_date, end_date)
+    dataset_result, range_clamped = await build_dataset_result(
+        option, start_date, end_date
+    )
     dataset = dataset_result.model_dump()
     # build_dataset_result always clamps both dates to the dataset's range.
     if dataset_result.start_date is None or dataset_result.end_date is None:
         raise ValueError("The dataset selection has no date range.")
     effective_start: str = dataset_result.start_date
     effective_end: str = dataset_result.end_date
-    range_clamped = (
-        start_date is not None and start_date != effective_start
-    ) or (end_date is not None and end_date != effective_end)
 
     if (end_date is not None and end_date < effective_start) or (
         start_date is not None and start_date > effective_end
@@ -360,7 +351,7 @@ async def pull(
         start_date=effective_start,
         end_date=effective_end,
         raw=raw,
-        date_range_clamped=bool(range_clamped),
+        date_range_clamped=range_clamped,
     )
 
 

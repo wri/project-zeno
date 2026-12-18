@@ -760,9 +760,10 @@ async def build_dataset_result(
     start_date: Optional[str],
     end_date: Optional[str],
     candidate_datasets: Optional[pd.DataFrame] = None,
-) -> DatasetSelectionResult:
+) -> tuple[DatasetSelectionResult, bool]:
     """The full selection of a chosen dataset: its catalog fields, the
-    date range clamped to its coverage, and its map layers.
+    date range clamped to its coverage, and its map layers; and whether the
+    dates were clamped.
 
     ``pick_dataset`` calls it with the option the model chose. ``pull_data``
     calls it with an option parsed from a dataset reference."""
@@ -772,7 +773,11 @@ async def build_dataset_result(
         candidate_datasets.dataset_id == option.dataset_id
     ].iloc[0]
 
-    effective_start_date, effective_end_date, _ = await revise_date_range(
+    (
+        effective_start_date,
+        effective_end_date,
+        range_clamped,
+    ) = await revise_date_range(
         start_date,
         end_date,
         selected_row.dataset_id,
@@ -809,7 +814,7 @@ async def build_dataset_result(
         presentation_instructions=selected_row.presentation_instructions,
         context_layers=context_layers,
     )
-    return dataset_result
+    return dataset_result, range_clamped
 
 
 class DatasetSelector:
@@ -951,7 +956,7 @@ class DatasetSelector:
             f"Reason: {option.reason}"
         )
 
-        dataset_result = await build_dataset_result(
+        dataset_result, _ = await build_dataset_result(
             option, start_date, end_date, candidate_datasets
         )
 

@@ -66,12 +66,7 @@ function render(data, args) {
       provenanceFooter(data),
     ],
   });
-  return h(
-    "div",
-    { class: "stack" },
-    dataPanel,
-    reproducePanel(data)
-  );
+  return dataPanel;
 }
 
 mountView({

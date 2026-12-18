@@ -1,6 +1,5 @@
-// pick_aoi (ported from resolve_areas and search_areas): the selected areas as AreaCards, the
-// candidates of an ambiguous name as cards the user can pick from, and
-// search matches as cards that tell the chat which area to use.
+// pick_aoi (ported from resolve_areas): the selected areas as AreaCards, and
+// the candidates of an ambiguous name as cards the user can pick from.
 
 const SOURCE_LABELS = {
   gadm: "Administrative area",
@@ -34,7 +33,7 @@ function subtypeLabel(area) {
   return SUBTYPE_LABELS[area.subtype] || toAxisLabel(area.subtype || "");
 }
 
-function areaCard(area, { onPick } = {}) {
+function areaCard(area, { onPick } = {}, index = 0) {
   const text = h(
     "div",
     { class: "card-text" },
@@ -47,9 +46,7 @@ function areaCard(area, { onPick } = {}) {
     h(
       "span",
       { class: "card-desc" },
-      [subtypeLabel(area), area.aoi_id].filter(Boolean).join(" · "),
-      area.corrected &&
-        h("span", { class: "badge-warn" }, " · spelling corrected")
+      [subtypeLabel(area), area.aoi_id].filter(Boolean).join(" · ")
     )
   );
   const card = h(
@@ -71,7 +68,7 @@ function areaCard(area, { onPick } = {}) {
       if (busy || sent) return;
       busy = true;
       try {
-        sent = await onPick(area);
+        sent = await onPick(area, index);
       } finally {
         busy = false;
       }
@@ -121,36 +118,21 @@ function areaList(areas) {
 
 function areasBlock(areas, options) {
   if (areas.length > MAX_CARDS && !options?.onPick) return areaList(areas);
-  return h("div", { class: "cards" }, areas.map((area) => areaCard(area, options)));
+  return h("div", { class: "cards" }, areas.map((area, index) => areaCard(area, options, index)));
 }
 
-function sourceSummary(areas) {
-  const counts = {};
-  for (const area of areas) {
-    const key = subtypeLabel(area) || SOURCE_LABELS[area.source];
-    counts[key] = (counts[key] || 0) + 1;
-  }
-  return h(
-    "div",
-    { class: "meta" },
-    Object.entries(counts).map(([label, count]) => chip(null, `${count} × ${label}`))
-  );
+// A click posts the option the chat offered for the area, as the GNW app
+// does, else a message that names the area and its id.
+function picker(options) {
+  return (area, index) =>
+    Bridge.sendMessage(options?.[index] || `Use ${area.name} (${area.aoi_id}).`);
 }
 
-function pickArea(area) {
-  return Bridge.sendMessage(`Use ${area.name} (${area.aoi_id}).`);
-}
-
-function placesOf(args) {
-  return (args.places || []).map((place) => place.place).filter(Boolean);
-}
-
-function renderResolve(data, args, result) {
-  const places = placesOf(args).join("; ");
+function render(data, args, result) {
   if (data.candidates?.length) {
     return panel({
       iconName: "question",
-      title: `Which ${places || "place"} do you mean?`,
+      title: "Which place do you mean?",
       count: `${data.candidates.length} matches`,
       children: [
         h(
@@ -158,62 +140,27 @@ function renderResolve(data, args, result) {
           { class: "muted" },
           "The name matches places in more than one country. Pick one to tell the chat."
         ),
-        areasBlock(data.candidates, { onPick: pickArea }),
+        areasBlock(data.candidates, { onPick: picker(data.options) }),
       ],
     });
   }
   if (!data.areas?.length) {
     return panel({
       iconName: "magnifier",
-      title: places ? `No areas selected for ${places}` : "No areas selected",
+      title: "No areas selected",
       children: note("info", resultText(result) || "No area was selected."),
     });
   }
-  // The geocoder's notes: places it could not match, and the closest
-  // stored names for them.
-  const notes = data.notes;
   return panel({
     iconName: "polygon",
     title: data.selection_name,
     count: data.areas.length === 1 ? "1 area" : `${data.areas.length} areas`,
-    children: [
-      args.subregion && data.areas.length > 1 && sourceSummary(data.areas),
-      areasBlock(data.areas),
-      notes && note("warning", notes),
-    ],
-  });
-}
-
-function renderSearch(data, args) {
-  const areas = data.areas || [];
-  const title = args.name ? `Areas matching “${args.name}”` : "Matching areas";
-  if (!areas.length) {
-    return panel({
-      iconName: "magnifier",
-      title,
-      children: note("info", "No area matches. Try a broader name (the country or region) or another spelling."),
-    });
-  }
-  return panel({
-    iconName: "magnifier",
-    title,
-    count: `${areas.length} best first`,
-    children: [
-      h("div", { class: "muted" }, "Pick an area to tell the chat which one to use."),
-      areasBlock(areas, { onPick: pickArea }),
-    ],
+    children: areasBlock(data.areas),
   });
 }
 
 mountView({
   pending: (args) =>
-    loading(
-      args.question
-        ? `Finding the areas of “${args.question}”…`
-        : `Finding ${placesOf(args).join("; ") || "areas"}…`
-    ),
-  render: (data, args, result) =>
-    "selection_name" in data
-      ? renderResolve(data, args, result)
-      : renderSearch(data, args),
+    loading(args.question ? `Finding the areas of “${args.question}”…` : "Finding the areas…"),
+  render,
 });

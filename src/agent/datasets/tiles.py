@@ -1,13 +1,10 @@
 """Map tile layers for a dataset over a date range."""
 
 from datetime import datetime
-from types import SimpleNamespace
 from typing import Optional
 
-import pandas as pd
 from pydantic import BaseModel
 
-from src.agent.datasets.config import DATASETS
 from src.agent.datasets.handlers.analytics_handler import (
     DEFAULT_CANOPY_COVER,
     FOREST_CARBON_FLUX_ID,
@@ -141,34 +138,6 @@ def get_tile_services_for_dataset(
     layers = get_dataset_layers(selected_row, tile_url)
 
     return tile_url, context_layers, layers
-
-
-def with_date_range(dataset: dict, start_date: str, end_date: str) -> dict:
-    """The dataset with its dates and map tiles moved to another range."""
-    selection = SimpleNamespace(
-        dataset_id=dataset["dataset_id"],
-        context_layer=dataset.get("context_layer"),
-        parameters=[
-            SimpleNamespace(**param)
-            for param in dataset.get("parameters") or []
-        ],
-    )
-    record = pd.Series(
-        next(
-            ds for ds in DATASETS if ds["dataset_id"] == dataset["dataset_id"]
-        )
-    )
-    tile_url, context_layers, layers = get_tile_services_for_dataset(
-        selection, record, start_date, end_date
-    )
-    return {
-        **dataset,
-        "start_date": start_date,
-        "end_date": end_date,
-        "tile_url": tile_url,
-        "layers": [layer.model_dump() for layer in layers],
-        "context_layers": [layer.model_dump() for layer in context_layers],
-    }
 
 
 def to_dataset_layers(raw_layers: list[dict]) -> list[DatasetLayer]:

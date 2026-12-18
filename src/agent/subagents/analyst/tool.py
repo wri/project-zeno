@@ -1,7 +1,7 @@
 import asyncio
 import re
 from base64 import b64encode
-from typing import Annotated, Dict, List, Literal, Optional
+from typing import Annotated, Dict, List, Literal, Optional, Union
 
 import pandas as pd
 import structlog
@@ -11,7 +11,7 @@ from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
 from langgraph.types import Command
 
-from src.agent.datasets.config import DATASETS
+from src.agent.datasets.config import DATASETS, catalog_entry
 from src.agent.datasets.curated_only import (
     CURATED_ONLY_TOOL_INSTRUCTION,
     is_curated_only,
@@ -941,33 +941,38 @@ def catalog_dataset(statistics: list[dict]) -> dict:
     if not statistics:
         return {}
     latest = statistics[-1]
-    entry = next(
-        (d for d in DATASETS if d["dataset_id"] == latest.get("dataset_id")),
-        None,
-    )
+    entry = catalog_entry(latest.get("dataset_id"))
     if entry is None:
         return {}
     return {**entry, "context_layer": latest.get("context_layer")}
 
 
-async def generate(
-    *,
-    query: str,
-    statistics_ids: list[str],
-    chart: Optional[ChartRoute] = "standard",
-    language: str = DEFAULT_LANGUAGE,
-    tool_call_id: Optional[str] = None,
-) -> Command:
-    """Analyse the stored pulls ``statistics_ids``. Reads no agent state.
-
-    The agent tool and the MCP server both call it."""
+async def load_pulls(
+    statistics_ids: list[str], tool_call_id: Optional[str]
+) -> Union[list[dict], Command]:
+    """The stored pulls ``statistics_ids`` of the current user, or an error
+    command that names the unknown ids."""
     try:
-        statistics = await load_statistics(statistics_ids, current_user_id())
+        return await load_statistics(statistics_ids, current_user_id())
     except StatisticsNotFound as e:
         return _error_command(
             f"{e}. Use the statistics_id that pull_data returned.",
             tool_call_id,
         )
+
+
+async def generate(
+    *,
+    query: str,
+    statistics: list[dict],
+    chart: Optional[ChartRoute] = "standard",
+    language: str = DEFAULT_LANGUAGE,
+    tool_call_id: Optional[str] = None,
+) -> Command:
+    """Analyse the pulls ``statistics`` (from ``load_pulls``). Reads no
+    agent state.
+
+    The agent tool and the MCP server both call it."""
     return await Analyst().analyze(
         query,
         statistics=statistics,
@@ -1011,9 +1016,12 @@ async def generate_insights(
                 "No statistics available yet. Please pull data first.",
                 tool_call_id,
             )
+    statistics = await load_pulls(statistics_ids, tool_call_id)
+    if isinstance(statistics, Command):
+        return statistics
     return await generate(
         query=query,
-        statistics_ids=statistics_ids,
+        statistics=statistics,
         chart=chart,
         language=language,
         tool_call_id=tool_call_id,

@@ -118,3 +118,39 @@ def test_the_tool_definitions_come_from_the_server_in_process():
     tools = asyncio.run(chain_mcp.chain_tools())
     assert {t.name for t in tools} == chain_mcp.CHAIN_TOOLS
     assert all(t.response_format == "content_and_artifact" for t in tools)
+
+
+async def test_without_a_bearer_token_the_agent_keeps_the_local_tools():
+    """The CLI and the agent tests have no user token for the server."""
+    set_current_bearer(None)
+    local = [object(), object()]
+    assert await chain_mcp.with_chain_tools(local) == local  # type: ignore[arg-type]
+
+
+async def test_the_agent_calls_the_mounted_app_in_process():
+    """The in-process call reaches the server with a non-localhost Host
+    header: FastMCP's default DNS rebinding check answered it with a 421,
+    as it would every call behind the API's own host."""
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamablehttp_client
+
+    from src.zeno_mcp.server import mcp_server
+
+    async with mcp_server.session_manager.run():
+        async with streamablehttp_client(
+            chain_mcp.IN_PROCESS_URL,
+            httpx_client_factory=chain_mcp._in_process_client,
+        ) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                result = await session.call_tool(
+                    "pull_data",
+                    {
+                        "query": "q",
+                        "aoi_ids": ["gadm:BRA"],
+                        "dataset_ref": "4",
+                    },
+                )
+    # The server answered: with no token it refuses the call.
+    assert result.isError
+    assert "Bearer" in result.content[0].text

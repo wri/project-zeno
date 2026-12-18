@@ -2,13 +2,20 @@
 
 ``pick_aoi``, ``pick_dataset``, ``pull_data`` and ``generate_insights`` run
 in the MCP server ``src/zeno_mcp``. The agent loads them with
-``langchain-mcp-adapters`` and calls them over HTTP, like any MCP client.
+``langchain-mcp-adapters`` and calls them like any MCP client. The calls go
+to the API's own ``/mcp`` app in process (an ASGI transport): the same HTTP
+requests and headers as an external client, with no network hop. Set
+``ZENO_MCP_URL`` to call a server at that URL instead.
 They write no agent state: each result becomes one ``ToolMessage`` whose
 content is the message for the model and whose artifact is the display
 payload that the frontend shows and that ``display_state`` reads.
 
 The tool definitions come from the server object in this process, so
-building the agent makes no network call. Only the calls go over HTTP.
+building the agent makes no network call.
+
+The server needs the user's bearer token to know the caller. A run without
+one (the CLI, the agent tests) keeps the local tools, which call the same
+tool cores in process and write their display payload to the state.
 
 One interceptor adds to each call what the server cannot know:
 
@@ -21,6 +28,7 @@ One interceptor adds to each call what the server cannot know:
 from contextvars import ContextVar
 from typing import Any, Optional
 
+import httpx
 import structlog
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
@@ -33,6 +41,7 @@ from src.agent.selection_refs import format_aoi_ref
 from src.shared.config import SharedSettings
 from src.shared.logging_config import get_logger
 from src.shared.request_context import current_bearer
+from src.zeno_mcp.results import CHART_ROWS_META
 
 logger = get_logger(__name__)
 
@@ -52,11 +61,39 @@ def set_agent_profile(name: Optional[str]) -> None:
     _agent_profile.set(name)
 
 
-def mcp_url() -> str:
+# The URL of the in-process calls. The ASGI transport ignores the host.
+IN_PROCESS_URL = "http://zeno-mcp/"
+
+
+def _in_process_client(
+    headers: Optional[dict[str, str]] = None,
+    timeout: Optional[httpx.Timeout] = None,
+    auth: Optional[httpx.Auth] = None,
+) -> httpx.AsyncClient:
+    """An HTTP client that sends its requests to the ``/mcp`` app of this
+    process (``McpHttpClientFactory``)."""
+    # Deferred: the server imports the agent's tool cores.
+    from src.zeno_mcp.server import mcp_app
+
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=mcp_app),
+        headers=headers,
+        timeout=timeout or httpx.Timeout(30.0, read=300.0),
+        auth=auth,
+    )
+
+
+def _connection() -> dict[str, Any]:
     if SharedSettings.zeno_mcp_url:
-        return SharedSettings.zeno_mcp_url
-    base = SharedSettings.api_base_url.rstrip("/") or "http://127.0.0.1:8000"
-    return f"{base}/mcp/"
+        return {
+            "transport": "streamable_http",
+            "url": SharedSettings.zeno_mcp_url,
+        }
+    return {
+        "transport": "streamable_http",
+        "url": IN_PROCESS_URL,
+        "httpx_client_factory": _in_process_client,
+    }
 
 
 def _headers(state: dict) -> dict[str, str]:
@@ -116,6 +153,12 @@ def to_tool_message(
     # The MCP Apps view's copy of the result (rows of a pull, catalog text):
     # not for the frontend, and too large for the checkpoint.
     payload.pop("view", None)
+    # The chart rows of a curated-only dataset come in _meta, out of reach
+    # of an external host's model (src/zeno_mcp/results.py). The frontend
+    # draws them.
+    meta = getattr(result, "meta", None) or {}
+    if CHART_ROWS_META in meta:
+        payload["charts_data"] = meta[CHART_ROWS_META]
     is_error = bool(
         getattr(result, "is_error", None) or getattr(result, "isError", None)
     )
@@ -152,12 +195,11 @@ async def chain_tools() -> list[BaseTool]:
         # Deferred: the server imports the agent's tool cores.
         from src.zeno_mcp.server import mcp_server
 
-        connection = {"transport": "streamable_http", "url": mcp_url()}
         _tools = [
             convert_mcp_tool_to_langchain_tool(
                 None,
                 tool,
-                connection=connection,
+                connection=_connection(),  # type: ignore[arg-type]
                 tool_interceptors=[chain_interceptor],
                 server_name=SERVER_NAME,
             )
@@ -168,6 +210,10 @@ async def chain_tools() -> list[BaseTool]:
 
 
 async def with_chain_tools(tools: list[BaseTool]) -> list[BaseTool]:
-    """``tools`` with each chain tool replaced by its MCP tool."""
+    """``tools`` with each chain tool replaced by its MCP tool. Without a
+    bearer token the server cannot know the caller: keep the local tools."""
+    if not current_bearer():
+        logger.info("chain_tools_local", reason="no bearer token")
+        return tools
     remote = {tool.name: tool for tool in await chain_tools()}
     return [remote.get(tool.name, tool) for tool in tools]

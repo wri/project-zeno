@@ -38,8 +38,7 @@ function datasetCard(ds, onOpen) {
       h(
         "span",
         { class: "eyebrow data" },
-        "Data",
-        ds.curated_charts && h("span", { class: "muted" }, " · curated charts")
+        "Data"
       ),
       h("span", { class: "card-title" }, ds.dataset_name),
       h("span", { class: "card-desc wrap" }, cardSummary(ds)),
@@ -121,7 +120,6 @@ function renderDetail(ds) {
     title: ds.dataset_name,
     count: `dataset ${ds.dataset_id}`,
     children: [
-      ds.curated_charts && curatedCaption(),
       h("div", { class: "muted" }, ds.card),
       h(
         "div",
@@ -219,8 +217,14 @@ function renderPicked(data) {
 mountView({
   pending: (args) =>
     loading(args.query ? `Choosing a dataset for “${args.query}”…` : "Choosing a dataset…"),
-  render: (data) =>
-    data.dataset_id !== undefined && data.dataset_id !== null
-      ? renderPicked(data)
-      : renderChoices(data, "Which dataset do you mean?"),
+  render: (data, args, result) => {
+    if (data.dataset_id !== undefined && data.dataset_id !== null) return renderPicked(data);
+    if (data.datasets?.length) return renderChoices(data, "Which dataset do you mean?");
+    // No dataset and nothing to pick from: the tool's text says why.
+    return panel({
+      iconName: "database",
+      title: "No dataset selected",
+      children: note("info", resultText(result) || "No dataset was selected."),
+    });
+  },
 });

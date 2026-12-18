@@ -8,8 +8,9 @@ Not for merge as one change. The "Path to production" section gives the split.
 
 - The four tools of the analysis chain (`pick_aoi`, `pick_dataset`, `pull_data`,
   `generate_insights`) are MCP tools. Any MCP client can call them.
-- The in-app agent calls the same MCP tools over HTTP, as an MCP client. It does
-  not call them as local LangGraph tools.
+- The in-app agent calls the same MCP tools as an MCP client, with the same
+  HTTP requests as an external client. The requests go to the API's own `/mcp`
+  app in the same process, with no network hop.
 - The tools pass the selection to each other as IDs that the model copies. No
   tool reads or writes agent state.
 - The MCP tools can write to the database (statistics, insights). This is not
@@ -101,17 +102,32 @@ The tools return the shape of the view under `structuredContent.view`
 artifact, so the rows of a pull do not go into the checkpoint.
 
 Not ported from #873: the dataset catalog list (no `list_datasets` tool), the
-chart code view (no `get_chart_code` tool), and the Reproduce panel content
-(the pull sends no `pull.py`; the panel stays hidden).
+chart code view (no `get_chart_code` tool), and the Reproduce panel (the pull
+sends no `pull.py`). The scripts and styles of these parts are removed.
+
+A curated-only dataset (`src/agent/datasets/curated_only.py`) sends no rows to
+a host, because no model may read its values:
+
+- The data view and the charts view get `withheld: true` and no rows.
+- The chart rows go in the result's `_meta` (`zeno/charts_data`), not in
+  `structuredContent`. A host does not give `_meta` to its model.
+- The agent's interceptor puts the rows back on the artifact, for the frontend.
 
 ### Agent as an MCP client
 
 - `src/agent/tools/chain_mcp.py`. `langchain-mcp-adapters` makes the four
   LangChain tools from the tool definitions of the server object in the same
-  process. So building the agent makes no network call. Only the tool calls go
-  over HTTP, to `ZENO_MCP_URL` (default: `API_BASE_URL/mcp/`).
+  process. So building the agent makes no network call. The tool calls go to
+  the `/mcp` app of the same process through an ASGI transport
+  (`httpx.ASGITransport`). Set `ZENO_MCP_URL` to call a server at that URL.
 - `fetch_zeno` replaces the four local tools by name. The tool specs stay, for
   the prompt fragments.
+- A run without a bearer token (the CLI, the agent tests) keeps the four local
+  tools. They call the same tool cores in the same process and write the
+  display payload to the state.
+- The server turns off the DNS rebinding check of FastMCP. That check accepts
+  only a localhost `Host` header, so it refused every call behind the API's
+  own host with a 421. The server checks the bearer token of each call.
 - One interceptor adds what the server cannot know:
   - the headers above. The bearer token comes from a new context variable that
     the API auth sets (`set_current_bearer`). The token is never logged.
@@ -190,13 +206,13 @@ The session block shows the current `aoi_ids` (at most 100), the
 | Gap | Effect | Next step |
 |---|---|---|
 | Progress events | The tools run in another request, so `emit_progress` does not get to the chat stream. The frontend shows the tool call, then the result. | MCP progress notifications, or accept it. |
-| The local versions of the four tools are still in the code. | Dead code in the agent path. Tests still use them. | Remove them after the MCP path is live. |
+| The local versions of the four tools are still in the code. | The CLI and the agent tests use them, because they have no bearer token. | Give the CLI a machine key, then remove them. |
 | The MCP tools reuse `Geocoder` and `DatasetSelector`, which return a `Command`. `command_result` converts it. | Works, but the cores still know about LangGraph. | Make the cores return plain results. |
 | The frontend does not draw the AOIs of a pull. | After a pull with IDs from an earlier turn, the map shows the older selection. | Draw `aoi_selection` in the `pullData` handler. |
 | The other tools still write state. | Two ways to get the display values. | Move them to artifacts one at a time. Stop the state writes after the frontend is live. |
 | `mcp` is pinned below 2. | `langchain-mcp-adapters` 0.3 imports `mcp.server.fastmcp`, which 2.x removed. | Upgrade both when the adapters support MCP 2. |
 | Large subregion selections | Hundreds of `aoi_ids` in the tool calls. Token cost not measured. | Measure with the largest selection that `check_aoi_selection` permits. Use a stored AOI-set ID for that case only if necessary. |
-| Each agent tool call is an HTTP call to the same API. | One more request and one more auth check per call. A machine key costs about 250 ms of bcrypt. RW tokens are cached. | Measure the latency in GOLD. |
+| Each agent tool call is one more request to the `/mcp` app, in the same process. | One more auth check per call. A machine key costs about 250 ms of bcrypt. RW tokens are cached. | Measure the latency in GOLD. |
 
 ## Path to production
 
@@ -210,8 +226,8 @@ Each step is one PR that leaves `main` working.
 3. `display_state`, with all readers moved to it, and the UI selection on the
    human message. No behavior change while the tools still write state.
 4. MCP server and the agent as an MCP client. The four tools stop writing state.
-5. Remove the local tool versions and the state-key fallbacks after old threads
-   are no longer a concern.
+5. Remove the local tool versions after the CLI has a token, and the state-key
+   fallbacks after old threads are no longer a concern.
 
 A frontend without step 2 reads only the state keys. So do not deploy step 4
 before the step 2 frontend is live.
@@ -223,7 +239,7 @@ before the step 2 frontend is live.
 | The model copies an ID incorrectly or makes one up. | Resolution fails with a message that names the bad ID. Measure the rate in GOLD. |
 | A follow-up ("same for Peru") needs an old `dataset_ref` with new `aoi_ids`. | The session block shows both. Add GOLD cases. |
 | The display payload goes to the model. | Each tool builds its `CallToolResult`. A unit test checks that `content` has no payload. |
-| The bearer token is forwarded to the MCP endpoint. | The call goes to the same API (`ZENO_MCP_URL`). Do not set it to another host. The token is never logged. |
+| The bearer token is forwarded to the MCP endpoint. | By default the call stays in the process. If you set `ZENO_MCP_URL`, set it only to this API. The token is never logged. |
 | An MCP client without `X-Zeno-Profile` | The server uses the default profile. |
 | Pulls stored before the migration have no `aoi_id_to_name`. | `load_statistics` falls back to the AOI names in the row. |
 
