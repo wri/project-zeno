@@ -80,11 +80,11 @@
       "context_layer_descriptions": 1565,
       "function_usage_notes": 42,
       "presentation_instructions": 2827,
-      "prompt_instructions": 1425,
-      "selection_hints": 770
+      "prompt_instructions": 1470,
+      "selection_hints": 774
     },
     "Tree cover loss by dominant driver": {
-      "cautions": 1516,
+      "cautions": 1322,
       "code_instructions": 1319,
       "function_usage_notes": 42,
       "presentation_instructions": 273,
@@ -199,7 +199,7 @@
       "tools_total": 15241
     },
     "monitoring": {
-      "system_prompt": 13653,
+      "system_prompt": 14073,
       "tools": {
         "add_dashboard_section": 864,
         "add_map_widget": 771,

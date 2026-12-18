@@ -52,6 +52,7 @@ from src.api.schemas import (
     DashboardSectionCreateRequest,
     DashboardSectionResponse,
     DashboardSectionUpdateRequest,
+    DashboardSubscriptionEligibility,
     DashboardUpdateRequest,
     DashboardWidgetCreateRequest,
     DashboardWidgetResponse,
@@ -78,7 +79,11 @@ from src.api.services.dashboard_alerts import (
     InvalidPeriodError,
 )
 from src.api.services.dashboard_aoi import dashboard_aoi
-from src.api.services.subscription import Dataset, SubscriptionChannel
+from src.api.services.subscription import (
+    Dataset,
+    SubscriptionChannel,
+    eligible_datasets,
+)
 from src.shared.database import get_session_from_pool_dependency
 from src.shared.logging_config import get_logger
 from src.shared.tile_urls import absolutize_widget_config
@@ -129,6 +134,7 @@ def _row_to_response(
     """
     insights_by_id = insights_by_id or {}
     inputs_by_id = inputs_by_id or {}
+    eligible = eligible_datasets(row)
     return DashboardResponse(
         id=row.id,
         user_id=row.user_id,
@@ -136,6 +142,10 @@ def _row_to_response(
         description=row.description,
         is_public=row.is_public,
         eligible_for_subscription=row.eligible_for_subscription,
+        eligibility=DashboardSubscriptionEligibility(
+            integrated_alerts=Dataset.INTEGRATED_ALERTS in eligible,
+            viirs=Dataset.VIIRS in eligible,
+        ),
         created_at=row.created_at,
         updated_at=row.updated_at,
         aois=[

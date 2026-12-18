@@ -1,6 +1,7 @@
 """Dashboard subscriptions stored in Postgres. Each row is one channel a
 dashboard is subscribed to for one dataset."""
 
+from collections.abc import Iterable
 from uuid import UUID
 
 from sqlalchemy import delete, select
@@ -21,6 +22,7 @@ from src.api.services.subscription import (
     SubscriptionChannelRepository,
     SubscriptionRepository,
     SubscriptionTarget,
+    eligible_datasets,
 )
 from src.shared.database import get_session_from_pool
 
@@ -103,7 +105,7 @@ class PostgresSubscriptionRepository(
 
     async def remove_channel_for_user(
         self, user_id: str, channel: SubscriptionChannel
-    ) -> list[UUID]:
+    ) -> dict[Dataset, list[UUID]]:
         async with get_session_from_pool() as session:
             result = await session.execute(
                 delete(SubscriptionOrm)
@@ -111,11 +113,16 @@ class PostgresSubscriptionRepository(
                     SubscriptionOrm.user_id == user_id,
                     SubscriptionOrm.channel == channel,
                 )
-                .returning(SubscriptionOrm.dashboard_id)
+                .returning(
+                    SubscriptionOrm.dataset, SubscriptionOrm.dashboard_id
+                )
             )
-            dashboard_ids = list(dict.fromkeys(result.scalars().all()))
+            rows = result.all()
             await session.commit()
-        return dashboard_ids
+        by_dataset: dict[Dataset, list[UUID]] = {}
+        for dataset, dashboard_id in rows:
+            by_dataset.setdefault(dataset, []).append(dashboard_id)
+        return by_dataset
 
     async def find_owned_targets(
         self, user_id: str, dashboard_ids: list[UUID]
@@ -124,6 +131,7 @@ class PostgresSubscriptionRepository(
             select(
                 DashboardOrm.id,
                 DashboardOrm.eligible_for_subscription,
+                DashboardOrm.eligible_for_viirs_subscription,
                 DashboardAoiOrm.id.label("aoi_id"),
             )
             .join(
@@ -144,7 +152,7 @@ class PostgresSubscriptionRepository(
                 dashboard_id=row.id,
                 aoi_id=row.aoi_id,
                 user_id=user_id,
-                eligible_for_subscription=row.eligible_for_subscription,
+                eligible_datasets=eligible_datasets(row),
             )
             for row in rows
         ]
@@ -177,14 +185,15 @@ class PostgresSubscriptionRepository(
 
 
 async def remove_email_subscriptions(
-    session: AsyncSession, dashboard_id: UUID
+    session: AsyncSession, dashboard_id: UUID, datasets: Iterable[Dataset]
 ) -> None:
-    """Unsubscribes a dashboard from email for every dataset, inside the
+    """Unsubscribes a dashboard from email for the given datasets, inside the
     caller's transaction."""
     await session.execute(
         delete(SubscriptionOrm).where(
             SubscriptionOrm.dashboard_id == dashboard_id,
             SubscriptionOrm.channel == SubscriptionChannel.EMAIL,
+            SubscriptionOrm.dataset.in_(list(datasets)),
         )
     )
 
