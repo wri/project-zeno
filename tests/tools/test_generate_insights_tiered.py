@@ -488,6 +488,49 @@ async def test_prepare_dataframes_fetches_id_backed_stats(monkeypatch):
     fetch_data.assert_awaited_once_with("http://example.com/statistics/stat-1")
 
 
+def _patch_insight_pipeline(
+    monkeypatch,
+    execution_result,
+    primary_insight: str,
+    follow_up_suggestions: list[str],
+    captured_prompt: dict[str, str] | None = None,
+) -> None:
+    """Replace the code executor and the insight text generator with fakes."""
+
+    class FakeExecutor:
+        def build_file_references(self, dataframes):
+            return "input_file_0.csv"
+
+        async def execute(self, analysis_prompt, dataframes):
+            if captured_prompt is not None:
+                captured_prompt["value"] = analysis_prompt
+            return execution_result
+
+    monkeypatch.setattr(
+        generate_insights_module, "make_code_executor", FakeExecutor
+    )
+
+    async def fake_generate(
+        self,
+        charts,
+        dataset,
+        query="",
+        executor_context=None,
+        language="en",
+        config=None,
+    ):
+        return SimpleNamespace(
+            primary_insight=primary_insight,
+            follow_up_suggestions=follow_up_suggestions,
+        )
+
+    monkeypatch.setattr(
+        generate_insights_module.InsightTextGenerator,
+        "generate",
+        fake_generate,
+    )
+
+
 async def test_generate_insights_persists_statistics_provenance(monkeypatch):
     _insight = MultiChartInsight(
         charts=[
@@ -515,36 +558,11 @@ async def test_generate_insights_persists_statistics_provenance(monkeypatch):
             ),
         ]
 
-    class FakeExecutor:
-        def build_file_references(self, dataframes):
-            return "input_file_0.csv"
-
-        async def execute(self, analysis_prompt, dataframes):
-            return FakeExecutionResult()
-
-    monkeypatch.setattr(
-        generate_insights_module, "make_code_executor", FakeExecutor
-    )
-
-    class _Text:
-        primary_insight = "Brazil has one unit."
-        follow_up_suggestions = ["Compare another area."]
-
-    async def fake_generate(
-        self,
-        charts,
-        dataset,
-        query="",
-        executor_context=None,
-        language="en",
-        config=None,
-    ):
-        return _Text()
-
-    monkeypatch.setattr(
-        generate_insights_module.InsightTextGenerator,
-        "generate",
-        fake_generate,
+    _patch_insight_pipeline(
+        monkeypatch,
+        FakeExecutionResult(),
+        primary_insight="Brazil has one unit.",
+        follow_up_suggestions=["Compare another area."],
     )
 
     await invoke_generate_insights(
@@ -604,37 +622,12 @@ async def test_generate_insights_threads_dataset_id_and_resolves_colors(
             )
         ]
 
-    class FakeExecutor:
-        def build_file_references(self, dataframes):
-            return "input_file_0.csv"
-
-        async def execute(self, analysis_prompt, dataframes):
-            captured_prompt["value"] = analysis_prompt
-            return FakeExecutionResult()
-
-    monkeypatch.setattr(
-        generate_insights_module, "make_code_executor", FakeExecutor
-    )
-
-    class _Text:
-        primary_insight = "Tree cover and cropland make up most of the area."
-        follow_up_suggestions = ["Compare by year."]
-
-    async def fake_generate(
-        self,
-        charts,
-        dataset,
-        query="",
-        executor_context=None,
-        language="en",
-        config=None,
-    ):
-        return _Text()
-
-    monkeypatch.setattr(
-        generate_insights_module.InsightTextGenerator,
-        "generate",
-        fake_generate,
+    _patch_insight_pipeline(
+        monkeypatch,
+        FakeExecutionResult(),
+        primary_insight="Tree cover and cropland make up most of the area.",
+        follow_up_suggestions=["Compare by year."],
+        captured_prompt=captured_prompt,
     )
 
     update = await invoke_generate_insights(
