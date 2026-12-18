@@ -143,8 +143,10 @@ def apply_selector(selector: Selector, result: dict[str, list[Any]]) -> float:
     rows = _rows(columns)
 
     if selector.filter_column is not None:
+        # A comma-separated value matches any of its parts.
         wanted = selector.filter_value
-        rows = [row for row in rows if str(row.get(selector.filter_column)) == wanted]
+        accepted = {part.strip() for part in str(wanted).split(",")}
+        rows = [row for row in rows if str(row.get(selector.filter_column)) in accepted]
         if not rows:
             raise SelectorError(
                 f"no rows where {selector.filter_column}={wanted!r}; "

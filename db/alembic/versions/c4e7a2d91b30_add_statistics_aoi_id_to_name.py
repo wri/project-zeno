@@ -1,7 +1,7 @@
 """add statistics.aoi_id_to_name
 
 Revision ID: c4e7a2d91b30
-Revises: 5b7e1c3a9d42
+Revises: c4d8e1a7b305
 Create Date: 2026-12-10 12:00:00.000000
 
 ``statistics.aoi_id_to_name`` maps each ``aoi_id`` value of the analytics
@@ -19,7 +19,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = "c4e7a2d91b30"
-down_revision: Union[str, None] = "5b7e1c3a9d42"
+down_revision: Union[str, None] = "c4d8e1a7b305"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

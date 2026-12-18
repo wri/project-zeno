@@ -83,6 +83,7 @@ def _dashboard_row(aois=None, widgets=None, sections=None, **overrides):
         description=None,
         is_public=False,
         eligible_for_subscription=False,
+        eligible_for_viirs_subscription=False,
         created_at=NOW,
         updated_at=NOW,
         aois=aois or [],

@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 2
 requires-python = "==3.12.8"
 
 [[package]]
@@ -2856,10 +2856,12 @@ dependencies = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pypgstac" },
+    { name = "pyproj" },
     { name = "requests" },
     { name = "rio-stac" },
     { name = "s3fs" },
     { name = "setuptools" },
+    { name = "shapely" },
     { name = "simsimd" },
     { name = "sqlalchemy" },
     { name = "structlog" },
@@ -2912,14 +2914,14 @@ requires-dist = [
     { name = "langchain-community", specifier = "==0.4.1" },
     { name = "langchain-core", specifier = "==1.2.22" },
     { name = "langchain-google-genai", specifier = "==4.2.1" },
-    { name = "langchain-mcp-adapters", specifier = ">=0.3,<0.4" },
+    { name = "langchain-mcp-adapters", specifier = "==0.3.0" },
     { name = "langchain-openai", specifier = "==1.1.12" },
     { name = "langfuse", specifier = "==3.10.1" },
     { name = "langgraph", specifier = "==1.1.3" },
     { name = "langgraph-checkpoint-postgres", specifier = "==3.0.5" },
     { name = "langgraph-prebuilt", specifier = "==1.0.8" },
     { name = "langid", specifier = "==1.1.6" },
-    { name = "mcp", specifier = ">=1.20,<2" },
+    { name = "mcp", specifier = "==1.30.0" },
     { name = "model2vec", specifier = ">=0.8.2" },
     { name = "pandas", specifier = "==2.2.3" },
     { name = "psycopg", specifier = "==3.3.6" },
@@ -2928,10 +2930,12 @@ requires-dist = [
     { name = "pydantic", specifier = "==2.14.0" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
     { name = "pypgstac", specifier = "==0.9.7" },
+    { name = "pyproj", specifier = "==3.7.2" },
     { name = "requests", specifier = "==2.34.2" },
     { name = "rio-stac", specifier = "==0.12.0" },
     { name = "s3fs", specifier = "==2026.9.0" },
     { name = "setuptools", specifier = "==83.0.0" },
+    { name = "shapely", specifier = ">=2.1" },
     { name = "simsimd", specifier = "==6.5.0" },
     { name = "sqlalchemy", specifier = "==2.0.54" },
     { name = "structlog", specifier = "==25.4.0" },

@@ -12,7 +12,7 @@ context_layers:
   start_date: '2000-01-01'
 - value: natural_forest
   description: Tree cover loss within natural forests from the SBTN Natural Lands Map (2020 baseline). "Natural forest" resembles what would be present without major human impact, including regenerated and secondary natural forest; it is broader than primary or intact forest and excludes plantations. Use this layer when the user asks about natural forest, or for supply chain, EUDR, deforestation-free or no-conversion compliance questions; it takes precedence over primary_forest in those cases. Only covers loss from 2021 onward. Tree cover loss filtered by natural forest defaults to a >= 10% canopy cover threshold; only set a canopy_cover parameter if the user explicitly asks for a different threshold. GHG emissions are only available at a canopy cover threshold of 30% or greater.
-  tile_url: '/raster/collections/natural-lands-v-1-1/tiles/WebMercatorQuad/{z}/{x}/{y}.png?colormap={"2": [36, 110, 36, 255], "5": [36, 110, 36, 255], "8": [36, 110, 36, 255], "9": [36, 110, 36, 255]}&assets=asset&expression=asset*(asset<12)*(asset>1)&asset_as_band=True'
+  tile_url: 'https://tiles.globalforestwatch.org/cog/basic/tiles/WebMercatorQuad/{z}/{x}/{y}@1x.png?url=s3://lcl-cogs/natural-lands/natural-lands-map-v1-1.tif&colormap=%7B%222%22%3A+%5B36%2C+110%2C+36%2C+255%5D%2C+%225%22%3A+%5B36%2C+110%2C+36%2C+255%5D%2C+%228%22%3A+%5B36%2C+110%2C+36%2C+255%5D%2C+%229%22%3A+%5B36%2C+110%2C+36%2C+255%5D%7D&expression=b1%2A%28b1%3C12%29%2A%28b1%3E1%29'
   start_date: '2021-01-01'
 parameters:
 - name: canopy_cover
@@ -44,8 +44,8 @@ prompt_instructions: 'Reports gross annual loss of tree cover ≥ 5 m height (20
   cumulative loss with stacked-area charts; plot area_ha and drop zeros. When reporting tree cover loss, always include the
   GHG emissions associated with that loss, in MgCO2e (tonnes of CO2 equivalent), except with natural_forest below a 30% canopy
   cover threshold (including the 10% default), where emissions are not available. If users ask for intra-year or seasonal tree
-  cover loss OR emissions, refuse and remind that the data is annual only. The 2011-2025 data was produced using an updated
-  methodology so comparisons between, and trends across the periods 2001-2010 and 2011-2025 should be performed with caution.
+  cover loss OR emissions, refuse and remind that the data is annual only. The 2013-2025 data was produced using an updated
+  methodology that has undergone a series of improvements, so comparisons between, and trends across the periods 2001-2012 and 2013-2025 should be performed with caution.
   If no primary, intact or natural forest context layer is applied, DO NOT use the term "deforestation"; use "tree cover
   loss" instead since "tree cover" includes plantations as well as natural forest, meaning loss is not automatically
   deforestation. The product measures canopy loss only; it doesn''t
@@ -59,7 +59,7 @@ selection_hints: 'Best dataset for annual tree cover loss questions (2001-2025) 
   height including plantations unless primary, intact or natural forest is applied as a context layer. Annual resolution only; cannot answer intra-year or seasonal
   questions. For driver attribution (WHY loss happened), use "Tree cover loss by dominant driver" instead. For net change,
   loss and gain datasets use different methodologies and cannot be combined. Includes GHG emissions (MgCO2e) associated with
-  loss; for carbon emissions/removals questions on a GADM admin area (2016+), prefer Land GHG Monitoring System (LGMS), and keep Tree Cover Loss for tree-cover-loss area. Methodology changed between 2010 and 2011; cross-period trend comparisons need caution.
+  loss; for carbon emissions/removals questions on a GADM admin area (2016+), prefer Land GHG Monitoring System (LGMS), and keep Tree Cover Loss for tree-cover-loss area. Methodology has changed between 2012 and 2013; cross-period trend comparisons need caution.
 
   '
 code_instructions: 'CHART TYPES: - Yearly loss → bar chart (x=year, y=area_ha) - Cumulative loss → stacked-area chart - Emissions
@@ -69,7 +69,7 @@ code_instructions: 'CHART TYPES: - Yearly loss → bar chart (x=year, y=area_ha)
   or intact_forest variable is active, filter accordingly DO/DON''T: - If none of primary_forest, intact_forest or natural_forest is active,
   DO NOT use the term "deforestation"; use "tree cover loss" - If user asks for intra-year or seasonal breakdown, REFUSE
   — data is annual only - If user asks for net gain/loss,
-  REFUSE — methodologies differ between loss and gain datasets - Warn about 2001-2010 vs 2011-2025 methodology difference
+  REFUSE — methodologies differ between loss and gain datasets - Warn about 2001-2012 vs 2013-2025 methodology difference
   when showing trends across both periods CHART TITLES when intact_forest is active: the metric is tree cover loss occurring
   INSIDE intact forest landscapes, a different measurement from the reduction of intact forest extent. Never title a chart in
   a way that reads as intact forest being lost — not "Intact Forest Loss", not "Intact Forests Loss", and not as a qualifier
@@ -91,7 +91,7 @@ presentation_instructions: 'When the user''s question says "deforestation", or a
   onward; if the threshold is below 30%, explicitly state that GHG emissions are not available because the carbon model
   requires a canopy cover threshold of 30% or greater, and that the user can request a 30% or higher threshold to get them. Say "natural forest loss"
   or "tree cover loss in natural forests". If showing emissions, clarify units are MgCO2e (tonnes of CO2 equivalent). If trend spans 2001-2025, note the
-  methodology change after 2010. If the primary_forest context layer is applied, prefer the concise "primary forest loss" over "primary
+  methodology change after 2012. If the primary_forest context layer is applied, prefer the concise "primary forest loss" over "primary
   forest tree cover loss". If the intact_forest context layer is applied, do NOT use "intact forest loss" or any wording that
   reads as intact forest being lost: this dataset measures tree cover loss occurring *inside* intact forest landscapes, which
   is a different quantity from the reduction in IFL extent that the IFL dataset itself publishes. Say "tree cover loss in
@@ -132,7 +132,7 @@ methodology: 'This data set, a collaboration between the Global Land Analysis & 
   This data set has been updated five times since its creation, and now includes loss up to 2025 (Version 1.13). The analysis
   method has been modified in numerous ways, including new data for the target year, re-processed data for previous years
   (2011 and 2012 for the Version 1.1 update, 2012 and 2013 for the Version 1.2 update, and 2014 for the Version 1.3 update),
-  and improved modelling and calibration. These modifications improve change detection for 2011-2025, including better detection
+  and improved modelling and calibration. These modifications improve change detection for 2013-2025, including better detection
   of boreal loss due to fire, smallholder rotation agriculture in tropical forests, selective losing, and short cycle plantations.
   Since the entire historical timeseries was not reprocessed with the updated methodology, time-series assessments should
   be performed with caution. Read more about the Version 1.13 update here: https://storage.googleapis.com/earthenginepartners-hansen/GFC-2025-v1.13/download.html
@@ -157,8 +157,8 @@ cautions: 'In this data set, "tree cover" is defined as all vegetation greater t
   tree cover loss, and current (post-2000) tree cover cannot be determined by subtracting figures for annual tree cover loss
   from year 2000 tree cover.
 
-  The 2011-2025 data was produced using an updated methodology: https://storage.googleapis.com/earthenginepartners-hansen/GFC-2025-v1.13/download.html.
-  Comparisons between the original 2001-2010 data and the 2011-2025
+  The 2013-2025 data was produced using an updated methodology: https://storage.googleapis.com/earthenginepartners-hansen/GFC-2025-v1.13/download.html.
+  Comparisons between the original 2001-2012 data and the 2013-2025
   update should be performed with caution.
 
   In the original publication, the authors evaluated the overall prevalence of false positives (commission errors) in this

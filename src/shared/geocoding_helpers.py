@@ -156,13 +156,15 @@ WORLD_BBOX = [-180.0, -90.0, 180.0, 90.0]
 assert set(HIERARCHY_SCORES) == set(SUBREGION_TO_SUBTYPE_MAPPING.values())
 
 
-async def fetch_aoi_bbox(source: str, src_id: str) -> list[float]:
-    """Return the bbox of one AOI, found by ``(source, src_id)``.
+async def fetch_aoi_bbox_or_none(
+    source: str, src_id: str
+) -> Optional[list[float]]:
+    """Return the bbox of one AOI, found by ``(source, src_id)``, or None.
 
     The bbox is computed at build time, so this function reads it and does
-    not derive it. It returns the world bbox if the AOI or its bbox is
-    missing, and it logs that result. The map then shows the whole world, and
-    the user sees no sign of the cause.
+    not derive it. It returns None if the AOI or its bbox is missing, and it
+    logs that result. Use it when the world bbox would be a wrong value, for
+    example to measure the area that imagery covers.
     """
     if source not in VALID_AOI_SOURCES:
         # This function does not accept the source aliases that `search_aois`
@@ -189,12 +191,21 @@ async def fetch_aoi_bbox(source: str, src_id: str) -> list[float]:
         reason = "null_bbox" if row else "no_row"
 
     logger.warning(
-        "AOI bbox lookup fell back to the world bbox.",
+        "AOI bbox lookup found no bbox.",
         source=source,
         src_id=src_id,
         reason=reason,
     )
-    return WORLD_BBOX
+    return None
+
+
+async def fetch_aoi_bbox(source: str, src_id: str) -> list[float]:
+    """Return the bbox of one AOI, or the world bbox if it is missing.
+
+    The map then shows the whole world, and the user sees no sign of the
+    cause. ``fetch_aoi_bbox_or_none`` logs the cause.
+    """
+    return await fetch_aoi_bbox_or_none(source, src_id) or WORLD_BBOX
 
 
 async def fetch_aoi_names(

@@ -43,9 +43,14 @@ logger = get_logger(__name__)
 # Do not name a tool parameter `args`: pydantic's validate_arguments reserves
 # it for *args, so LangChain renames it `v__args` and types it as an array
 # without `items`, which Gemini rejects.
+# Fires is shown only behind the frontend viirs flag until the fire alerts
+# data is out; offered here, chat would skip the flag.
+AGENT_TEMPLATES = tuple(
+    t for t in TEMPLATES if t.name != "fires-nrt-monitoring"
+)
 # The model sees the valid names in the tool schema. Built from the
 # registry at import time, which mypy cannot check.
-TemplateName = Literal[tuple(template.name for template in TEMPLATES)]  # type: ignore[valid-type]
+TemplateName = Literal[tuple(template.name for template in AGENT_TEMPLATES)]  # type: ignore[valid-type]
 
 
 @tool("add_template_section")
@@ -72,7 +77,7 @@ async def add_template_section(
     if spec is None:
         return error_command(
             f"Unknown template '{template}'. Use one of: "
-            + ", ".join(t.name for t in TEMPLATES)
+            + ", ".join(t.name for t in AGENT_TEMPLATES)
             + ".",
             tool_call_id,
         )
@@ -170,7 +175,7 @@ def _args_text(template: AnalysisTemplate) -> str:
 def _template_lines() -> str:
     return "\n".join(
         f"  - '{t.name}': {t.purpose} Args: {_args_text(t)}."
-        for t in TEMPLATES
+        for t in AGENT_TEMPLATES
     )
 
 
