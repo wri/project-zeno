@@ -1,11 +1,11 @@
 {
   "datasets": {
     "Deforestation (sLUC) Emission Factors by Agricultural Crop": {
-      "cautions": 982,
+      "cautions": 748,
       "code_instructions": 820,
       "function_usage_notes": 458,
-      "presentation_instructions": 406,
-      "prompt_instructions": 1913,
+      "presentation_instructions": 443,
+      "prompt_instructions": 1945,
       "selection_hints": 422
     },
     "Forest greenhouse gas net flux": {
