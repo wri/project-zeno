@@ -28,6 +28,10 @@ env:
   TF_INPUT: "0"
   ENVIRONMENT: staging
   TF_VARS: -var-file=vars/staging.tfvars -var=image_tag=${{ inputs.commit_sha }}
+  # The load balancer only accepts staging traffic from the VPC's NAT gateway,
+  # so check through the EKS ingress, which routes this header to ECS.
+  PROXY_URL: https://api.staging.globalnaturewatch.org
+  PROXY_HEADER: "X-Backend: ecs"
 
 jobs:
   deploy:
@@ -39,6 +43,18 @@ jobs:
       run:
         working-directory: ./terraform/environment
     steps:
+      # The SHA ends up in shell commands and Terraform arguments, so accept
+      # nothing but a full commit hash.
+      - name: Validate the commit SHA
+        working-directory: ${{ github.workspace }}
+        env:
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          if ! [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "commit_sha must be a full 40-character lowercase commit hash"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -118,7 +134,14 @@ jobs:
           result=$(aws ecs describe-tasks --cluster "$cluster" --tasks "$task" \
             --query "tasks[0].{exit: containers[?name=='$container'] | [0].exitCode, reason: stoppedReason}")
           echo "$result"
-          [ "$(jq -r .exit <<<"$result")" = "0" ] || { echo "Migration task failed (with migrations off, this means the image has migrations the database lacks); logs are in /aws/ecs/horizon-$ENVIRONMENT/jobs"; exit 1; }
+          if [ "$(jq -r .exit <<<"$result")" != "0" ]; then
+            echo "Migration task failed; logs are in /aws/ecs/horizon-$ENVIRONMENT/jobs."
+            echo "With migrations off it only checks that the database and this image are on the same"
+            echo "Alembic heads. 'Database is not on all head revisions' usually means EKS staging has"
+            echo "deployed a newer migration: deploy the commit EKS staging runs (the zeno image tag in"
+            echo "project-zeno-deploy's helm/zeno/values.yaml) rather than migrating the database."
+            exit 1
+          fi
 
       - name: Terraform apply
         if: ${{ !inputs.dry_run }}
@@ -157,9 +180,9 @@ jobs:
         if: ${{ !inputs.dry_run }}
         run: |
           set -euo pipefail
-          url="$(terraform output -raw api_base_url)/openapi.json"
+          url="$PROXY_URL/openapi.json"
           for attempt in $(seq 1 30); do
-            if curl -fsS --max-time 10 -o /dev/null "$url"; then
+            if curl -fsS --max-time 10 -o /dev/null -H "$PROXY_HEADER" "$url"; then
               echo "Healthy after $attempt attempt(s): $url"
               exit 0
             fi
@@ -170,12 +193,15 @@ jobs:
 
       - name: Summary
         if: always()
+        env:
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           {
             echo "## Deploy $ENVIRONMENT"
             echo ""
             echo "| | |"
             echo "|---|---|"
-            echo "| Commit | \`${{ inputs.commit_sha }}\` |"
-            echo "| Dry run | \`${{ inputs.dry_run }}\` |"
+            echo "| Commit | \`$COMMIT_SHA\` |"
+            echo "| Dry run | \`$DRY_RUN\` |"
           } >> "$GITHUB_STEP_SUMMARY"

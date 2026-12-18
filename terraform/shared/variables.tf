@@ -57,13 +57,19 @@ variable "alb_idle_timeout" {
 }
 
 variable "env_listener_port_min" {
-  description = "Low end of the per-environment listener port range"
+  description = "Low end of the ephemeral deployments' listener port range, open to the internet"
   type        = number
   default     = 30000
 }
 
 variable "env_listener_port_max" {
-  description = "High end of the per-environment listener port range"
+  description = "High end of the ephemeral deployments' listener port range; ephemeral deployments hash into [min, max)"
   type        = number
-  default     = 31000
+  default     = 30999
+}
+
+variable "private_listener_ports" {
+  description = "Listener ports of long-lived environments, reachable only from the VPC's NAT gateways"
+  type        = list(number)
+  default     = [31000] # staging
 }

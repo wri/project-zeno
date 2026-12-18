@@ -43,6 +43,22 @@ data "aws_vpc" "selected" {
   id = var.vpc_id
 }
 
+# Where the VPC's private subnets, and so the EKS ingress proxy, reach the
+# internet from. Long-lived environments only accept these.
+data "aws_nat_gateways" "vpc" {
+  vpc_id = var.vpc_id
+
+  filter {
+    name   = "state"
+    values = ["available"]
+  }
+}
+
+data "aws_nat_gateway" "vpc" {
+  for_each = toset(data.aws_nat_gateways.vpc.ids)
+  id       = each.value
+}
+
 # --- security groups -------------------------------------------------------
 
 resource "aws_security_group" "api" {

@@ -35,6 +35,15 @@ http://<shared-alb-dns>:<port>     # terraform -chdir=terraform/ephemeral output
 **HTTP, not HTTPS.** TLS needs either a domain we control or a CloudFront
 distribution per deployment. Revisit if these stop being short-lived.
 
+Long-lived environments are not reachable this way. Their ports (staging:
+31000) only accept the VPC's NAT gateway, which is where the EKS ingress proxy
+connects from, because that traffic carries users' tokens over plain HTTP. Reach
+staging on ECS through the proxy instead:
+
+```bash
+curl -H "X-Backend: ecs" https://api.staging.globalnaturewatch.org/openapi.json
+```
+
 ## First-time setup
 
 ### 1. Secrets

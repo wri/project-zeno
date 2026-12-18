@@ -43,6 +43,13 @@ env_config = {
   ADMIN_USER_DAILY_QUOTA       = "9999"
   REGULAR_USER_DAILY_QUOTA     = "20"
   PRO_USER_DAILY_QUOTA         = "100"
-  DB_MAX_OVERFLOW              = "100"
   CUSTOM_AOI_ANALYTICS_ENABLED = "true"
+
+  # Both connection pools (SQLAlchemy and the agent checkpointer) take these,
+  # so each task opens up to 2 x (5 + 10) = 30. At 5 tasks, doubled during a
+  # rolling deploy, that is 300 at most, against zeno-db-staging's limit of
+  # about 400. EKS staging shares that limit and still allows 100 overflow, so
+  # lower it there too before load testing both at once.
+  DB_POOL_SIZE    = "5"
+  DB_MAX_OVERFLOW = "10"
 }

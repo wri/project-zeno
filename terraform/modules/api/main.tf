@@ -167,7 +167,7 @@ module "service" {
     # Fetches the dataset embeddings index, which the image does not carry.
     # Runs to completion before the api container starts.
     data-sync = {
-      image     = "amazon/aws-cli:latest"
+      image     = "amazon/aws-cli:2.44.3"
       essential = false
 
       command = [

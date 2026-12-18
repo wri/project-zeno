@@ -17,16 +17,33 @@ module "alb" {
   # 60s default closes the connection mid-response.
   idle_timeout = var.alb_idle_timeout
 
-  # The whole port range, opened once rather than a rule per deployment.
-  security_group_ingress_rules = {
-    ephemeral_envs = {
-      from_port   = var.env_listener_port_min
-      to_port     = var.env_listener_port_max
-      ip_protocol = "tcp"
-      cidr_ipv4   = "0.0.0.0/0"
-      description = "Per-environment listeners"
-    }
-  }
+  # Ephemeral deployments: the whole port range, open to anyone, opened once
+  # rather than a rule per deployment. GOLD reaches them from GitHub runners.
+  #
+  # Long-lived environments: only from this VPC's NAT gateways, which is how
+  # the EKS ingress proxy reaches them. Their traffic carries users' tokens
+  # over plain HTTP, so it is not open to the internet.
+  security_group_ingress_rules = merge(
+    {
+      ephemeral_envs = {
+        from_port   = var.env_listener_port_min
+        to_port     = var.env_listener_port_max
+        ip_protocol = "tcp"
+        cidr_ipv4   = "0.0.0.0/0"
+        description = "Ephemeral deployment listeners"
+      }
+    },
+    {
+      for pair in setproduct(var.private_listener_ports, sort(values(data.aws_nat_gateway.vpc)[*].public_ip)) :
+      "private_${pair[0]}_${replace(pair[1], ".", "_")}" => {
+        from_port   = pair[0]
+        to_port     = pair[0]
+        ip_protocol = "tcp"
+        cidr_ipv4   = "${pair[1]}/32"
+        description = "Long-lived environment listener, from the VPC's NAT gateway"
+      }
+    },
+  )
 
   security_group_egress_rules = {
     all = {
