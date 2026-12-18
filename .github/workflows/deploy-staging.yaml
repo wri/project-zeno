@@ -1,7 +1,7 @@
 name: Deploy Staging
 
-# Deploys a commit's image to staging: migrates the database with the new
-# image, then rolls the ECS service.
+# Deploys a commit's image to staging by rolling the ECS service. Each new task
+# migrates the database before it serves (terraform/deployment/service.tf).
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ on:
         required: true
         type: string
       dry_run:
-        description: Plan only, do not migrate or apply
+        description: Plan only, do not apply
         required: false
         default: true
         type: boolean
@@ -41,7 +41,7 @@ jobs:
     timeout-minutes: 45
     defaults:
       run:
-        working-directory: ./terraform/persistent
+        working-directory: ./terraform/deployment
     steps:
       # The SHA ends up in shell commands and Terraform arguments, so accept
       # nothing but a full commit hash.
@@ -58,7 +58,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Staging shares its database with other deployments, so only migrations
+      # Deploying migrates staging's long-lived database, so only migrations
       # already on main may reach it.
       - name: Verify the commit is on main
         env:
@@ -102,54 +102,14 @@ jobs:
         if: inputs.dry_run
         run: terraform plan $TF_VARS
 
-      # Only what the migration task needs, so the service keeps running the
-      # old image until the schema is ready for the new one.
-      - name: Register the migration task
-        if: ${{ !inputs.dry_run }}
-        run: |
-          terraform apply -auto-approve $TF_VARS \
-            -target=aws_ecs_task_definition.migrate \
-            -target=aws_security_group.task \
-            -target=aws_vpc_security_group_ingress_rule.database
-
-      - name: Migrate the database
-        if: ${{ !inputs.dry_run }}
-        run: |
-          set -euo pipefail
-          migration=$(terraform output -json migration)
-          cluster=$(jq -r .cluster <<<"$migration")
-          container=$(jq -r .container <<<"$migration")
-          network=$(jq -c '{awsvpcConfiguration: {subnets: .subnets, securityGroups: [.security_group], assignPublicIp: "ENABLED"}}' <<<"$migration")
-
-          task=$(aws ecs run-task \
-            --cluster "$cluster" \
-            --launch-type FARGATE \
-            --task-definition "$(jq -r .task_definition <<<"$migration")" \
-            --network-configuration "$network" \
-            --query 'tasks[0].taskArn' --output text)
-          echo "Started $task"
-
-          aws ecs wait tasks-stopped --cluster "$cluster" --tasks "$task"
-
-          result=$(aws ecs describe-tasks --cluster "$cluster" --tasks "$task" \
-            --query "tasks[0].{exit: containers[?name=='$container'] | [0].exitCode, reason: stoppedReason}")
-          echo "$result"
-          if [ "$(jq -r .exit <<<"$result")" != "0" ]; then
-            echo "Migration task failed; logs are in /aws/ecs/horizon-$ENVIRONMENT/jobs."
-            echo "With migrations off it only checks that the database and this image are on the same"
-            echo "Alembic heads. 'Database is not on all head revisions' usually means EKS staging has"
-            echo "deployed a newer migration: deploy the commit EKS staging runs (the zeno image tag in"
-            echo "project-zeno-deploy's helm/zeno/values.yaml) rather than migrating the database."
-            exit 1
-          fi
-
       - name: Terraform apply
         if: ${{ !inputs.dry_run }}
         run: terraform apply -auto-approve $TF_VARS
 
       # Not `aws ecs wait services-stable`: after the circuit breaker rolls back
       # to the old revision the service is stable again, and that wait passes.
-      # Old tasks drain for up to the deregistration delay, so allow 25 minutes.
+      # New tasks migrate before they serve, and old ones drain for up to the
+      # deregistration delay, so allow 25 minutes.
       - name: Wait for the rollout
         if: ${{ !inputs.dry_run }}
         run: |

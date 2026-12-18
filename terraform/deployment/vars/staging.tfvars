@@ -1,21 +1,12 @@
 environment = "staging"
+name_prefix = "horizon"
 
-# Above the 30000-30999 range ephemeral environments hash into; still inside
-# the shared ALB's ingress rule.
+# Outside the 30000-30999 range ephemeral deployments hash into; the shared ALB
+# opens it only to the VPC's NAT gateway, so it is reached through EKS ingress.
 listener_port = 31000
 
-task_subnet_ids = [
-  "subnet-0f1544432f2a769d2", # us-east-1a
-  "subnet-06be7fcbfc68758ff", # us-east-1b
-  "subnet-04591b309ac62bf35", # us-east-1c
-]
-
-# EKS cluster security group on zeno-db-staging.
+# The existing zeno-db-staging, through the EKS cluster security group on it.
 db_security_group_id = "sg-0faa61711b77d9e14"
-
-# EKS staging shares the database and runs its own migrations; turn on once
-# it no longer serves the API.
-migrations_enabled = false
 
 api_cpu    = 1024
 api_memory = 4096
@@ -24,6 +15,11 @@ autoscaling = {
   min_capacity = 2
   max_capacity = 5
 }
+
+# Keep serving while a deploy rolls, and give streamed chats time to finish.
+deployment_minimum_healthy_percent = 100
+deregistration_delay               = 300
+enable_execute_command             = true
 
 env_config = {
   LOG_FORMAT                   = "json"
