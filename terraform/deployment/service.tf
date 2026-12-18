@@ -127,7 +127,7 @@ module "service" {
 
   assign_public_ip                   = true
   enable_execute_command             = var.enable_execute_command
-  health_check_grace_period_seconds  = 180
+  health_check_grace_period_seconds  = var.health_check_grace_period
   deployment_minimum_healthy_percent = var.deployment_minimum_healthy_percent
   deployment_maximum_percent         = 200
 
@@ -212,8 +212,14 @@ module "service" {
   tags = local.tags
 }
 
-# Staging ran this through a separate stack and module before. These keep its
-# running service and listener rather than recreating them.
+# Earlier layouts kept the service elsewhere: ephemeral deployments at
+# module.api, staging at module.app.module.service. These keep running
+# deployments rather than recreating them; Terraform follows the chain.
+
+moved {
+  from = module.api
+  to   = module.app.module.service
+}
 
 moved {
   from = module.app.module.service

@@ -21,6 +21,9 @@ deployment_minimum_healthy_percent = 100
 deregistration_delay               = 300
 enable_execute_command             = true
 
+# Several tasks start together, and each migrates in turn before serving.
+health_check_grace_period = 900
+
 env_config = {
   LOG_FORMAT                   = "json"
   LOG_LEVEL                    = "info"

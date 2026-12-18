@@ -203,6 +203,16 @@ variable "deregistration_delay" {
   default     = 5
 }
 
+variable "health_check_grace_period" {
+  description = <<-EOT
+    Seconds a new task may fail health checks before ECS replaces it. Each task
+    migrates before it serves, and waits its turn on the migration lock, so this
+    must cover the slowest migration plus that wait.
+  EOT
+  type        = number
+  default     = 180
+}
+
 variable "enable_execute_command" {
   description = "Whether ECS Exec is enabled on the tasks"
   type        = bool
