@@ -11,11 +11,13 @@ from google.genai import types
 
 from src.agent.config import AgentSettings
 from src.agent.subagents.analyst.code_executors.base import (
+    AnalysisInput,
     CodeActPart,
     ExecutionResult,
     MultiChartInsight,
     PartType,
 )
+from src.agent.subagents.analyst.prompts import CSV_LOAD_RULE
 from src.shared.langfuse_tracing import gemini_usage_details, generation_span
 from src.shared.logging_config import get_logger
 
@@ -24,6 +26,9 @@ logger = get_logger(__name__)
 
 class GeminiCodeExecutor:
     """Simple Gemini code executor with inline data support."""
+
+    loads_pulls = False
+    load_rule = CSV_LOAD_RULE
 
     MAX_RETRIES = 2
     INITIAL_DELAY = 1.0
@@ -43,9 +48,7 @@ class GeminiCodeExecutor:
         )
         self.client = genai.Client()
 
-    def build_file_references(
-        self, dataframes: List[tuple[pd.DataFrame, str]]
-    ) -> str:
+    def build_file_references(self, dataframes: List[AnalysisInput]) -> str:
         """
         Build Gemini-specific file reference section for prompt.
 
@@ -61,7 +64,7 @@ class GeminiCodeExecutor:
         return "\n".join(lines)
 
     async def prepare_dataframes(
-        self, dataframes: List[tuple[pd.DataFrame, str]]
+        self, dataframes: List[AnalysisInput]
     ) -> List[Dict]:
         """
         Convert DataFrames to inline_data format for Gemini.
@@ -78,6 +81,8 @@ class GeminiCodeExecutor:
             logger.info(f"Preparing inline data for {display_name}")
 
             # Convert DataFrame to CSV bytes
+            if not isinstance(df, pd.DataFrame):
+                raise TypeError("GeminiCodeExecutor takes DataFrames only")
             csv_bytes = df.to_csv(index=False).encode("utf-8")
 
             inline_data_parts.append(
@@ -230,7 +235,7 @@ class GeminiCodeExecutor:
         )
 
     async def execute(
-        self, prompt: str, dataframes: List[tuple[pd.DataFrame, str]]
+        self, prompt: str, dataframes: List[AnalysisInput]
     ) -> ExecutionResult:
         """
         Execute code with Gemini, with retry and fallback.

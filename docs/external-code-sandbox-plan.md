@@ -1,6 +1,6 @@
 # Plan: run analysis code in an external sandbox, so that any model can write it
 
-Status: draft, 2026-12-10. The spike is done (section 4). No product code yet.
+Status: 2026-12-18. Steps 1 to 5 are done (PR #956). The sandbox executor is off by default (`CODE_EXECUTOR=gemini`).
 
 ## 1. Goal
 
@@ -183,9 +183,9 @@ Pass rule (proposal): C is not more than 2 points below A on the North Star of t
 
 1. ~~Spike~~ (done 2026-12-10, section 4).
 2. **Interface refactor (no change in behavior).** Add `CodeExecutor` and `make_code_executor()`. Make `_resolve_charts` use the factory. Unit tests in `tests/unit` show that the Gemini path does not change.
-3. **Shared pull preparation.** Move the area-name, LGMS and constant-column steps into one module that both `prepare_dataframes` and the `load_pull` setup cell use. Unit test that compares the two.
-4. **`SandboxCodeExecutor` and `LocalSandbox`.** The loop, the limits, the file checks, the retry turn, the pull list and the pull-ID swap for the code that users see. Unit tests with `LocalSandbox` and a fake model.
-5. **`E2BSandbox`.** Network allowlist, proxy header rule, settings, SSM secret for `E2B_API_KEY` in Terraform, and the Langfuse span.
+3. ~~**Shared pull preparation.**~~ (done, `src/agent/datasets/pull_table.py`) Move the area-name, LGMS and constant-column steps into one module that both `prepare_dataframes` and the `load_pull` setup cell use. Unit test that compares the two.
+4. ~~**`SandboxCodeExecutor` and `LocalSandbox`.**~~ (done; the local session is in the tests only) The loop, the limits, the file checks, the retry turn, the pull list and the pull-ID swap for the code that users see. Unit tests with `LocalSandbox` and a fake model.
+5. **`E2BSandbox`.** ~~Network allowlist, proxy header rule, settings~~ (done). Not done: SSM secret for `E2B_API_KEY` in Terraform, and the Langfuse span for the session.
 6. **Evaluation** (section 6) on the eval branch.
 7. **Rollout.** Turn on in staging with `CODE_EXECUTOR=sandbox`. Gemini stays the default in production until a decision.
 
@@ -200,5 +200,5 @@ Each step is one PR. The PR title starts with the Jira key.
 ## 9. Open questions
 
 1. Can we use E2B (a new vendor), or must the sandbox stay in AWS? If it must stay in AWS, test if AgentCore can allow one host.
-2. Does the analytics API need `WRI_BEARER_TOKEN` for a GET of a pull result? In the spike it did not. If it does, can E2B hold the token in a proxy rule, or do we need a separate token with read access only?
+2. The analytics API now needs `WRI_BEARER_TOKEN` for a GET of a pull result. The sandbox executor gives the token to the E2B proxy rule, so E2B holds it. Is this acceptable, or do we need a separate token with read access only?
 3. The decision model (Gemini Decision 1) also uses Gemini. Is a deployment with no Gemini at all a goal? If yes, that needs its own plan.

@@ -6,13 +6,21 @@ measurement-first language guide for user-facing text, used by the separate
 text stage (`InsightTextGenerator`).
 """
 
-EXECUTOR_WORKFLOW = """### STEP-BY-STEP WORKFLOW (follow in order)
+# How the code loads its inputs. Executors that load the data some other way
+# (the sandbox executor) put their own rule in this place of the workflow.
+CSV_LOAD_RULE = (
+    '- Always use the pattern `df = pd.read_csv("input_file_{i}.csv")` to '
+    "load the data, do not assign the file name to a variable first."
+)
+_LOAD_RULE_MARKER = "<<LOAD_RULE>>"
+
+_EXECUTOR_WORKFLOW_TEMPLATE = """### STEP-BY-STEP WORKFLOW (follow in order)
 
 IMPORTANT: Write one code block for each step, so that you can use the actual data printed for the next steps.
 
 **STEP 1: ANALYZE THE DATA**
 - Load the relevant dataset(s) using pandas.
-- Always use the pattern `df = pd.read_csv("input_file_{i}.csv")` to load the data, do not assign the file name to a variable first.
+<<LOAD_RULE>>
 - If multiple files represent the same dataset with different parameters (shown in brackets in the file name, e.g. `[canopy_cover=50]`), treat each as a separate series and use the parameter value as the series label.
 - Print which dataset(s) you are using (name, date range, and any filtering parameters)
 - Explore the data structure, columns, and data types
@@ -80,6 +88,14 @@ Now prepare the data for visualization in Recharts.js:
 
    f) **PRINT CHART TYPE**: State the recommended chart type in the output
 """
+
+
+def executor_workflow(load_rule: str = CSV_LOAD_RULE) -> str:
+    """The executor workflow with ``load_rule`` as the data-loading rule."""
+    return _EXECUTOR_WORKFLOW_TEMPLATE.replace(_LOAD_RULE_MARKER, load_rule)
+
+
+EXECUTOR_WORKFLOW = executor_workflow()
 
 WORDING_GUIDE = """# Wording
 

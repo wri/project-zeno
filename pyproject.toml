@@ -55,6 +55,7 @@ dependencies = [
     "deepagents[quickjs]>=0.4.12",
     "model2vec>=0.8.2",
     "langid==1.1.6",
+    "e2b-code-interpreter>=2.11.14",
 ]
 
 [dependency-groups]

@@ -24,6 +24,7 @@ from src.agent.subagents.analyst.code_executors.base import (
     ChartInsight,
     MultiChartInsight,
 )
+from src.agent.subagents.analyst.prompts import CSV_LOAD_RULE
 from src.agent.subagents.analyst.tool import (
     _extract_statistics_ids,
     generate_insights,
@@ -498,6 +499,9 @@ def _patch_insight_pipeline(
     """Replace the code executor and the insight text generator with fakes."""
 
     class FakeExecutor:
+        loads_pulls = False
+        load_rule = CSV_LOAD_RULE
+
         def build_file_references(self, dataframes):
             return "input_file_0.csv"
 

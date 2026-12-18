@@ -1,3 +1,5 @@
+from typing import Literal
+
 from dotenv import load_dotenv
 from pydantic import Field
 from pydantic_settings import BaseSettings
@@ -25,6 +27,23 @@ class _AgentSettings(BaseSettings):
     # route still fails after its retries (see llms.resilient_output)
     small_fallback_models: str = Field(
         default="gemini-flash-lite", alias="SMALL_FALLBACK_MODELS"
+    )
+    # Code executor for generate_insights (docs/external-code-sandbox-plan.md).
+    # "gemini": Gemini native code execution, CODING_MODEL is a Gemini model
+    # ID. "sandbox": CODING_MODEL and CODING_FALLBACK_MODELS are
+    # MODEL_REGISTRY names; the model writes the code and an E2B sandbox
+    # runs it. Needs E2B_API_KEY.
+    code_executor: Literal["gemini", "sandbox"] = Field(
+        default="gemini", alias="CODE_EXECUTOR"
+    )
+    sandbox_max_tool_calls: int = Field(
+        default=8, alias="SANDBOX_MAX_TOOL_CALLS"
+    )
+    sandbox_cell_timeout_s: float = Field(
+        default=30.0, alias="SANDBOX_CELL_TIMEOUT_S"
+    )
+    sandbox_session_timeout_s: int = Field(
+        default=180, alias="SANDBOX_SESSION_TIMEOUT_S"
     )
     # Retries handled by ModelRetryMiddleware, so default should be 0
     # this is only used in unit tests

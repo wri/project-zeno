@@ -19,6 +19,7 @@ from src.agent.subagents.analyst.code_executors.base import (
     MultiChartInsight,
     PartType,
 )
+from src.agent.subagents.analyst.prompts import CSV_LOAD_RULE
 from src.agent.subagents.analyst.tool import Analyst, prepare_dataframes
 from src.api.services.analysis_inputs import input_from_statistics
 
@@ -46,6 +47,9 @@ def _executor(*code_blocks):
     """A code executor whose code is `code_blocks`."""
 
     class FakeExecutor:
+        loads_pulls = False
+        load_rule = CSV_LOAD_RULE
+
         def build_file_references(self, dataframes):
             return "\n".join(
                 f"- input_file_{i}.csv" for i in range(len(dataframes))
