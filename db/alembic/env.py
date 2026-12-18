@@ -2,7 +2,8 @@ import os
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
+from sqlalchemy.pool import NullPool
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -14,6 +15,9 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = None
+
+# Any fixed number; every process migrating this database uses the same one.
+MIGRATION_LOCK_ID = 727_001
 
 
 def run_migrations_offline() -> None:
@@ -57,9 +61,24 @@ def run_migrations_online() -> None:
     if "+asyncpg://" in url:
         url = url.replace("+asyncpg://", "+psycopg2://")
 
-    connectable = create_engine(url)
+    # No pool: closing the connection below must end the database session,
+    # which is what releases the lock. A pooled connection would stay open and
+    # keep holding it, so a second Alembic command in the same process (as the
+    # migration tests run) would wait forever.
+    connectable = create_engine(url, poolclass=NullPool)
 
     with connectable.connect() as connection:
+        # Every API task migrates as it starts, and a deploy starts several at
+        # once. They take turns on this lock: the first migrates, the rest wait
+        # and then find the database already at head. Postgres releases it when
+        # the session ends, including when a task dies mid-migration.
+        connection.execute(
+            text("SELECT pg_advisory_lock(:id)"), {"id": MIGRATION_LOCK_ID}
+        )
+        # End the transaction the SELECT opened, so Alembic begins and commits
+        # its own. The session-level lock outlives it.
+        connection.commit()
+
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
