@@ -65,7 +65,8 @@ class LocalSession:
         out = io.StringIO()
         try:
             with contextlib.redirect_stdout(out):
-                exec(code, self.ns)  # noqa: S102 - test code
+                # The fake stands in for the sandbox, so it runs the cell.
+                exec(code, self.ns)  # noqa: S102  # nosec B102
         except Exception as e:  # noqa: BLE001
             return CellOutput(out.getvalue(), f"{type(e).__name__}: {e}")
         return CellOutput(out.getvalue())
