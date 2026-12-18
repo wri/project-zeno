@@ -2,6 +2,7 @@ import asyncio
 import re
 from base64 import b64encode
 from typing import Annotated, Dict, List, Literal, Optional
+from urllib.parse import urlsplit
 
 import pandas as pd
 import structlog
@@ -18,9 +19,9 @@ from src.agent.datasets.curated_only import (
 )
 from src.agent.datasets.handlers.analytics_handler import (
     LAND_GHG_INVENTORY_ID,
-    merge_lgms_sections,
 )
 from src.agent.datasets.palette import get_dataset_palette
+from src.agent.datasets.pull_table import enrich_pull, pull_table
 from src.agent.i18n import t
 from src.agent.language import DEFAULT_LANGUAGE, language_name
 from src.agent.subagents.analyst.charts import (
@@ -28,13 +29,18 @@ from src.agent.subagents.analyst.charts import (
     InsightChart,
     resolve_chart_colors,
 )
-from src.agent.subagents.analyst.code_executors import GeminiCodeExecutor
+from src.agent.subagents.analyst.code_executors import make_code_executor
 from src.agent.subagents.analyst.code_executors.base import (
+    AnalysisInput,
     ChartInsight,
     MultiChartInsight,
     PartType,
+    PullRef,
 )
-from src.agent.subagents.analyst.prompts import EXECUTOR_WORKFLOW
+from src.agent.subagents.analyst.prompts import (
+    CSV_LOAD_RULE,
+    executor_workflow,
+)
 from src.agent.subagents.analyst.text_generator import InsightTextGenerator
 from src.agent.tool_spec import ToolCategory, ToolSpec
 from src.agent.tools.inspect_view_context import format_chart_data
@@ -71,20 +77,75 @@ async def _load_statistics_data(data: dict) -> dict | None:
     source_url = data.get("source_url")
     if source_url:
         raw = await fetch_statistics_from_url(source_url)
-        # LGMS returns a per-section result; flatten it into one table (the
-        # analyst re-fetches raw data, so this must happen here too).
-        if raw and data.get("dataset_id") == LAND_GHG_INVENTORY_ID:
-            raw = merge_lgms_sections(raw)
-        if raw and (mapping := data.get("aoi_id_to_name")):
-            raw["name"] = [mapping.get(i, i) for i in raw.get("aoi_id", [])]
-        return raw
+        if not raw:
+            return raw
+        # The same steps as load_pull in the code sandbox.
+        return enrich_pull(
+            raw,
+            names=data.get("aoi_id_to_name"),
+            lgms=data.get("dataset_id") == LAND_GHG_INVENTORY_ID,
+        )
 
     return None
 
 
+def _display_name(data: dict) -> str:
+    """How the analysis prompt names one pull."""
+    param_parts = []
+    if data.get("context_layer"):
+        param_parts.append(f"context_layer={data['context_layer']}")
+    for param in data.get("parameters") or []:
+        values = ", ".join(str(v) for v in param["values"])
+        param_parts.append(f"{param['name']}={values}")
+    param_suffix = f" [{', '.join(param_parts)}]" if param_parts else ""
+    return f"{', '.join(data['aoi_names'])} — {data['dataset_name']} ({data['start_date']} to {data['end_date']}){param_suffix}"
+
+
+def pull_ref(data: dict) -> Optional[PullRef]:
+    """A reference to the pull of ``data``, or None for inline data.
+
+    The URL uses https: the sandbox proxy adds the analytics API headers
+    only to https requests, and the stored source URLs use http.
+    """
+    url = data.get("source_url")
+    if not url or data.get("data"):
+        return None
+    parts = urlsplit(url)
+    return PullRef(
+        pull_id=parts.path.rstrip("/").rsplit("/", 1)[-1],
+        url=f"https://{parts.netloc}{parts.path}",
+        names=dict(data.get("aoi_id_to_name") or {}),
+        lgms=data.get("dataset_id") == LAND_GHG_INVENTORY_ID,
+    )
+
+
+async def reference_pulls(
+    statistics: list[dict],
+) -> tuple[List[AnalysisInput], List, List[dict]]:
+    """Like ``prepare_dataframes``, for an executor that loads the pulls.
+
+    A pull with a source URL becomes a ``PullRef`` and is not fetched. A
+    pull with inline data (old threads) becomes a DataFrame.
+    """
+    inputs: List[AnalysisInput] = []
+    source_urls = []
+    loaded = []
+    for data in statistics:
+        item: Optional[PullRef | pd.DataFrame] = pull_ref(data)
+        if item is None:
+            inline = await _extract_inline_statistics_data(data)
+            if not inline:
+                continue
+            item = pull_table(inline)
+        inputs.append((item, _display_name(data)))
+        source_urls.append(data.get("source_url", ""))
+        loaded.append(data)
+    return inputs, source_urls, loaded
+
+
 async def prepare_dataframes(
     statistics: list[dict],
-) -> tuple[List[tuple[pd.DataFrame, str]], List, List[dict]]:
+) -> tuple[List[AnalysisInput], List, List[dict]]:
     """
     Prepare DataFrames from raw data for code executor.
 
@@ -105,23 +166,8 @@ async def prepare_dataframes(
         if not raw_data:
             continue
 
-        df = pd.DataFrame(raw_data)
-        if len(df) > 1:
-            constants = df.nunique() == 1
-            logger.debug(
-                f"Dropping constant columns: {list(df.columns[constants])}"
-            )
-            df = df.drop(columns=df.columns[constants])
-
-        param_parts = []
-        if data.get("context_layer"):
-            param_parts.append(f"context_layer={data['context_layer']}")
-        for param in data.get("parameters") or []:
-            values = ", ".join(str(v) for v in param["values"])
-            param_parts.append(f"{param['name']}={values}")
-        param_suffix = f" [{', '.join(param_parts)}]" if param_parts else ""
-        display_name = f"{', '.join(data['aoi_names'])} — {data['dataset_name']} ({data['start_date']} to {data['end_date']}){param_suffix}"
-        dataframes.append((df, display_name))
+        display_name = _display_name(data)
+        dataframes.append((pull_table(raw_data), display_name))
         source_urls.append(data.get("source_url", ""))
         loaded.append(data)
 
@@ -236,6 +282,7 @@ def build_analysis_prompt(
     context_layer: Optional[str] = None,
     language: str = DEFAULT_LANGUAGE,
     category_slug_hints: Optional[str] = None,
+    load_rule: str = CSV_LOAD_RULE,
 ) -> str:
     """
     Build the analysis prompt for the code executor.
@@ -252,6 +299,8 @@ def build_analysis_prompt(
         category_slug_hints: "label_en -> slug" lines from the dataset's color
             registry entry, if it has one — see EXECUTOR_WORKFLOW's stable
             category slug column instructions.
+        load_rule: The workflow line that says how to load the inputs
+            (``executor.load_rule``).
 
     Returns:
         Formatted prompt string
@@ -313,7 +362,7 @@ regardless of language.
 {slug_hints_section}
 {cautions_section}
 
-{EXECUTOR_WORKFLOW}
+{executor_workflow(load_rule)}
 
    Here is the JSON schema for the insight:
    {MultiChartInsight.model_json_schema()}
@@ -502,8 +551,12 @@ class Analyst:
         non-empty and error is None. On failure `charts` is None and a
         user-facing error message is returned.
         """
-        dataframes, source_urls, loaded = await prepare_dataframes(statistics)
-        logger.info(f"Prepared {len(dataframes)} dataframes for analysis")
+        executor = make_code_executor()
+        if executor.loads_pulls:
+            inputs, source_urls, loaded = await reference_pulls(statistics)
+        else:
+            inputs, source_urls, loaded = await prepare_dataframes(statistics)
+        logger.info(f"Prepared {len(inputs)} inputs for analysis")
 
         # When a dataset provides code_instructions, use those and drop
         # prompt_instructions to avoid sending overlapping guidance.
@@ -528,21 +581,20 @@ class Analyst:
             else None
         )
 
-        executor = GeminiCodeExecutor()
         analysis_prompt = build_analysis_prompt(
             query,
-            executor.build_file_references(dataframes),
+            executor.build_file_references(inputs),
             dataset_guidelines=dataset_guidelines,
             dataset_cautions=dataset_cautions,
             code_instructions=code_instructions,
             context_layer=dataset.get("context_layer"),
             language=language,
             category_slug_hints=category_slug_hints,
+            load_rule=executor.load_rule,
         )
         logger.debug(f"Analysis prompt:\n{analysis_prompt}")
 
-        file_refs = await executor.prepare_dataframes(dataframes)
-        result = await executor.execute(analysis_prompt, file_refs)
+        result = await executor.execute(analysis_prompt, inputs)
 
         text_output = " ".join(
             part.content

@@ -60,6 +60,7 @@ dependencies = [
     "shapely>=2.1",
     "langchain-mcp-adapters==0.3.0",
     "mcp==1.30.0",
+    "e2b-code-interpreter>=2.11.14",
 ]
 
 [dependency-groups]

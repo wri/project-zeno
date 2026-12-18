@@ -19,6 +19,7 @@ from src.agent.subagents.analyst.code_executors.base import (
     MultiChartInsight,
     PartType,
 )
+from src.agent.subagents.analyst.prompts import CSV_LOAD_RULE
 from src.agent.subagents.analyst.tool import Analyst, prepare_dataframes
 from src.api.services.analysis_inputs import input_from_statistics
 
@@ -46,15 +47,15 @@ def _executor(*code_blocks):
     """A code executor whose code is `code_blocks`."""
 
     class FakeExecutor:
+        loads_pulls = False
+        load_rule = CSV_LOAD_RULE
+
         def build_file_references(self, dataframes):
             return "\n".join(
                 f"- input_file_{i}.csv" for i in range(len(dataframes))
             )
 
-        async def prepare_dataframes(self, dataframes):
-            return []
-
-        async def execute(self, prompt, file_refs):
+        async def execute(self, prompt, dataframes):
             return ExecutionResult(
                 parts=[
                     CodeActPart(type=PartType.CODE_BLOCK, content=code)
@@ -100,7 +101,7 @@ def run():
             patch.object(analyst_tool, "persist_insight", persist),
             patch.object(analyst_tool, "current_user_id", return_value="u"),
             patch.object(
-                analyst_tool, "GeminiCodeExecutor", _executor(*code_blocks)
+                analyst_tool, "make_code_executor", _executor(*code_blocks)
             ),
             patch.object(
                 analyst_tool, "InsightTextGenerator", FakeTextGenerator
