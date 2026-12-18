@@ -1,13 +1,13 @@
 # ECS Fargate environments
 
-Ephemeral deployments of a specific commit, plus long-lived environments such as
+Ephemeral deployments of a specific commit, plus persistent environments such as
 staging. The load balancer, cluster and bastion are shared.
 
 ```
 terraform/shared/       long-lived: load balancer, cluster, bastion, IAM, secrets
 terraform/ephemeral/    one workspace per commit: database, service, target group,
                         listener
-terraform/environment/  one state per long-lived environment: autoscaled service,
+terraform/persistent/   one state per persistent environment: autoscaled service,
                         migration task; uses an existing database
 terraform/modules/api/  the API service, target group and listener, used by both
 ```
@@ -35,7 +35,7 @@ http://<shared-alb-dns>:<port>     # terraform -chdir=terraform/ephemeral output
 **HTTP, not HTTPS.** TLS needs either a domain we control or a CloudFront
 distribution per deployment. Revisit if these stop being short-lived.
 
-Long-lived environments are not reachable this way. Their ports (staging:
+Persistent environments are not reachable this way. Their ports (staging:
 31000) only accept the VPC's NAT gateway, which is where the EKS ingress proxy
 connects from, because that traffic carries users' tokens over plain HTTP. Reach
 staging on ECS through the proxy instead:
@@ -91,9 +91,9 @@ Set its id as the `EPHEMERAL_SEED_SNAPSHOT_ID` repository variable. See
   the snapshot with a KMS key (`aws rds copy-db-snapshot --kms-key-id <key>`) and
   point `EPHEMERAL_SEED_SNAPSHOT_ID` at the copy.
 
-## Long-lived environments
+## Persistent environments
 
-`terraform/environment` with `vars/<name>.tfvars` and `vars/backend-<name>.tfvars`.
+`terraform/persistent` with `vars/<name>.tfvars` and `vars/backend-<name>.tfvars`.
 Deploy with that environment's workflow (e.g. **Deploy Staging**): it takes a
 commit SHA, runs migrations with the new image as a one-off task, then rolls the
 service. A manual run defaults to a dry run.
@@ -108,5 +108,5 @@ aws ssm put-parameter --type SecureString \
 ```
 
 Other secrets come from the same `/horizon-ephemeral/<NAME>` parameters as
-ephemeral deployments; `secret_env_names` in `terraform/environment/variables.tf`
+ephemeral deployments; `secret_env_names` in `terraform/persistent/variables.tf`
 lists the ones it reads.

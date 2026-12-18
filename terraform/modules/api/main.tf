@@ -1,5 +1,5 @@
 # The API as an ECS service behind its own port on the shared load balancer.
-# Used by both the ephemeral and the long-lived environments, so they run the
+# Used by both the ephemeral and the persistent environments, so they run the
 # same container the same way; what differs between them is a variable.
 
 terraform {

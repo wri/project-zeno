@@ -69,7 +69,7 @@ variable "env_listener_port_max" {
 }
 
 variable "private_listener_ports" {
-  description = "Listener ports of long-lived environments, reachable only from the VPC's NAT gateways"
+  description = "Listener ports of persistent environments, reachable only from the VPC's NAT gateways"
   type        = list(number)
   default     = [31000] # staging
 }

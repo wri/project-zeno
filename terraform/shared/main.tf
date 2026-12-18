@@ -44,7 +44,7 @@ data "aws_vpc" "selected" {
 }
 
 # Where the VPC's private subnets, and so the EKS ingress proxy, reach the
-# internet from. Long-lived environments only accept these.
+# internet from. Persistent environments only accept these.
 data "aws_nat_gateways" "vpc" {
   vpc_id = var.vpc_id
 

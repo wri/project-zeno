@@ -20,7 +20,7 @@ module "alb" {
   # Ephemeral deployments: the whole port range, open to anyone, opened once
   # rather than a rule per deployment. GOLD reaches them from GitHub runners.
   #
-  # Long-lived environments: only from this VPC's NAT gateways, which is how
+  # Persistent environments: only from this VPC's NAT gateways, which is how
   # the EKS ingress proxy reaches them. Their traffic carries users' tokens
   # over plain HTTP, so it is not open to the internet.
   security_group_ingress_rules = merge(

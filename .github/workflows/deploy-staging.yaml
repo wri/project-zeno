@@ -41,7 +41,7 @@ jobs:
     timeout-minutes: 45
     defaults:
       run:
-        working-directory: ./terraform/environment
+        working-directory: ./terraform/persistent
     steps:
       # The SHA ends up in shell commands and Terraform arguments, so accept
       # nothing but a full commit hash.
