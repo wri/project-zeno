@@ -1,5 +1,7 @@
 // pick_aoi (ported from resolve_areas): the selected areas as AreaCards, and
 // the candidates of an ambiguous name as cards the user can pick from.
+/* global Bridge, h, icon, loading, mountView, note, panel, resultText,
+   toAxisLabel */
 
 const SOURCE_LABELS = {
   gadm: "Administrative area",

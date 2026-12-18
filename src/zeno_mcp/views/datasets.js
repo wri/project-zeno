@@ -1,6 +1,8 @@
 // pick_dataset (ported from list_datasets and get_dataset): the picked
 // dataset with its catalog details, and the alternatives of a dataset
 // choice as DatasetCards. A click on a card posts the option to the chat.
+/* global Bridge, chip, formatRange, h, icon, loading, mountView, note,
+   panel, resultText, toAxisLabel */
 
 // The text fields of the catalog entry, as collapsed sections, in the order its
 // text gives them.

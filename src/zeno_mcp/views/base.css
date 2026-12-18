@@ -2,11 +2,13 @@
    project-zeno-next frontend (theme/index.tsx, InfoCard, WidgetMessage). */
 @import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap");
 
+/* The theme tokens: the hex colors of the project-zeno-next theme, copied
+   as they are so that the two stay easy to compare. */
+/* stylelint-disable color-no-hex */
 :root {
   --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
-
-  --bg: #ffffff;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", menlo, monospace;
+  --bg: #fff;
   --bg-subtle: #f4f5f7;
   --bg-muted: #e1e2e6;
   --fg: #212629;
@@ -14,8 +16,8 @@
   --fg-muted: #394048;
   --fg-subtle: #656e7b;
   --fg-faint: #b2b7bd;
-  --border: rgba(19, 22, 25, 0.3);
-  --border-soft: rgba(19, 22, 25, 0.1);
+  --border: rgb(19 22 25 / 30%);
+  --border-soft: rgb(19 22 25 / 10%);
   --border-card: #dde2f5;
   --primary: #0041b1;
   --primary-fg: #0a3785;
@@ -32,11 +34,12 @@
   --error-bg: #fff0ee;
   --error-fg: #b42318;
   --error-border: #fda29b;
-  --on-primary: #ffffff;
+  --on-primary: #fff;
   --grid: #e1e2e6;
-  --tooltip-bg: #ffffff;
-  --shadow: 0 4px 16px rgba(19, 23, 26, 0.12);
-  --cursor: rgba(19, 23, 26, 0.06);
+  --tooltip-bg: #fff;
+  --shadow: 0 4px 16px rgb(19 23 26 / 12%);
+  --cursor: rgb(19 23 26 / 6%);
+
   color-scheme: light;
 }
 
@@ -45,12 +48,12 @@
   --bg-subtle: #13171a;
   --bg-muted: #212629;
   --fg: #f4f5f7;
-  --fg-strong: #ffffff;
+  --fg-strong: #fff;
   --fg-muted: #b2b7bd;
   --fg-subtle: #8c939d;
   --fg-faint: #394048;
-  --border: rgba(255, 255, 255, 0.24);
-  --border-soft: rgba(255, 255, 255, 0.1);
+  --border: rgb(255 255 255 / 24%);
+  --border-soft: rgb(255 255 255 / 10%);
   --border-card: #22304d;
   --primary: #7898d7;
   --primary-fg: #afbfe6;
@@ -70,10 +73,12 @@
   --on-primary: #02070b;
   --grid: #282d33;
   --tooltip-bg: #13171a;
-  --shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
-  --cursor: rgba(255, 255, 255, 0.06);
+  --shadow: 0 4px 16px rgb(0 0 0 / 50%);
+  --cursor: rgb(255 255 255 / 6%);
+
   color-scheme: dark;
 }
+/* stylelint-enable color-no-hex */
 
 * {
   box-sizing: border-box;

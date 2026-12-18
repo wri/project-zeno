@@ -23,7 +23,11 @@ from sqlalchemy import text
 
 from src.agent.datasets.config import catalog_entry, catalog_layers
 from src.shared.database import get_connection_from_pool
-from src.shared.geocoding_helpers import VALID_AOI_SOURCES
+from src.shared.geocoding_helpers import (
+    VALID_AOI_SOURCES,
+    WORLD_BBOX,
+    fetch_aois,
+)
 from src.shared.request_context import current_user_id
 
 # The keys of a dataset reference that are not dataset parameters.
@@ -80,23 +84,7 @@ async def resolve_aois(refs: list[str]) -> list[dict]:
     if not refs:
         raise SelectionRefError("No AOI ids given.")
     pairs = [parse_aoi_ref(ref) for ref in refs]
-    query = text(
-        "SELECT source, source_id, name, subtype, bbox FROM aois "
-        "WHERE source = ANY(:sources) AND source_id = ANY(:src_ids) "
-        "AND NOT is_deprecated"
-    )
-    async with get_connection_from_pool() as conn:
-        result = await conn.execute(
-            query,
-            {
-                "sources": sorted({source for source, _ in pairs}),
-                "src_ids": sorted({src_id for _, src_id in pairs}),
-            },
-        )
-        rows = {
-            (source, src_id): (name, subtype, bbox)
-            for source, src_id, name, subtype, bbox in result.fetchall()
-        }
+    rows = await fetch_aois(pairs)
 
     custom = [src_id for source, src_id in pairs if source == "custom"]
     if custom:
@@ -114,14 +102,13 @@ async def resolve_aois(refs: list[str]) -> list[dict]:
         if row is None or (source == "custom" and src_id not in owned):
             missing.append(f"{source}:{src_id}")
             continue
-        name, subtype, bbox = row
         aois.append(
             {
                 "source": source,
                 "src_id": src_id,
-                "name": name,
-                "subtype": subtype,
-                "bbox": list(bbox) if bbox else [-180.0, -90.0, 180.0, 90.0],
+                "name": row["name"],
+                "subtype": row["subtype"],
+                "bbox": list(row["bbox"] or WORLD_BBOX),
             }
         )
     if missing:

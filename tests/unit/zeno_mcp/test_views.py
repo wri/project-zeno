@@ -4,7 +4,9 @@ the shape its view draws. Ported from wri/project-zeno#873."""
 
 import re
 import shutil
-import subprocess
+
+# Runs node on the joined view script: fixed arguments, no shell.
+import subprocess  # nosec B404
 
 import pytest
 from langchain_core.messages import ToolMessage
@@ -38,6 +40,11 @@ from src.zeno_mcp.views.payloads import (
     charts_view,
     data_view,
     datasets_view,
+)
+from src.zeno_mcp.views.script_scope import (
+    directives_in,
+    expected_directives,
+    script_files,
 )
 
 
@@ -85,15 +92,18 @@ def test_a_view_inlines_its_css_and_scripts(name):
     assert hosts <= {"https://fonts.googleapis.com"}
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+NODE = shutil.which("node")
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
 @pytest.mark.parametrize("name", list(VIEWS))
 def test_a_view_script_parses(name, tmp_path):
     page = render_view(name)
     script = page.split("<script>", 1)[1].rsplit("</script>", 1)[0]
     path = tmp_path / f"{name}.js"
     path.write_text(script)
-    result = subprocess.run(
-        ["node", "--check", str(path)], capture_output=True, text=True
+    result = subprocess.run(  # nosec B603: fixed arguments, no shell
+        [str(NODE), "--check", str(path)], capture_output=True, text=True
     )
     assert result.returncode == 0, result.stderr
 
@@ -343,3 +353,11 @@ async def test_generate_insights_withholds_curated_only_rows(monkeypatch):
 
 async def _fake_caller(ctx):
     return Caller(user_id="u1", thread_id=None, language="en")
+
+
+@pytest.mark.parametrize("filename", script_files())
+def test_a_view_script_declares_the_names_it_shares(filename):
+    """The ESLint ``global`` and ``exported`` comments of each script list
+    the names it uses from the shared scripts and the names it gives them
+    (``src/zeno_mcp/views/script_scope.py``)."""
+    assert directives_in(filename) == expected_directives()[filename]

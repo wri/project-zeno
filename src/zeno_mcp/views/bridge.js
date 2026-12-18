@@ -2,6 +2,7 @@
 // over postMessage with the host that draws this view in an iframe. The host
 // sends the tool's arguments and result; the view sends its size, and asks the
 // host to open links and to post messages to the chat.
+/* exported Bridge */
 const Bridge = (() => {
   const PROTOCOL_VERSION = "2026-01-26";
   const METHOD_NOT_FOUND = -32601;
@@ -135,7 +136,8 @@ const Bridge = (() => {
         content: [{ type: "text", text }],
       });
       return !result?.isError;
-    } catch {
+    } catch (error) {
+      // The host refused or could not deliver the message.
       return false;
     }
   }

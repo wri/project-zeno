@@ -1,6 +1,11 @@
 // Shared pieces of the views: an element builder, icons, the number and label
 // formatting of project-zeno-next (utils/formatCharts.tsx), and the panel,
 // card, table and footer patterns its components use.
+/* global Bridge */
+/* exported ID_COLUMNS, chip, clampNote, columnsOf, curatedCaption,
+   dataTable, formatCompact, formatFull, formatRange, formatShare, h, icon,
+   isNumeric, loading, mountView, note, panel, provenanceFooter, pullMeta,
+   resultText, toAxisLabel, unitOf */
 
 function h(tag, attrs, ...children) {
   const svg = tag.startsWith("svg:");

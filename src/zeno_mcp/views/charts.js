@@ -3,6 +3,9 @@
 // divergent_colors, chart_data), drawn the way ChartWidget.tsx draws them
 // with recharts: dashed horizontal grid, compact ticks, top-rounded bars,
 // a donut with its total in the centre and a legend with shares.
+/* global columnsOf, dataTable, formatCompact, formatFull, formatShare, h,
+   icon, isNumeric, toAxisLabel, unitOf */
+/* exported TIME_KEY, chartWithTable */
 
 // ChartColors.tsx order: blue, orange, green, pink, cyan, red, purple,
 // yellow, mint, berenjena (colorblind-safe neighbours).

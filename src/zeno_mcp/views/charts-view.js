@@ -1,6 +1,8 @@
 // generate_insights (ported from curated_charts): each chart as an insight
 // card, with the curated caption, the Chart / Table toggle and the pull it
 // comes from.
+/* global chartWithTable, clampNote, curatedCaption, h, loading, mountView,
+   note, panel, provenanceFooter, pullMeta */
 
 function chartCard(chart, data) {
   // The server says when it held the values back; an empty chart is empty.
@@ -41,7 +43,6 @@ function render(data, args) {
 }
 
 mountView({
-  pending: (args) =>
-    loading("Drawing the charts…"),
+  pending: () => loading("Drawing the charts…"),
   render,
 });
