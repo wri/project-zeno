@@ -163,6 +163,7 @@ async def stream_chat(
     langfuse_metadata: Optional[Dict] = {},
     user: Optional[dict] = None,
     ff: Optional[str] = None,
+    model: Optional[str] = None,
     registry: AgentConfigRegistry = default_registry,
 ):
     langfuse_handler = CallbackHandler(update_trace=True)
@@ -177,6 +178,7 @@ async def stream_chat(
     page = (view_context or {}).get("page")
     zeno_async = await fetch_zeno(
         ff=ff,
+        model=model,
         registry=registry,
         page=page if isinstance(page, str) else None,
     )

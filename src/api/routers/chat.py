@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.agent.agent_config import PUBLIC_PROFILES
+from src.agent.llms import AVAILABLE_MODELS, MODEL_REGISTRY
 from src.api.auth.dependencies import require_auth
 from src.api.config import APISettings
 from src.api.data_models import ThreadOrm, UserType
@@ -20,6 +21,11 @@ from src.shared.logging_config import bind_request_logging_context, get_logger
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+# Users who may select a non-public agent profile or the agent model.
+_ADMIN_USER_TYPES = frozenset(
+    {UserType.ADMIN, UserType.SUPERUSER, UserType.MACHINE}
+)
 
 
 @router.get("/api/quota", response_model=QuotaModel)
@@ -47,17 +53,26 @@ async def chat(
     if (
         chat_request.ff
         and chat_request.ff not in PUBLIC_PROFILES
-        and user.user_type
-        not in {
-            UserType.ADMIN,
-            UserType.SUPERUSER,
-            UserType.MACHINE,
-        }
+        and user.user_type not in _ADMIN_USER_TYPES
     ):
         raise HTTPException(
             status_code=403,
             detail=f"Feature flag {chat_request.ff!r} requires admin access",
         )
+    if chat_request.model:
+        if user.user_type not in _ADMIN_USER_TYPES:
+            raise HTTPException(
+                status_code=403,
+                detail="Selecting the agent model requires admin access",
+            )
+        if chat_request.model not in MODEL_REGISTRY:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Unknown model {chat_request.model!r}. "
+                    f"Available models: {AVAILABLE_MODELS}"
+                ),
+            )
     bind_request_logging_context(
         thread_id=chat_request.thread_id,
         session_id=chat_request.session_id,
@@ -129,6 +144,7 @@ async def chat(
                     langfuse_metadata=langfuse_metadata,
                     user=user_dict,
                     ff=chat_request.ff,
+                    model=chat_request.model,
                 ),
             ),
             media_type="application/x-ndjson",

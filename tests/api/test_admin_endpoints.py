@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy import select
 
+from src.agent.llms import MODEL_REGISTRY
 from src.api.app import app
 from src.api.data_models import UserOrm, UserType
 from src.api.repositories.dashboard_area_repository import (
@@ -19,6 +20,7 @@ from src.api.repositories.dashboard_area_repository import (
 from src.api.repositories.subscription_repository import (
     get_subscription_repository,
 )
+from src.api.routers.admin import _EXPORT_COLUMNS
 from src.api.services.dashboard_areas import (
     DashboardArea,
     DashboardAreaRepository,
@@ -735,33 +737,7 @@ async def test_superuser_can_view_other_users_private_threads(
 
 # --- GET /api/admin/users/export ------------------------------------------
 
-EXPORT_COLUMNS = [
-    "id",
-    "name",
-    "email",
-    "created_at",
-    "updated_at",
-    "user_type",
-    "first_name",
-    "last_name",
-    "profile_description",
-    "sector_code",
-    "role_code",
-    "job_title",
-    "company_organization",
-    "country_code",
-    "preferred_language_code",
-    "gis_expertise_level",
-    "areas_of_interest",
-    "has_profile",
-    "topics",
-    "receive_news_emails",
-    "help_test_features",
-    "terms_accepted_at",
-    "terms_version",
-    "first_seen_at",
-    "rw_apps",
-]
+EXPORT_COLUMNS = list(_EXPORT_COLUMNS)
 
 
 @pytest.mark.asyncio
@@ -1142,6 +1118,87 @@ async def test_ff_allowed_for_admin(client, auth_override, admin_user_factory):
         )
 
     assert response.status_code == 200
+
+
+async def _post_chat(client, thread_id: str, **fields):
+    with patch("src.api.routers.chat.stream_chat", _mock_stream):
+        return await client.post(
+            "/api/chat",
+            json={"query": "test", "thread_id": thread_id, **fields},
+            headers={"Authorization": "Bearer test-token"},
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("user_type", [UserType.REGULAR, UserType.PRO])
+@pytest.mark.parametrize("ff", [None, "lgms"])
+async def test_model_rejected_for_non_admins(
+    client, auth_override, user_type, ff
+):
+    """Regular and pro users cannot choose the agent model, even with a public profile."""
+    user = await _seed_user(
+        f"model-{user_type.value}-{ff}",
+        f"model_{user_type.value}_{ff}@example.com",
+        user_type,
+    )
+    auth_override(user.id)
+
+    response = await _post_chat(
+        client, f"model-{user_type.value}-{ff}-thread", ff=ff, model="sonnet"
+    )
+
+    assert response.status_code == 403
+    assert "model" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "user_type", [UserType.ADMIN, UserType.SUPERUSER, UserType.MACHINE]
+)
+@pytest.mark.parametrize("ff", [None, "experimental"])
+async def test_model_allowed_for_admins(client, auth_override, user_type, ff):
+    user = await _seed_user(
+        f"model-ok-{user_type.value}-{ff}",
+        f"model_ok_{user_type.value}_{ff}@example.com",
+        user_type,
+    )
+    auth_override(user.id)
+
+    response = await _post_chat(
+        client, f"model-ok-{user_type.value}-{ff}-thread", ff=ff, model="haiku"
+    )
+
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_openrouter_model_allowed_for_admins(
+    client, auth_override, admin_user_factory, monkeypatch
+):
+    """An "or:" slug passes the registry check like any other model."""
+    monkeypatch.setitem(MODEL_REGISTRY, "or:qwen4-35b-a3b", object())
+    admin = await admin_user_factory("model-openrouter@example.test")
+    auth_override(admin.id)
+
+    response = await _post_chat(
+        client, "model-openrouter-thread", model="or:qwen4-35b-a3b"
+    )
+
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_unknown_model_rejected_with_400(
+    client, auth_override, admin_user_factory
+):
+    admin = await admin_user_factory("model-unknown@example.test")
+    auth_override(admin.id)
+
+    response = await _post_chat(
+        client, "model-unknown-thread", model="not-a-model"
+    )
+
+    assert response.status_code == 400
 
 
 # --- GET /api/admin/subscriptions ------------------------------------------
