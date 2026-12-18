@@ -1,4 +1,5 @@
 dataset_id: 2
+layer_key: grasslands
 dataset_name: Global natural/semi-natural grassland extent
 context_layers: null
 parameters: null

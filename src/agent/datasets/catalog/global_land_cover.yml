@@ -1,4 +1,5 @@
 dataset_id: 1
+layer_key: land-cover
 dataset_name: Global land cover
 context_layers: null
 parameters: null

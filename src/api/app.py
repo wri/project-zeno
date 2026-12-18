@@ -22,6 +22,7 @@ from src.api.routers import (
     geometry,
     insights,
     jobs,
+    layers,
     metadata,
     subscriptions,
     threads,
@@ -211,6 +212,7 @@ app.include_router(subscriptions.router)
 app.include_router(alerts.router)
 app.include_router(fire_alerts.router)
 app.include_router(metadata.router)
+app.include_router(layers.router)
 app.include_router(admin.router)
 app.include_router(traces.router)
 app.include_router(zap.router)

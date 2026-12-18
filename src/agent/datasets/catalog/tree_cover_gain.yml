@@ -1,4 +1,5 @@
 dataset_id: 5
+layer_key: tree-cover-gain
 dataset_name: Tree cover gain
 context_layers: null
 parameters: null

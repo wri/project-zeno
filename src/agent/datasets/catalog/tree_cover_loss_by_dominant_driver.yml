@@ -1,4 +1,5 @@
 dataset_id: 8
+layer_key: tcl-drivers
 dataset_name: Tree cover loss by dominant driver
 context_layers: null
 parameters:
