@@ -97,13 +97,15 @@ DATASETS = _load_datasets()
 _DATASETS_BY_ID = {d["dataset_id"]: d for d in DATASETS}
 
 
+def catalog_entry(dataset_id: Optional[int]) -> Optional[dict]:
+    """The catalog entry of ``dataset_id``, or None for an unknown id."""
+    return _DATASETS_BY_ID.get(dataset_id) if dataset_id is not None else None
+
+
 def catalog_layers(dataset_id: Optional[int]) -> list[dict]:
     """A dataset's declared primary layers from its catalog yml; empty for
     an unknown id or a dataset that declares no `layers`."""
-    dataset = (
-        _DATASETS_BY_ID.get(dataset_id) if dataset_id is not None else None
-    )
-    return list((dataset or {}).get("layers") or [])
+    return list((catalog_entry(dataset_id) or {}).get("layers") or [])
 
 
 def resolve_selected_layer(

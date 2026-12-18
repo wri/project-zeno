@@ -208,22 +208,21 @@ async def fetch_aoi_bbox(source: str, src_id: str) -> list[float]:
     return await fetch_aoi_bbox_or_none(source, src_id) or WORLD_BBOX
 
 
-async def fetch_aoi_names(
+async def fetch_aois(
     pairs: list[tuple[str, str]],
-) -> dict[tuple[str, str], str]:
-    """Return the names of the AOIs found by ``(source, src_id)``, in one
-    query.
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """Return the ``name``, ``subtype`` and ``bbox`` of the AOIs found by
+    ``(source, src_id)``, in one query.
 
     A pair with no live row is left out, and the caller chooses the
     fallback. Custom areas are mirrored into ``aois`` with the source
-    ``custom``, so they are found too. The lookup is not scoped to a user,
-    so call it only for areas the user's request already reached, such as
-    an analysis that succeeded.
+    ``custom``, so they are found too. The lookup is not scoped to a user:
+    the caller checks who owns a custom area.
     """
     if not pairs:
         return {}
     query = text(
-        "SELECT source, source_id, name FROM aois "
+        "SELECT source, source_id, name, subtype, bbox FROM aois "
         "WHERE source = ANY(:sources) AND source_id = ANY(:src_ids) "
         "AND NOT is_deprecated"
     )
@@ -240,9 +239,20 @@ async def fetch_aoi_names(
     # pair's source with another's id, so keep the pairs asked for.
     wanted = set(pairs)
     return {
-        (source, src_id): name
-        for source, src_id, name in rows
+        (source, src_id): {"name": name, "subtype": subtype, "bbox": bbox}
+        for source, src_id, name, subtype, bbox in rows
         if (source, src_id) in wanted
+    }
+
+
+async def fetch_aoi_names(
+    pairs: list[tuple[str, str]],
+) -> dict[tuple[str, str], str]:
+    """Return the names of the AOIs found by ``(source, src_id)`` (see
+    ``fetch_aois``). Call it only for areas the user's request already
+    reached, such as an analysis that succeeded."""
+    return {
+        pair: aoi["name"] for pair, aoi in (await fetch_aois(pairs)).items()
     }
 
 

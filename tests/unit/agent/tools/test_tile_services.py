@@ -11,6 +11,7 @@ pickDataset.ts) check `layers` themselves for a multi-layer dataset."""
 
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
 from src.agent.datasets.config import DATASETS
@@ -22,8 +23,9 @@ from src.agent.datasets.handlers.analytics_handler import (
 from src.agent.datasets.tiles import (
     get_dataset_layers,
     get_tile_services_for_dataset,
-    with_date_range,
 )
+from src.agent.subagents.pick_dataset.schema import DatasetOption
+from src.agent.subagents.pick_dataset.tool import build_dataset_result
 
 IA_TILE = (
     "https://tiles.globalforestwatch.org/gfw_integrated_alerts/latest/"
@@ -254,83 +256,93 @@ def test_get_dataset_layers_carries_title_and_description():
     assert lulucf.description is None
 
 
-def test_with_date_range_moves_integrated_alerts_tiles_to_new_range():
-    picked = {
-        "dataset_id": INTEGRATED_ALERTS_ID,
-        "dataset_name": "Integrated alerts",
-        "context_layer": None,
-        "selected_layer": None,
-        "parameters": None,
-        "start_date": "2023-12-01",
-        "end_date": "2026-11-06",
-        "tile_url": "https://tiles.example.com/old.png",
-        "layers": [
-            {
-                "name": "Integrated alerts",
-                "tile_url": "https://tiles.example.com/old.png",
-            }
-        ],
-        "context_layers": [],
-        "reason": "Alerts answer the question.",
-    }
+def _option(dataset_id, context_layer=None, parameters=None):
+    return DatasetOption(
+        dataset_id=dataset_id,
+        context_layer=context_layer,
+        parameters=parameters,
+        reason="Given as a dataset reference.",
+    )
 
-    moved = with_date_range(picked, "2025-03-01", "2025-03-31")
 
-    assert moved["start_date"] == "2025-03-01"
-    assert moved["end_date"] == "2025-03-31"
-    assert moved["tile_url"].endswith(
+async def test_a_pull_moves_integrated_alerts_tiles_to_its_range():
+    """pull_data rebuilds the dataset of its dataset_ref for the dates it
+    pulls, so the map shows the alerts of the pulled range."""
+    dataset, clamped = await build_dataset_result(
+        _option(INTEGRATED_ALERTS_ID),
+        "2025-03-01",
+        "2025-03-31",
+        pd.DataFrame(DATASETS),
+    )
+
+    assert (dataset.start_date, dataset.end_date) == (
+        "2025-03-01",
+        "2025-03-31",
+    )
+    assert not clamped
+    assert dataset.tile_url.endswith(
         "&start_date=2025-03-01&end_date=2025-03-31"
     )
-    assert [layer["tile_url"] for layer in moved["layers"]] == [
-        moved["tile_url"]
-    ]
-    assert moved["reason"] == picked["reason"]
-    assert picked["tile_url"] == "https://tiles.example.com/old.png"
+    assert [layer.tile_url for layer in dataset.layers] == [dataset.tile_url]
 
 
-def test_with_date_range_keeps_threshold_and_context_layer():
-    """A dataset selected in the UI can carry parameters without a
-    description; the canopy threshold and context layer must survive."""
-    picked = {
-        "dataset_id": TREE_COVER_LOSS_ID,
-        "dataset_name": "Tree cover loss",
-        "context_layer": "primary_forest",
-        "parameters": [{"name": "canopy_cover", "values": [50]}],
-        "start_date": "2001-01-01",
-        "end_date": "2025-12-31",
-        "tile_url": "https://tiles.example.com/old.png",
-    }
+async def test_a_pull_keeps_threshold_and_context_layer():
+    dataset, _ = await build_dataset_result(
+        _option(
+            TREE_COVER_LOSS_ID,
+            "primary_forest",
+            [{"name": "canopy_cover", "description": "", "values": [50]}],
+        ),
+        "2020-01-01",
+        "2022-12-31",
+        pd.DataFrame(DATASETS),
+    )
 
-    moved = with_date_range(picked, "2020-01-01", "2022-12-31")
-
-    assert "tree_cover_density_threshold=50" in moved["tile_url"]
-    assert moved["tile_url"].endswith("&start_year=2020&end_year=2022")
-    assert [layer["name"] for layer in moved["context_layers"]] == [
+    assert "tree_cover_density_threshold=50" in dataset.tile_url
+    assert dataset.tile_url.endswith("&start_year=2020&end_year=2022")
+    assert [layer.name for layer in dataset.context_layers] == [
         "primary_forest",
         "canopy_cover",
     ]
-    assert moved["parameters"] == picked["parameters"]
-    assert moved["context_layer"] == picked["context_layer"]
+
+
+# The catalog fields that DatasetSelectionResult requires.
+_REQUIRED = ("prompt_instructions", "methodology", "cautions", "citation")
+
+
+def _pull_case(dataset: dict, context_layer):
+    missing = [key for key in _REQUIRED if key not in dataset]
+    marks = (
+        pytest.mark.xfail(
+            reason=f"catalog entry has no {', '.join(missing)}: pick_dataset "
+            "cannot select it either",
+            strict=True,
+        )
+        if missing
+        else ()
+    )
+    return pytest.param(dataset["dataset_id"], context_layer, marks=marks)
 
 
 @pytest.mark.parametrize(
     "dataset_id, context_layer",
     [
-        (ds["dataset_id"], context_layer)
+        _pull_case(ds, context_layer)
         for ds in DATASETS
         for context_layer in [None]
         + [layer["value"] for layer in ds.get("context_layers") or []]
     ],
 )
-async def test_every_catalog_dataset_can_be_moved(dataset_id, context_layer):
-    """pull_data retiles whatever dataset is in state, so a catalog entry
-    that cannot be moved would break every pull of it."""
+async def test_every_catalog_dataset_can_be_pulled(dataset_id, context_layer):
+    """pull_data rebuilds whatever dataset its dataset_ref names, so a
+    catalog entry that cannot be rebuilt would break every pull of it."""
     start, end, _ = await revise_date_range(
         None, None, dataset_id, context_layer
     )
 
-    moved = with_date_range(
-        {"dataset_id": dataset_id, "context_layer": context_layer}, start, end
+    dataset, clamped = await build_dataset_result(
+        _option(dataset_id, context_layer), None, None, pd.DataFrame(DATASETS)
     )
 
-    assert (moved["start_date"], moved["end_date"]) == (start, end)
+    assert (dataset.start_date, dataset.end_date) == (start, end)
+    assert not clamped

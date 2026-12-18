@@ -28,6 +28,9 @@ class _SharedSettings(BaseSettings):
     )
 
     api_base_url: str = Field(default="", alias="API_BASE_URL")
+    # The MCP server of the analysis chain (src/zeno_mcp), which the agent
+    # calls. Empty: the API's own /mcp app, called in process.
+    zeno_mcp_url: str = Field(default="", alias="ZENO_MCP_URL")
 
     # Dataset embeddings database
     dataset_embeddings_db: str = Field(

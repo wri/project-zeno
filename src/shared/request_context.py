@@ -32,6 +32,21 @@ def current_user_id() -> Optional[str]:
     return _current_user_id.get()
 
 
+# The caller's bearer token, so the agent can call the API's own MCP server
+# (src/zeno_mcp) as the same user. Never logged.
+_current_bearer: ContextVar[Optional[str]] = ContextVar(
+    "current_bearer", default=None
+)
+
+
+def set_current_bearer(token: Optional[str]) -> None:
+    _current_bearer.set(token)
+
+
+def current_bearer() -> Optional[str]:
+    return _current_bearer.get()
+
+
 @contextmanager
 def bound_user_id(user_id: Optional[str]) -> Iterator[None]:
     """Bind ``user_id`` for the duration of the ``with`` block; for tests

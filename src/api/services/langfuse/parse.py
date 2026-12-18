@@ -34,6 +34,8 @@ from __future__ import annotations
 import json
 from typing import Any, Optional
 
+from src.agent.display_state import display_state
+
 # Bump on any change to derivation logic; to apply it to existing rows, re-run
 # ingestion for the affected window (`ingest-langfuse-traces --backfill --since`).
 # v3: token columns are sourced from generation observations (all LLM calls in
@@ -249,6 +251,8 @@ def parse_state(output: Any) -> dict[str, Any]:
     # violation). True/False only when output IS a dict, so the drift metric
     # (unrecognized_contract_rate) flags genuinely malformed AgentState shapes.
     recognized = ("messages" in out) if isinstance(output, dict) else None
+    # The chain tools write no state: read the selection from the messages.
+    out = display_state(out)
 
     aoi_sel = out.get("aoi_selection") or {}
     aois = aoi_sel.get("aois") or []

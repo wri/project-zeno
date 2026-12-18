@@ -29,6 +29,8 @@ class PulledStatistics(NamedTuple):
     parameters: Optional[list[dict]]
     context_layer: Optional[str]
     canopy_cover: Optional[int]
+    # aoi_id value of the result -> area name; None when not known.
+    aoi_id_to_name: Optional[dict] = None
 
 
 def add_statistics_row(
@@ -57,6 +59,7 @@ def add_statistics_row(
         parameters=pull.parameters,
         context_layer=pull.context_layer,
         canopy_cover=pull.canopy_cover,
+        aoi_id_to_name=pull.aoi_id_to_name,
     )
     session.add(row)
     return row

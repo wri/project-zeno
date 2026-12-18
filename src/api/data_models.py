@@ -489,6 +489,9 @@ class StatisticsOrm(Base):
     # the selection set. NULL for a dataset that takes none and for pulls
     # stored before this column.
     canopy_cover = Column(Integer, nullable=True)
+    # aoi_id value of the analytics result -> area name, so a pull loaded by
+    # id gets readable chart labels. NULL for pulls stored before the column.
+    aoi_id_to_name = Column(JSONB, nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.now)
 
 

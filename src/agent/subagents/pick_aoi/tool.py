@@ -26,6 +26,7 @@ from src.agent.config import AgentSettings
 from src.agent.i18n import t
 from src.agent.language import DEFAULT_LANGUAGE
 from src.agent.llms import resilient_output
+from src.agent.selection_refs import format_aoi_ref
 from src.agent.subagents.pick_aoi.global_queries import (
     handle_global_request,
     is_global_request,
@@ -1264,9 +1265,12 @@ class Geocoder:
                 },
             )
 
-        tool_message = "Selected AOIs:"
+        tool_message = "Selected AOIs (name, aoi_id):"
         for selected_aoi in final_aois:
-            tool_message += f"\n- {selected_aoi.name}"
+            tool_message += (
+                f"\n- {selected_aoi.name}: "
+                f"{format_aoi_ref(selected_aoi.model_dump())}"
+            )
         if unmatched_places:
             logger.warning(
                 "geocoding_partial_miss",
@@ -1294,6 +1298,11 @@ class Geocoder:
         )
 
         logger.info(f"AOI selection name: {selection_name}")
+        tool_message += (
+            f'\n\nSelection name: "{selection_name}". Pass these aoi_ids '
+            "and this selection_name to pull_data. Reuse them for a later "
+            "question about the same area."
+        )
 
         return Command(
             update={

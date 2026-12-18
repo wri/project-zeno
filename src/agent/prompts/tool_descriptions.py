@@ -15,8 +15,9 @@ _DEFAULT_DASHBOARD = (
 
 TOOL_DESCRIPTIONS: dict[str, str] = {
     "pick_aoi": (
-        "Resolve the place in the request to the area of interest (AOI) in "
-        "state (geocoding subagent). Pass the user's full request about the "
+        "Resolve the place in the request to the area of interest (AOI) "
+        "(geocoding subagent). Returns the `aoi_ids` and the "
+        "`selection_name` to pass to `pull_data`. Pass the user's full request about the "
         'area to analyze, not only the place name, for example "tree cover '
         'loss in Pará, Brazil", "which province of the DRC had the most '
         'alerts", "forest loss worldwide". The words around the place ("each '
@@ -45,7 +46,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
         "(drivers, land cover change and so on) or a parameter. A "
         'dataset-only request ("use tree cover loss by driver") needs no '
         "AOI: do not ask for a place. Can return no dataset, or only "
-        "alternatives."
+        "alternatives. Returns the `dataset_ref` to pass to `pull_data`."
     ),
     "inspect_view_context": (
         "Return what the user sees in the app: the page, the map viewport, "

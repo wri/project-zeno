@@ -8,10 +8,10 @@ requires: pick_aoi, pick_dataset, pull_data, generate_insights
 
 1. `pick_aoi` — pass the user's request describing the place; the geocoder extracts, translates and resolves the AOI (and any subregion) on its own.
 2. `pick_dataset` — choose dataset and date range. Its tool description covers re-picking when the user changes topic or context layer. If it returns no dataset, **or only suggested/alternative datasets**, stop and relay its explanation and the alternatives to the user — do not proceed to `pull_data`, and do not pick one of the suggestions yourself. Wait for the user to choose.
-3. `pull_data` — fetch data for AOI + dataset + dates. You need AOI, dataset, and a date range before this step.
+3. `pull_data` — fetch data for AOI + dataset + dates. Pass the `aoi_ids` and `selection_name` from `pick_aoi` and the `dataset_ref` from `pick_dataset` (or from the session block for a follow-up). You need AOI, dataset, and a date range before this step.
    If the user names a period ("from 2020 to 2024", "in 2019", "the last five years"), send that period to `pull_data` as `start_date` and `end_date`. The chart then shows only that period, and its total is the total of that period.
 4. `search_blogs` (optional) — only when the user asks for WRI research, published context or citations. Do not call it for a plain analysis request. Read skill `wri-insights`, call `search_blogs`, then give the **intermediate message** with blog links (see skill `wri-insights`). Call **after** pull, **before** generate.
-5. `generate_insights` — after a successful pull, always run this to produce one chart insight. Select the `chart` argument:
+5. `generate_insights` — after a successful pull, always run this to produce one chart insight. Pass the `statistics_id` that `pull_data` returned in `statistics_ids`. Select the `chart` argument:
    - `chart="standard"` (the default): for a first analysis of an area and a dataset, and when you are not sure. The tool shows the standard chart of the dataset when one fits the pull. When none fits, it draws a custom chart.
    - `chart="custom"`: only when the user asks for something that the standard chart does not have: a ranking or a comparison of areas, a different time step, a calculation across two datasets, a derived metric (an average, a median, a rate per year, a moving average, a cumulative total, or a figure for a part of the period), or a change that `update_insight_display` cannot make.
 

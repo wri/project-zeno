@@ -25,6 +25,7 @@ from src.agent.datasets.curated_only import (
     CURATED_ONLY_RESTYLE_REFUSED,
     is_curated_only,
 )
+from src.agent.display_state import display_state
 from src.agent.subagents.analyst.charts.color_resolver import (
     resolve_chart_colors,
 )
@@ -181,7 +182,7 @@ async def update_insight_display(
     send_nudge(nudge_type="insight_choice", options=["Create a new insight",
     "Update the current insight"]) and wait for their answer first.
     """
-    target_id = insight_id or (state or {}).get("insight_id")
+    target_id = insight_id or display_state(state).get("insight_id")
     if not target_id:
         return error_command(
             "No insight to update. Generate an insight first, or pass an "

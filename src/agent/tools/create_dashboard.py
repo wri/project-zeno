@@ -15,6 +15,7 @@ from langchain_core.tools.base import InjectedToolCallId
 from langgraph.prebuilt import InjectedState
 from langgraph.types import Command
 
+from src.agent.display_state import display_state
 from src.agent.tool_spec import ToolCategory, ToolSpec
 from src.agent.tools.common import (
     dashboard_updated_command,
@@ -54,7 +55,7 @@ async def create_dashboard(
     """
     user_id = require_current_user_id("create_dashboard")
 
-    selection = (state or {}).get("aoi_selection") or {}
+    selection = display_state(state).get("aoi_selection") or {}
     aois = selection.get("aois") or []
     if not aois:
         return error_command(
