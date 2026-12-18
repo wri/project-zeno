@@ -16,7 +16,6 @@ from src.api.auth.dependencies import (
 from src.api.config import APISettings
 from src.api.data_models import UserOrm
 from src.api.schemas import (
-    ProfileConfigResponse,
     ProfilePrefillResponse,
     UserModel,
     UserProfileUpdateRequest,
@@ -27,6 +26,7 @@ from src.api.services.profile_prefill import (
     get_profile_prefill,
 )
 from src.api.services.quota import check_quota
+from src.api.user_profile_configs.profile_fields import ProfileConfigResponse
 from src.shared.database import get_session_from_pool_dependency
 
 router = APIRouter()

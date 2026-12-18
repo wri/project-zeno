@@ -160,7 +160,7 @@ async def handle_tool_errors(request, handler):
         )
 
 
-def _build_middleware(fallback_models=FALLBACK_MODELS):
+def _build_middleware(fallback_models):
     """Build the middleware stack: retry -> fallback -> tool error handling.
 
     Middleware execution order and interaction:

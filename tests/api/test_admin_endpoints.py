@@ -19,6 +19,7 @@ from src.api.repositories.dashboard_area_repository import (
 from src.api.repositories.subscription_repository import (
     get_subscription_repository,
 )
+from src.api.routers.admin import _EXPORT_COLUMNS
 from src.api.services.dashboard_areas import (
     DashboardArea,
     DashboardAreaRepository,
@@ -735,33 +736,7 @@ async def test_superuser_can_view_other_users_private_threads(
 
 # --- GET /api/admin/users/export ------------------------------------------
 
-EXPORT_COLUMNS = [
-    "id",
-    "name",
-    "email",
-    "created_at",
-    "updated_at",
-    "user_type",
-    "first_name",
-    "last_name",
-    "profile_description",
-    "sector_code",
-    "role_code",
-    "job_title",
-    "company_organization",
-    "country_code",
-    "preferred_language_code",
-    "gis_expertise_level",
-    "areas_of_interest",
-    "has_profile",
-    "topics",
-    "receive_news_emails",
-    "help_test_features",
-    "terms_accepted_at",
-    "terms_version",
-    "first_seen_at",
-    "rw_apps",
-]
+EXPORT_COLUMNS = list(_EXPORT_COLUMNS)
 
 
 @pytest.mark.asyncio
