@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import types
 import typing
@@ -12,7 +13,8 @@ from langchain_core.messages import HumanMessage, convert_to_messages
 from langchain_core.prompt_values import PromptValue
 from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_google_genai import ChatGoogleGenerativeAI
-from pydantic import BaseModel, ValidationError
+from langchain_openai import ChatOpenAI
+from pydantic import BaseModel, SecretStr, ValidationError
 
 from src.agent.config import AgentSettings
 from src.shared.logging_config import get_logger
@@ -78,14 +80,128 @@ GEMINI_FLASH_LITE_MINIMAL = ChatGoogleGenerativeAI(
 #     max_tokens=None,  # max_tokens=None means no limit
 # )
 
+# OpenRouter
+OPENROUTER_SLUG_PREFIX = "or:"
+
+# OpenRouter models that we benchmarked. They are registered when
+# OPENROUTER_API_KEY is set. OPENROUTER_MODELS adds more.
+# - qwen/qwen4-35b-a3b (2026-12-10): North Star 80.3% on the full
+#   BENCHMARK, against 80.7% for DeepSeek V4.1 Flash and 81.4% for Gemini
+#   Flash, at about $0.0014 for each question (PR #921).
+DEFAULT_OPENROUTER_MODELS = ("qwen/qwen4-35b-a3b",)
+
+
+def parse_openrouter_entry(entry: str) -> tuple[str, list[str]]:
+    """Split an OpenRouter model entry into its model ID and provider pins.
+
+    ``vendor/model`` -> ("vendor/model", []) and lets OpenRouter route.
+    ``vendor/model@google-vertex+parasail`` pins the request to those
+    providers, in that order.
+
+    Pinning matters because OpenRouter routes one model across several
+    providers whose capabilities differ. Some providers do not support tool
+    calling, so a default-routed request can go to a provider that cannot
+    run the agent.
+    """
+    model_id, _, providers = entry.partition("@")
+    pins = [p.strip() for p in providers.split("+") if p.strip()]
+    return model_id.strip(), pins
+
+
+def openrouter_slug(model_id: str, providers: list[str] | None = None) -> str:
+    """Registry slug for an OpenRouter model ID.
+
+    ``qwen/qwen4-35b-a3b`` -> ``or:qwen4-35b-a3b``. Slugs address the
+    registry (MODEL, SMALL_MODEL, FALLBACK_MODELS, the chat ``model``
+    field); the full IDs go to OpenRouter. The prefix keeps these apart from
+    the models above.
+
+    A pinned entry keeps its first provider in the slug
+    (``or:llama-4-maverick@google-vertex``), so a pinned and a default-routed
+    variant of one model can both be registered and compared.
+    """
+    slug = OPENROUTER_SLUG_PREFIX + model_id.split("/", 1)[-1]
+    return f"{slug}@{providers[0]}" if providers else slug
+
+
+def _openrouter_entries() -> list[str]:
+    configured = [
+        part.strip()
+        for part in AgentSettings.openrouter_models.split(",")
+        if part.strip()
+    ]
+    if not os.environ.get("OPENROUTER_API_KEY"):
+        if configured:
+            # Fail at start, not with a confusing 401 on the first turn.
+            raise ValueError(
+                "OPENROUTER_MODELS is set but OPENROUTER_API_KEY is not"
+            )
+        return []
+    return list(dict.fromkeys([*DEFAULT_OPENROUTER_MODELS, *configured]))
+
+
+def build_openrouter_models() -> dict[str, BaseChatModel]:
+    """One ChatOpenAI for each OpenRouter model, keyed by slug.
+
+    The models are DEFAULT_OPENROUTER_MODELS and the ones in
+    OPENROUTER_MODELS. Without OPENROUTER_API_KEY, no OpenRouter model is
+    registered; with OPENROUTER_MODELS set and no key, this raises.
+    OpenRouter serves an OpenAI-compatible API, so ChatOpenAI needs only a
+    base URL.
+    """
+    models: dict[str, BaseChatModel] = {}
+    for entry in _openrouter_entries():
+        # "#<effort>" sets the reasoning effort (for example "#none" turns
+        # thinking off). The slug keeps the suffix, so one model can be
+        # registered with and without thinking.
+        entry, _, effort = entry.partition("#")
+        effort = effort.strip()
+        model_id, providers = parse_openrouter_entry(entry)
+        if not model_id:
+            continue
+        # require_parameters: route only to providers that support every
+        # parameter of the request (tools, structured output). Without it a
+        # request can go to a provider with no tool calling, which looks
+        # like a model failure.
+        extra_body: dict = {"provider": {"require_parameters": True}}
+        if providers:
+            # allow_fallbacks stays on, but "only" limits the candidates, so
+            # a fallback never goes to a provider outside the pinned set.
+            extra_body["provider"].update(
+                {"only": providers, "allow_fallbacks": True}
+            )
+        slug = openrouter_slug(model_id, providers)
+        if effort:
+            extra_body["reasoning"] = {"effort": effort}
+            slug = f"{slug}#{effort}"
+        models[slug] = ChatOpenAI(
+            model=model_id,
+            base_url=AgentSettings.openrouter_base_url,
+            api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
+            temperature=0,
+            max_tokens=AgentSettings.openrouter_max_tokens,
+            max_retries=AgentSettings.llm_max_retries,
+            timeout=300,
+            # Attribution headers: they name the app in the OpenRouter
+            # dashboard and have no other effect.
+            default_headers={
+                "HTTP-Referer": "https://github.com/wri/project-zeno",
+                "X-Title": "project-zeno",
+            },
+            extra_body=extra_body,
+        )
+    return models
+
+
 # Model Registry for dynamic selection
-MODEL_REGISTRY = {
+MODEL_REGISTRY: dict[str, BaseChatModel] = {
     "sonnet": SONNET,
     "haiku": HAIKU,
     "gemini": GEMINI,
     "gemini-flash": GEMINI_FLASH,
     "gemini-flash-lite": GEMINI_FLASH_LITE,
     # "gpt": GPT,
+    **build_openrouter_models(),
 }
 
 # Available models list for frontend

@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy import select
 
+from src.agent.llms import MODEL_REGISTRY
 from src.api.app import app
 from src.api.data_models import UserOrm, UserType
 from src.api.repositories.dashboard_area_repository import (
@@ -1165,6 +1166,22 @@ async def test_model_allowed_for_admins(client, auth_override, user_type, ff):
 
     response = await _post_chat(
         client, f"model-ok-{user_type.value}-{ff}-thread", ff=ff, model="haiku"
+    )
+
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_openrouter_model_allowed_for_admins(
+    client, auth_override, admin_user_factory, monkeypatch
+):
+    """An "or:" slug passes the registry check like any other model."""
+    monkeypatch.setitem(MODEL_REGISTRY, "or:qwen4-35b-a3b", object())
+    admin = await admin_user_factory("model-openrouter@example.test")
+    auth_override(admin.id)
+
+    response = await _post_chat(
+        client, "model-openrouter-thread", model="or:qwen4-35b-a3b"
     )
 
     assert response.status_code == 200

@@ -79,3 +79,18 @@ async def test_fetch_zeno_rejects_an_unknown_model(registry):
             registry=registry,
             checkpointer=InMemorySaver(),
         )
+
+
+async def test_fetch_zeno_accepts_an_openrouter_model(
+    captured_agent_kwargs, registry, monkeypatch
+):
+    openrouter_model = object()
+    monkeypatch.setitem(
+        graph.MODEL_REGISTRY, "or:qwen4-35b-a3b", openrouter_model
+    )
+    await graph.fetch_zeno(
+        model="or:qwen4-35b-a3b",
+        registry=registry,
+        checkpointer=InMemorySaver(),
+    )
+    assert captured_agent_kwargs["model"] is openrouter_model
