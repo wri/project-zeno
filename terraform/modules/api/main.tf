@@ -45,7 +45,9 @@ locals {
   start_command = join(" && ", concat(
     ["mkdir -p /app/data", "cp ${local.sync_dir}/${local.embeddings_db} /app/data/"],
     var.migrate_on_start ? ["/app/db/migrate.sh"] : [],
-    ["exec uv run --no-sync uvicorn src.api.app:app --host 0.0.0.0 --port 8000"],
+    # Keep idle connections open longer than the load balancer does (300s), or
+    # it can reuse one uvicorn has just closed and return a 502.
+    ["exec uv run --no-sync uvicorn src.api.app:app --host 0.0.0.0 --port 8000 --timeout-keep-alive 310"],
   ))
 
   secret_arn_prefix = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter${var.ssm_prefix}"
