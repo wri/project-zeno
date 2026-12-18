@@ -106,10 +106,10 @@ methodology: 'These data were produced in a collaboration between the World Reso
   in the publication. The data is also available on [Google Earth Engine](https://developers.google.com/earth-engine/datasets/catalog/projects_landandcarbon_assets_wri_gdm_drivers_forest_loss_1km_v1_2_2001_2025)
 
   '
-cautions: 'This product does not distinguish between the loss of natural forest and planted trees (e.g., plantations, tree crops, or agroforestry systems). 
-  While tree cover loss associated with the permanent agriculture, hard commodities, and settlements & infrastructure classes 
-  represent a close approximation of deforestation, they do not always represent the conversion of natural forests to other land uses 
-  and in some cases may represent loss of planted trees. Additionally, this product does not monitor regrowth or permanence of loss 
+cautions: 'This product does not distinguish between the loss of natural forest and planted trees (e.g., plantations, tree crops, or agroforestry systems).
+  While tree cover loss associated with the permanent agriculture, hard commodities, and settlements & infrastructure classes
+  represent a close approximation of deforestation, they do not always represent the conversion of natural forests to other land uses
+  and in some cases may represent loss of planted trees. Additionally, this product does not monitor regrowth or permanence of loss
   following each loss event. Similarly, replacement of natural forest with wood fiber plantations is not distinguished from routine harvesting
   within existing plantations established before 2000, as these are both included in the logging class. These data are limited
   in scope to attributing drivers to tree cover loss as mapped by the Hansen et al. 2013 tree cover loss product, and therefore
