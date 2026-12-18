@@ -19,8 +19,8 @@ from src.agent.agent_config import (
     AgentConfigRegistry,
     default_registry,
 )
-from src.agent.feature_flags import parse_ff
 from src.agent.llms import (
+    AVAILABLE_MODELS,
     FALLBACK_MODELS,
     MODEL,
     MODEL_REGISTRY,
@@ -205,14 +205,12 @@ async def fetch_zeno(
     checkpointer: Any = _CHECKPOINTER_UNSET,
     config: Optional[AgentConfig] = None,
     page: Optional[str] = None,
+    model: Optional[str] = None,
 ) -> CompiledStateGraph:
     """Setup the Zeno agent for the given config and feature flag.
 
-    ``ff`` is parsed by ``src.agent.feature_flags.parse_ff``. Its profile
-    token resolves the config via ``registry``; unknown profiles fall back
-    to the registry's default. Its ``model-<name>`` token, when present,
-    replaces MODEL as the agent model; the FALLBACK_MODELS stay, minus the
-    chosen model. An invalid ``ff`` raises ``FeatureFlagError``. Pass a custom ``registry`` in tests to
+    The config is resolved from ``ff`` via ``registry``; unknown flags fall
+    back to the registry's default. Pass a custom ``registry`` in tests to
     inject isolated configs without mutating global state.
 
     ``page`` is the frontend surface for this request (from
@@ -220,29 +218,36 @@ async def fetch_zeno(
     section. The agent is built per request, so a mid-thread page switch
     simply produces the matching prompt on the next request.
 
+    ``model`` is a ``MODEL_REGISTRY`` key. When given, it replaces MODEL as
+    the agent model for this request; the FALLBACK_MODELS stay, minus that
+    model. An unknown name raises ``ValueError``.
+
     By default the Postgres checkpointer is used (API and durable CLI runs).
     Pass an explicit ``checkpointer`` (e.g. ``InMemorySaver()``) for local
     runs without Postgres, or ``None`` for a stateless single-turn agent.
     """
-    flags = parse_ff(ff)
     if config is None:
-        config = registry.resolve(flags.profile)
+        config = registry.resolve(ff)
     set_bound_availability(config.availability())
     logger.info("Agent profile set", profile=config.name)
-    if flags.model is not None:
-        model = MODEL_REGISTRY[flags.model]
-        fallback_models = get_fallback_models(flags.model)
-        logger.info("Agent model set by feature flag", model=flags.model)
-    else:
-        model = MODEL
+    if model is None:
+        agent_model = MODEL
         fallback_models = FALLBACK_MODELS
+    elif model in MODEL_REGISTRY:
+        agent_model = MODEL_REGISTRY[model]
+        fallback_models = get_fallback_models(model)
+        logger.info("Agent model set per request", model=model)
+    else:
+        raise ValueError(
+            f"Unknown model: {model}. Available models: {AVAILABLE_MODELS}"
+        )
     if checkpointer is _CHECKPOINTER_UNSET:
         checkpointer = await fetch_checkpointer()
     mcp_server_tools = await analytics_mcp_server_tools.named(
         config.mcp_server_tools
     )
     zeno_agent = create_agent(
-        model=model,
+        model=agent_model,
         tools=[*config.bound_tools(), *mcp_server_tools],
         state_schema=AgentState,
         system_prompt=config.system_prompt or get_prompt(config, page=page),

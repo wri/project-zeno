@@ -1119,73 +1119,67 @@ async def test_ff_allowed_for_admin(client, auth_override, admin_user_factory):
     assert response.status_code == 200
 
 
-async def _post_chat_with_ff(client, thread_id: str, ff: str):
+async def _post_chat(client, thread_id: str, **fields):
     with patch("src.api.routers.chat.stream_chat", _mock_stream):
         return await client.post(
             "/api/chat",
-            json={"query": "test", "thread_id": thread_id, "ff": ff},
+            json={"query": "test", "thread_id": thread_id, **fields},
             headers={"Authorization": "Bearer test-token"},
         )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("user_type", [UserType.REGULAR, UserType.PRO])
-@pytest.mark.parametrize("ff", ["model-sonnet", "lgms,model-sonnet"])
-async def test_model_ff_rejected_for_non_admins(
+@pytest.mark.parametrize("ff", [None, "lgms"])
+async def test_model_rejected_for_non_admins(
     client, auth_override, user_type, ff
 ):
     """Regular and pro users cannot choose the agent model, even with a public profile."""
     user = await _seed_user(
-        f"ff-model-{user_type.value}-{ff}",
-        f"ff_model_{user_type.value}_{ff.replace(',', '_')}@example.com",
+        f"model-{user_type.value}-{ff}",
+        f"model_{user_type.value}_{ff}@example.com",
         user_type,
     )
     auth_override(user.id)
 
-    response = await _post_chat_with_ff(
-        client, f"ff-model-{user_type.value}-{ff}-thread", ff
+    response = await _post_chat(
+        client, f"model-{user_type.value}-{ff}-thread", ff=ff, model="sonnet"
     )
 
     assert response.status_code == 403
-    assert "model-sonnet" in response.json()["detail"]
+    assert "model" in response.json()["detail"]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "user_type", [UserType.ADMIN, UserType.SUPERUSER, UserType.MACHINE]
 )
-@pytest.mark.parametrize("ff", ["model-haiku", "experimental,model-haiku"])
-async def test_model_ff_allowed_for_admins(
-    client, auth_override, user_type, ff
-):
+@pytest.mark.parametrize("ff", [None, "experimental"])
+async def test_model_allowed_for_admins(client, auth_override, user_type, ff):
     user = await _seed_user(
-        f"ff-model-ok-{user_type.value}-{ff}",
-        f"ff_model_ok_{user_type.value}_{ff.replace(',', '_')}@example.com",
+        f"model-ok-{user_type.value}-{ff}",
+        f"model_ok_{user_type.value}_{ff}@example.com",
         user_type,
     )
     auth_override(user.id)
 
-    response = await _post_chat_with_ff(
-        client, f"ff-model-ok-{user_type.value}-{ff}-thread", ff
+    response = await _post_chat(
+        client, f"model-ok-{user_type.value}-{ff}-thread", ff=ff, model="haiku"
     )
 
     assert response.status_code == 200
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "ff",
-    ["model-not-a-model", "model-sonnet,model-haiku", "experimental,lgms"],
-)
-async def test_invalid_ff_rejected_with_400(
-    client, auth_override, admin_user_factory, ff
+async def test_unknown_model_rejected_with_400(
+    client, auth_override, admin_user_factory
 ):
-    admin = await admin_user_factory(
-        f"ff-invalid-{ff.replace(',', '-')}@example.test"
-    )
+    admin = await admin_user_factory("model-unknown@example.test")
     auth_override(admin.id)
 
-    response = await _post_chat_with_ff(client, f"ff-invalid-{ff}-thread", ff)
+    response = await _post_chat(
+        client, "model-unknown-thread", model="not-a-model"
+    )
 
     assert response.status_code == 400
 

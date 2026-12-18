@@ -32,13 +32,13 @@ from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import select
 
 from src.agent.agent_config import default_registry
-from src.agent.feature_flags import FeatureFlagError, parse_ff
 from src.agent.graph import (
     close_checkpointer_pool,
     fetch_zeno,
     get_checkpointer_pool,
     get_prompt,
 )
+from src.agent.llms import AVAILABLE_MODELS
 from src.agent.tools.pull_data import fetch_statistics_from_url
 from src.api.data_models import UserOrm
 from src.shared.database import (
@@ -619,20 +619,22 @@ async def _fetch_agent(
     use_postgres: bool,
     use_memory: bool,
     ff: Optional[str] = None,
+    model: Optional[str] = None,
 ):
     if ff:
-        config = default_registry.resolve(parse_ff(ff).profile)
+        config = default_registry.resolve(ff)
     else:
         # The production default profile, with only the prompt overridden —
         # so the CLI always binds the same surface as the server.
         config = replace(
             default_registry.resolve(), system_prompt=system_prompt
         )
-    # ``ff`` goes to fetch_zeno too, for its model token.
     if use_postgres:
-        return await fetch_zeno(ff=ff, config=config)
+        return await fetch_zeno(config=config, model=model)
     checkpointer = InMemorySaver() if use_memory else None
-    return await fetch_zeno(ff=ff, config=config, checkpointer=checkpointer)
+    return await fetch_zeno(
+        config=config, checkpointer=checkpointer, model=model
+    )
 
 
 async def _interactive_loop(
@@ -693,6 +695,7 @@ async def _async_main(
     user_email: str,
     verbose: bool,
     ff: Optional[str] = None,
+    model: Optional[str] = None,
     view_context: Optional[dict] = None,
 ) -> None:
     structlog.contextvars.clear_contextvars()
@@ -722,6 +725,7 @@ async def _async_main(
             use_postgres=use_postgres,
             use_memory=use_memory,
             ff=ff,
+            model=model,
         )
         try:
             if is_interactive:
@@ -777,11 +781,13 @@ async def _async_main(
 )
 @click.option(
     "--ff",
-    help=(
-        "Feature flags, comma-separated: a named agent profile from the "
-        "registry (e.g. 'experimental') and/or 'model-<name>' to drive the "
-        "agent with a registered model (e.g. 'experimental,model-sonnet')."
-    ),
+    help="Feature flag: load a named agent profile from the registry (e.g. 'cat').",
+)
+@click.option(
+    "--model",
+    type=click.Choice(AVAILABLE_MODELS),
+    default=None,
+    help="Drive the agent with this registered model instead of MODEL.",
 )
 @click.option(
     "--show-prompt",
@@ -835,6 +841,7 @@ def main(
     prompt: Optional[str],
     prompt_file: Optional[Path],
     ff: Optional[str],
+    model: Optional[str],
     show_prompt: bool,
     thread_id: Optional[str],
     checkpoint: bool,
@@ -854,11 +861,6 @@ def main(
         raise click.UsageError(
             "Use only one of --ff or --prompt/--prompt-file."
         )
-    if ff:
-        try:
-            parse_ff(ff)
-        except FeatureFlagError as e:
-            raise click.UsageError(str(e))
 
     system_prompt = _resolve_system_prompt(prompt, prompt_file)
     view_context = _resolve_view_context(view_context_arg)
@@ -877,6 +879,7 @@ def main(
                 user_email=resolved_user_email,
                 verbose=verbose,
                 ff=ff,
+                model=model,
                 view_context=view_context,
             )
         )

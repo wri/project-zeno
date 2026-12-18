@@ -1,4 +1,4 @@
-"""Tests for parsing ``ff`` and for the model that ``ff`` selects."""
+"""Tests for the ``model`` that selects the agent model per request."""
 
 import pytest
 from langchain.agents.middleware import ModelFallbackMiddleware
@@ -7,52 +7,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from src.agent import graph
 from src.agent.agent_config import AgentConfig, AgentConfigRegistry
 from src.agent.config import AgentSettings
-from src.agent.feature_flags import FeatureFlagError, FeatureFlags, parse_ff
 from src.agent.llms import MODEL_REGISTRY
-
-
-@pytest.mark.parametrize(
-    "ff, expected",
-    [
-        (None, FeatureFlags()),
-        ("", FeatureFlags()),
-        ("experimental", FeatureFlags(profile="experimental")),
-        ("model-sonnet", FeatureFlags(model="sonnet")),
-        (
-            "lgms,model-gemini-flash",
-            FeatureFlags(profile="lgms", model="gemini-flash"),
-        ),
-        (
-            "model-haiku,experimental",
-            FeatureFlags(profile="experimental", model="haiku"),
-        ),
-        (
-            " experimental , ,model-gemini ",
-            FeatureFlags("experimental", "gemini"),
-        ),
-    ],
-)
-def test_parse_ff(ff, expected):
-    assert parse_ff(ff) == expected
-
-
-def test_every_registered_model_can_be_selected():
-    for name in MODEL_REGISTRY:
-        assert parse_ff(f"model-{name}").model == name
-
-
-@pytest.mark.parametrize(
-    "ff",
-    [
-        "model-not-a-model",
-        "model-",
-        "model-sonnet,model-haiku",
-        "experimental,lgms",
-    ],
-)
-def test_parse_ff_rejects_invalid_values(ff):
-    with pytest.raises(FeatureFlagError):
-        parse_ff(ff)
 
 
 @pytest.fixture
@@ -76,11 +31,12 @@ def registry():
     return registry
 
 
-async def test_fetch_zeno_uses_the_model_named_by_ff(
+async def test_fetch_zeno_uses_the_selected_model(
     captured_agent_kwargs, registry
 ):
     await graph.fetch_zeno(
-        ff="other,model-haiku",
+        ff="other",
+        model="haiku",
         registry=registry,
         checkpointer=InMemorySaver(),
     )
@@ -88,7 +44,7 @@ async def test_fetch_zeno_uses_the_model_named_by_ff(
     assert captured_agent_kwargs["system_prompt"] == "Other."
 
 
-async def test_fetch_zeno_uses_the_default_model_without_a_model_flag(
+async def test_fetch_zeno_uses_the_default_model_without_a_model(
     captured_agent_kwargs, registry
 ):
     await graph.fetch_zeno(
@@ -97,14 +53,14 @@ async def test_fetch_zeno_uses_the_default_model_without_a_model_flag(
     assert captured_agent_kwargs["model"] is graph.MODEL
 
 
-async def test_fetch_zeno_drops_the_chosen_model_from_the_fallbacks(
+async def test_fetch_zeno_drops_the_selected_model_from_the_fallbacks(
     captured_agent_kwargs, registry, monkeypatch
 ):
     monkeypatch.setattr(
         AgentSettings, "fallback_models", "gemini-flash,gemini-flash-lite"
     )
     await graph.fetch_zeno(
-        ff="model-gemini-flash",
+        model="gemini-flash",
         registry=registry,
         checkpointer=InMemorySaver(),
     )
@@ -117,9 +73,9 @@ async def test_fetch_zeno_drops_the_chosen_model_from_the_fallbacks(
 
 
 async def test_fetch_zeno_rejects_an_unknown_model(registry):
-    with pytest.raises(FeatureFlagError):
+    with pytest.raises(ValueError, match="Unknown model"):
         await graph.fetch_zeno(
-            ff="model-not-a-model",
+            model="not-a-model",
             registry=registry,
             checkpointer=InMemorySaver(),
         )

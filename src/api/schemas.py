@@ -449,17 +449,25 @@ class ChatRequest(BaseModel):
     # Pure UI actions - no query
     ui_action_only: Optional[bool] = False
 
-    # Feature flags: the agent tool profile and, for admins, the agent model
-    # for this request (see src/agent/feature_flags.py).
+    # Feature flag: selects the agent tool profile for this request.
     ff: Optional[str] = Field(
         None,
+        max_length=64,
+        pattern=r"^[a-z0-9][a-z0-9-]*$",
+        description="Feature flag selecting the agent profile (slug: lowercase, digits, hyphens)",
+    )
+
+    # The model that drives the agent for this request (admins only).
+    # No slug pattern: the router checks the name against MODEL_REGISTRY,
+    # whose keys can hold ":" and "." (OpenRouter slugs such as
+    # "or:deepseek-v4.1-flash").
+    model: Optional[str] = Field(
+        None,
         max_length=128,
-        pattern=r"^[a-z0-9][a-z0-9._:-]*(,[a-z0-9][a-z0-9._:-]*)*$",
         description=(
-            "Comma-separated feature flags: at most one agent profile name "
-            "and at most one 'model-<name>' token that selects a registered "
-            "model to drive the agent (admin, superuser and machine users only). "
-            "Example: 'experimental,model-sonnet'."
+            "Name of a registered model (a MODEL_REGISTRY key, such as "
+            "'sonnet') that drives the agent for this request instead of the "
+            "MODEL setting. Admin, superuser and machine users only."
         ),
     )
 
