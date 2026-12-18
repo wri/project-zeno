@@ -143,3 +143,16 @@ def test_the_pick_aoi_description_asks_for_the_full_request():
     description = TOOL_DESCRIPTIONS["pick_aoi"]
     assert "full request" in description
     assert "not only the place name" in description
+
+
+def test_only_the_monitoring_profile_answers_alerts_without_insights():
+    from src.agent.agent_config import MONITORING_PROFILE
+
+    guidance = "`list_monitored_dashboards`"
+    monitoring = get_prompt(default_registry.resolve(MONITORING_PROFILE))
+    assert guidance in monitoring
+    assert guidance not in get_prompt(
+        default_registry.resolve(DEFAULT_PROFILE)
+    )
+    # On a dashboard page, the agent reads only the dashboard on screen.
+    assert "`get_dashboard`" in monitoring

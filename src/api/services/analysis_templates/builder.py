@@ -62,6 +62,7 @@ from src.api.services.analysis_templates.models import (
     AlertsWidgetSpec,
     AnalysisTemplate,
     ChartWidgetSpec,
+    FireAlertsWidgetSpec,
     ImageryWidgetSpec,
     LayerWidgetSpec,
     NaturalForestLossWidgetSpec,
@@ -87,11 +88,17 @@ from src.api.services.dashboard_alerts import (
     AnalyticsAlertsSource,
 )
 from src.api.services.dashboard_aoi import dashboard_aoi
+from src.api.services.fire_alerts_list import (
+    AnalyticsFireAlertsLatestDate,
+    FireAlertsList,
+    FireAlertsListService,
+)
 from src.api.services.widget_configs import (
     dataset_config,
     imagery_config,
     widget_config,
 )
+from src.shared.geocoding_helpers import fetch_aoi_bbox_or_none
 from src.shared.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -107,6 +114,10 @@ class NoAreaError(TemplateError):
 
 class WidgetFailedError(TemplateError):
     """A required widget failed, for example the analytics pull."""
+
+
+class PeriodUnavailableError(TemplateError):
+    """The day the template's period ends on could not be read."""
 
 
 class DashboardGoneError(TemplateError):
@@ -182,8 +193,9 @@ class _SharedPulls(DataSourceHandler):
 class BuildContext:
     """What every widget builder reads. ``aoi`` is the dashboard's first
     AOI as a reference dict; a builder must copy it before use. ``handler``
-    is the build's analytics handler, shared by all its builders, and
-    ``latest_alerts`` reads the integrated alerts' latest date."""
+    is the build's analytics handler, shared by all its builders;
+    ``latest_alerts`` and ``latest_fire_alerts`` read the newest date of
+    the integrated and the fire alerts data."""
 
     aoi: dict
     start: date
@@ -191,6 +203,7 @@ class BuildContext:
     language: str
     handler: DataSourceHandler
     latest_alerts: LatestAlertDateSource
+    latest_fire_alerts: LatestAlertDateSource
 
 
 @dataclass
@@ -560,6 +573,24 @@ async def _alerts_fact(
     )
 
 
+def _alerts_widget_config(context: BuildContext, snapshot: dict) -> dict:
+    """Build the config of a live alerts list widget, the shape the
+    frontend reads for both alert lists: the area, the period length and
+    the map layer."""
+    return {
+        "alerts": {
+            "aoi": {
+                key: context.aoi[key]
+                for key in ("source", "src_id", "subtype", "name")
+            },
+            # The length of the template's period, which the chart shares,
+            # both ends counted.
+            "days": (context.end - context.start).days + 1,
+        },
+        "dataset": snapshot,
+    }
+
+
 async def _build_alerts(
     spec: AlertsWidgetSpec, context: BuildContext
 ) -> BuiltWidget:
@@ -593,18 +624,7 @@ async def _build_alerts(
     return BuiltWidget(
         widget=SectionWidget(
             widget_type="alerts",
-            config={
-                "alerts": {
-                    "aoi": {
-                        key: context.aoi[key]
-                        for key in ("source", "src_id", "subtype", "name")
-                    },
-                    # The length of the template's period, which the chart
-                    # shares, both ends counted.
-                    "days": (context.end - context.start).days + 1,
-                },
-                "dataset": snapshot,
-            },
+            config=_alerts_widget_config(context, snapshot),
         ),
         summary=(
             f"alerts list and map: {record['dataset_name']}, high and "
@@ -615,15 +635,78 @@ async def _build_alerts(
     )
 
 
+async def _fire_alerts_fact(
+    fires: FireAlertsList, context: BuildContext
+) -> str:
+    """The fire alert detections of the period, without the area's name:
+    the section's description does not name it."""
+    values = {
+        "start_date": fires.start_date.isoformat(),
+        "end_date": fires.end_date.isoformat(),
+    }
+    days_with_fires = [row for row in fires.rows if row.total]
+    if not days_with_fires:
+        return await t(
+            "analysis_template.fire_alerts.none", context.language, **values
+        )
+    return await t(
+        "analysis_template.fire_alerts.period",
+        context.language,
+        count=fires.total_alert_count,
+        days=len(days_with_fires),
+        **values,
+    )
+
+
+async def _build_fire_alerts(
+    spec: FireAlertsWidgetSpec, context: BuildContext
+) -> BuiltWidget:
+    """The live fire alerts list and its map: the area, the period length
+    and the fire alerts layer. The frontend fetches the rows, so none are
+    stored; the one pull here gives the period's detections as a fact."""
+    record = _dataset_record(spec.dataset_id)
+    try:
+        fires = await FireAlertsListService(
+            context.handler, context.latest_fire_alerts
+        ).list(context.aoi, context.start, context.end)
+    except (UnsupportedAreaError, InvalidWindowError) as error:
+        raise WidgetFailedError(str(error)) from error
+    except AlertsUnavailableError as error:
+        raise WidgetFailedError(
+            f"Could not get {record['dataset_name']} data for "
+            f"'{context.aoi['name']}': {error}"
+        ) from error
+    start, end = fires.start_date.isoformat(), fires.end_date.isoformat()
+    return BuiltWidget(
+        widget=SectionWidget(
+            widget_type="fire_alerts",
+            config=_alerts_widget_config(
+                context, _layer_snapshot(spec.dataset_id, None, start, end)
+            ),
+        ),
+        summary=(
+            f"fire alerts list and map: {record['dataset_name']}, low, "
+            f"nominal and high confidence, {start} to {end}"
+        ),
+        facts=[await _fire_alerts_fact(fires, context)],
+        period=(start, end),
+    )
+
+
 _IMAGERY_PROVIDER = Sentinel2ImageryProvider()
 
 
 async def _build_imagery(
     spec: ImageryWidgetSpec, context: BuildContext
 ) -> BuiltWidget:
+    # The dashboard AOI has no bbox, and the provider needs one to refuse an
+    # area that is too large. Without a bbox the provider skips that check,
+    # so a missing bbox does not refuse a small area with a wrong number.
+    aoi = dict(context.aoi)
+    aoi["bbox"] = await fetch_aoi_bbox_or_none(aoi["source"], aoi["src_id"])
     result = await _IMAGERY_PROVIDER.get_imagery(
         ImageryRequest(
-            aois=[dict(context.aoi)],
+            aois=[aoi],
             target_date=context.end,
             language=context.language,
             window_days=spec.window_days,
@@ -672,6 +755,7 @@ _BUILDERS: dict[str, Callable[..., Awaitable[BuiltWidget]]] = {
     "imagery": _build_imagery,
     "natural_forest_loss": _build_natural_forest_loss,
     "alerts": _build_alerts,
+    "fire_alerts": _build_fire_alerts,
     "text": _build_text,
 }
 
@@ -703,6 +787,34 @@ async def _run_builder(spec, context: BuildContext):
     return built
 
 
+async def read_period_end(
+    period_end: str,
+    today: date,
+    handler: DataSourceHandler,
+    latest_alerts: LatestAlertDateSource,
+    latest_fire_alerts: LatestAlertDateSource,
+) -> date:
+    """Read the day a template's period ends on. When the integrated alerts
+    date cannot be read, the build goes on with today. A fire alerts
+    template raises ``PeriodUnavailableError`` instead: a guessed end would
+    show zeros for days the data may not reach."""
+    if period_end == "latest_alert":
+        return (
+            await AlertsListService(
+                handler, latest_alerts
+            ).resolve_latest_alert_date(today)
+            or today
+        )
+    if period_end == "latest_fire_alert":
+        try:
+            return await latest_fire_alerts.latest_alert_date()
+        except AlertsUnavailableError as error:
+            raise PeriodUnavailableError(
+                f"Could not read the latest fire alerts date: {error}"
+            ) from error
+    return today
+
+
 async def apply_template(
     dashboard: DashboardOrm,
     template: AnalysisTemplate,
@@ -726,15 +838,14 @@ async def apply_template(
     analytics = AnalyticsHandler()
     handler = _SharedPulls(analytics)
     latest_alerts = AnalyticsAlertsSource(analytics, analytics.BASE_URL)
-    period_end = today
-    if template.period_end == "latest_alert":
-        # Today when the date cannot be read: the build goes on.
-        period_end = (
-            await AlertsListService(
-                handler, latest_alerts
-            ).resolve_latest_alert_date(today)
-            or today
-        )
+    latest_fire_alerts = AnalyticsFireAlertsLatestDate(analytics.BASE_URL)
+    period_end = await read_period_end(
+        template.period_end,
+        today,
+        handler,
+        latest_alerts,
+        latest_fire_alerts,
+    )
     start, end = args.period(period_end)
     context = BuildContext(
         aoi=aoi,
@@ -743,6 +854,7 @@ async def apply_template(
         language=language or DEFAULT_LANGUAGE,
         handler=handler,
         latest_alerts=latest_alerts,
+        latest_fire_alerts=latest_fire_alerts,
     )
     logger.info(
         "analysis_template_build_started",

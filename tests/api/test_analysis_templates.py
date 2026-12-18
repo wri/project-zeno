@@ -5,12 +5,14 @@ database writes are real.
 """
 
 from contextlib import contextmanager
+from datetime import date, timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy import delete, func, select
 
 from src.agent.datasets.handlers.base import DataPullResult
+from src.agent.imagery import Sentinel2ImageryProvider
 from src.agent.imagery.base import ImageryProviderResult
 from src.agent.models import ImageryState
 from src.api.data_models import (
@@ -20,6 +22,7 @@ from src.api.data_models import (
 )
 from src.api.services.analysis_templates import builder
 from src.api.services.analysis_templates.registry import (
+    FiresNrtMonitoringArgs,
     ForestLossDriversArgs,
     NrtMonitoringArgs,
     Post2020ForestLossArgs,
@@ -118,6 +121,12 @@ async def test_list_templates(client, auth_override):
             "label": "Near-real-time monitoring",
             "args_schema": NrtMonitoringArgs.model_json_schema(),
             "widgets": ["chart", "alerts", "imagery"],
+        },
+        {
+            "name": "fires-nrt-monitoring",
+            "label": "Fires near-real-time monitoring",
+            "args_schema": FiresNrtMonitoringArgs.model_json_schema(),
+            "widgets": ["chart", "fire_alerts", "imagery"],
         },
         {
             "name": "post-2020-forest-loss",
@@ -300,23 +309,35 @@ async def test_apply_forest_loss_drivers(client, auth_override):
 async def test_post_2020_forest_loss_without_imagery_for_a_large_area(
     client, auth_override
 ):
-    """The mosaic service refuses an area over its size limit; the section
-    is then built without the imagery."""
+    """The real Sentinel-2 provider refuses an area over its size limit; the
+    section is then built without the imagery."""
     user = await _create_user("template-post-2020-large")
     auth_override(user.id)
     dashboard = await _create_dashboard(client)
-    too_large = ImageryProviderResult(
-        status="error", message="The area is too large for imagery."
-    )
 
-    with _sources(pulls=_split_pulls(), imagery=too_large):
+    with (
+        _sources(pulls=_split_pulls()),
+        # Undo the mock of _sources, so the provider's area check runs.
+        patch.object(
+            builder._IMAGERY_PROVIDER,
+            "get_imagery",
+            Sentinel2ImageryProvider().get_imagery,
+        ),
+        # Paraná's bbox: about 311,000 km².
+        patch.object(
+            builder,
+            "fetch_aoi_bbox_or_none",
+            AsyncMock(return_value=[-54.6, -26.7, -48.0, -22.5]),
+        ),
+    ):
         response = await _apply(
             client, dashboard["id"], template="post-2020-forest-loss"
         )
 
     assert response.status_code == 201
     body = response.json()
-    assert body["warnings"] == ["The area is too large for imagery."]
+    (warning,) = body["warnings"]
+    assert "50\u202f000 km²" in warning
     assert [w["widget_type"] for w in body["dashboard"]["widgets"]] == [
         "insight",
         "map",
@@ -495,3 +516,57 @@ async def test_template_section_is_editable(client, auth_override):
     assert len(after["widgets"]) == 3
     assert all(w["section_id"] is None for w in after["widgets"])
     assert await _count(InsightOrm) == 1
+
+
+# The build counts back from today: a day inside its 14-day period.
+FIRE_DAY = (date.today() - timedelta(days=3)).isoformat()
+FIRE_ROWS = {
+    "alert_date": [FIRE_DAY, FIRE_DAY],
+    "alert_confidence": ["nominal", "high"],
+    "alert_count": [4, 1],
+}
+CUSTOM_AREA = {
+    "source": "custom",
+    "src_id": "9f1c2b7e-0000-4000-8000-000000000001",
+    "subtype": "custom-area",
+    "name": "My forest",
+}
+
+
+@pytest.mark.parametrize(
+    "aoi",
+    [None, CUSTOM_AREA],
+    ids=["admin", "custom"],
+)
+@pytest.mark.asyncio
+async def test_apply_fires_nrt_monitoring(client, auth_override, aoi):
+    user = await _create_user(f"fires-owner-{'custom' if aoi else 'admin'}")
+    auth_override(user.id)
+    dashboard = await _create_dashboard(client, aois=[aoi] if aoi else None)
+
+    with (
+        _sources(rows=FIRE_ROWS),
+        patch.object(
+            builder.AnalyticsFireAlertsLatestDate,
+            "latest_alert_date",
+            AsyncMock(return_value=date.today()),
+        ),
+    ):
+        response = await _apply(
+            client, dashboard["id"], template="fires-nrt-monitoring"
+        )
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["warnings"] == []
+    widgets = body["dashboard"]["widgets"]
+    assert [w["widget_type"] for w in widgets] == [
+        "insight",
+        "fire_alerts",
+        "map",
+    ]
+    chart = widgets[0]["insight"]["charts"][0]
+    # 30 days, every one with a count, 0 on the days without fires.
+    assert len(chart["chart_data"]) == 30
+    assert widgets[1]["config"]["dataset"]["dataset_id"] == 13
+    assert widgets[1]["config"]["alerts"]["days"] == 30

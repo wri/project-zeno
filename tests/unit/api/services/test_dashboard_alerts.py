@@ -18,6 +18,8 @@ from src.api.services.dashboard_alerts import (
     latest_alert_week,
 )
 
+pytestmark = pytest.mark.usefixtures("clear_latest_alert_date_cache")
+
 PARANA = {
     "source": "gadm",
     "src_id": "BRA.16_1",
@@ -131,13 +133,6 @@ class FakeHandler(DataSourceHandler):
 
 def _service(source):
     return DashboardAlertsService(source, today=lambda: MONDAY)
-
-
-@pytest.fixture(autouse=True)
-def clear_latest_alert_date_cache():
-    dashboard_alerts._latest_alert_date_cache.clear()
-    yield
-    dashboard_alerts._latest_alert_date_cache.clear()
 
 
 def _latest_source(handler_response):

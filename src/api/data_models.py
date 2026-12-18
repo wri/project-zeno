@@ -580,6 +580,10 @@ class DashboardOrm(Base):
     eligible_for_subscription = Column(
         Boolean, nullable=False, server_default="false"
     )
+    # The same for a fires (VIIRS) chart or map and the fires subscription.
+    eligible_for_viirs_subscription = Column(
+        Boolean, nullable=False, server_default="false"
+    )
     created_at = Column(DateTime, nullable=False, default=datetime.now)
     updated_at = Column(
         DateTime,

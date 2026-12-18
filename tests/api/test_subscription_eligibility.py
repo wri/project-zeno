@@ -117,7 +117,10 @@ async def test_removing_the_last_alerts_widget_turns_email_off(
 
     after = await _dashboard(client, dashboard["id"])
     assert after["eligible_for_subscription"] is False
-    assert after["subscriptions"] == {"integrated_alerts": {"channels": []}}
+    assert after["subscriptions"] == {
+        "integrated_alerts": {"channels": []},
+        "viirs": {"channels": []},
+    }
     assert await PostgresSubscriptionRepository().list_active() == []
 
 

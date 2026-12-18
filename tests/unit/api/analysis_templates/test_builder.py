@@ -15,6 +15,7 @@ from src.agent.datasets.handlers.analytics_handler import (
     INTEGRATED_ALERTS_LAND_FILTERS,
     TREE_COVER_LOSS_BY_DRIVER_ID,
     TREE_COVER_LOSS_ID,
+    VIIRS_FIRE_ALERTS_ID,
 )
 from src.agent.datasets.handlers.base import DataPullResult
 from src.agent.i18n import MESSAGES
@@ -119,6 +120,8 @@ def _patches(
         pull=AsyncMock(return_value=pull or _pull()),
         latest=AsyncMock(side_effect=latest.latest_alert_date),
         imagery=AsyncMock(return_value=imagery or _imagery()),
+        # A bbox well under the imagery area limit (about Curitiba).
+        bbox=AsyncMock(return_value=[-49.4, -25.6, -49.1, -25.3]),
         write=AsyncMock(return_value=written),
         text=AsyncMock(return_value=("Alerts in Paraná", "What it shows.")),
     )
@@ -140,6 +143,7 @@ def _patches(
             builder.AnalyticsAlertsSource, "latest_alert_date", mocks.latest
         ),
         patch.object(builder._IMAGERY_PROVIDER, "get_imagery", mocks.imagery),
+        patch.object(builder, "fetch_aoi_bbox_or_none", mocks.bbox),
         patch.object(
             builder.dashboard_writer, "add_section_with_widgets", mocks.write
         ),
@@ -372,6 +376,53 @@ async def test_without_a_latest_alert_date_the_period_ends_today():
         "2026-08-25",
         "2026-09-23",
     )
+
+
+FIRES_PERIOD = NRT.model_copy(
+    update={
+        "period_end": "latest_fire_alert",
+        "widgets": (ImageryWidgetSpec(),),
+    }
+)
+
+
+async def _apply_fires_period(newest):
+    mocks, stack = _patches(written=("section-1", ["w1"]))
+    stack.append(
+        patch.object(
+            builder.AnalyticsFireAlertsLatestDate,
+            "latest_alert_date",
+            AsyncMock(side_effect=newest.latest_alert_date),
+        )
+    )
+    await _apply(stack, template=FIRES_PERIOD)
+    record = mocks.write.await_args.kwargs["template"]
+    return record["start_date"], record["end_date"]
+
+
+@pytest.mark.asyncio
+async def test_a_fire_alerts_period_ends_on_the_latest_fire_alerts_date():
+    period = await _apply_fires_period(FakeLatest(date(2026, 9, 22)))
+
+    assert period == ("2026-08-24", "2026-09-22")
+
+
+@pytest.mark.asyncio
+async def test_without_a_fire_alerts_date_the_build_fails_and_writes_nothing():
+    """Guessing the end would fill days the data may not reach with zeros."""
+    unreadable = FakeLatest(error=AlertsUnavailableError("timed out"))
+    mocks, stack = _patches(written=("section-1", ["w1"]))
+    stack.append(
+        patch.object(
+            builder.AnalyticsFireAlertsLatestDate,
+            "latest_alert_date",
+            AsyncMock(side_effect=unreadable.latest_alert_date),
+        )
+    )
+
+    with pytest.raises(builder.TemplateError, match="latest fire alerts date"):
+        await _apply(stack, template=FIRES_PERIOD)
+    mocks.write.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -1251,6 +1302,50 @@ async def test_template_imagery_is_a_client_recipe_with_no_search():
 
 
 @pytest.mark.asyncio
+async def test_template_imagery_sends_the_bbox_of_the_area():
+    """The dashboard AOI has no bbox, so the build looks it up for the
+    provider's area check."""
+    mocks, stack = _patches(written=("section-1", ["w1", "w2", "w3"]))
+    mocks.pull.side_effect = _split_pulls()
+    _with_fallback_text(mocks)
+    await _apply(stack, template=POST_2020)
+
+    (request,) = mocks.imagery.await_args.args
+    assert request.aois[0]["bbox"] == [-49.4, -25.6, -49.1, -25.3]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("bbox", "refused"),
+    [
+        # Brazil: far over the limit, so the widget is refused.
+        ([-74.0, -33.8, -34.8, 5.3], True),
+        # A missing bbox skips the check; the browser checks again.
+        (None, False),
+    ],
+)
+async def test_template_imagery_area_check(bbox, refused):
+    """The real Sentinel-2 provider (unpatched) refuses a large area."""
+    mocks, stack = _patches(written=("section-1", ["w1", "w2", "w3"]))
+    mocks.pull.side_effect = _split_pulls()
+    mocks.imagery.side_effect = Sentinel2ImageryProvider().get_imagery
+    mocks.bbox.return_value = bbox
+    _with_fallback_text(mocks)
+    result = await _apply(stack, template=POST_2020)
+
+    widget_types = [
+        w.widget_type for w in mocks.write.await_args.kwargs["widgets"]
+    ]
+    if refused:
+        (warning,) = result.warnings
+        assert "km²" in warning
+        assert widget_types.count("map") == 1
+    else:
+        assert result.warnings == []
+        assert widget_types.count("map") == 2
+
+
+@pytest.mark.asyncio
 async def test_post_2020_prompt_has_the_share_and_the_clamped_years():
     _, _, model = await _apply_post_2020()
 
@@ -1409,3 +1504,67 @@ async def test_forest_loss_drivers_with_no_loss_drops_the_pie():
     assert mocks.text.await_args.kwargs["facts"] == [
         "No tree cover loss was recorded in Paraná from 2001 to 2025."
     ]
+
+
+FIRES = get_template("fires-nrt-monitoring")
+FIRE_ROWS = {
+    "alert_date": ["2026-09-20", "2026-09-20", "2026-09-18"],
+    "alert_confidence": ["nominal", "high", "low"],
+    "alert_count": [4, 1, 2],
+}
+
+
+async def _apply_fires(**kwargs):
+    mocks, stack = _patches(
+        pull=_pull(data=FIRE_ROWS), written=("section-1", ["w1", "w2", "w3"])
+    )
+    stack.append(
+        patch.object(
+            builder.AnalyticsFireAlertsLatestDate,
+            "latest_alert_date",
+            AsyncMock(return_value=date(2026, 9, 21)),
+        )
+    )
+    result = await _apply(stack, template=FIRES, **kwargs)
+    return mocks, result
+
+
+@pytest.mark.asyncio
+async def test_fires_builds_a_chart_the_fire_alerts_list_and_imagery():
+    mocks, result = await _apply_fires()
+
+    assert result.warnings == []
+    chart, alerts, imagery = mocks.write.await_args.kwargs["widgets"]
+    assert chart.widget_type == "insight"
+    days = chart.insight.charts[0].chart_data
+    assert [day["alert_date"] for day in (days[0], days[-1])] == [
+        "2026-08-23",
+        "2026-09-21",
+    ]
+    # The chart and the list share one pull.
+    assert mocks.pull.await_count == 1
+    assert alerts.widget_type == "fire_alerts"
+    assert alerts.config["dataset"]["dataset_id"] == VIIRS_FIRE_ALERTS_ID
+    assert alerts.config["alerts"] == {
+        "aoi": {
+            "source": "gadm",
+            "src_id": "BRA.16_1",
+            "subtype": "state-province",
+            "name": "Paraná",
+        },
+        "days": 30,
+    }
+    assert imagery.widget_type == "map"
+    record = mocks.write.await_args.kwargs["template"]
+    assert (record["start_date"], record["end_date"]) == (
+        "2026-08-23",
+        "2026-09-21",
+    )
+
+
+@pytest.mark.asyncio
+async def test_fires_text_gets_the_detections_of_the_period():
+    mocks, _ = await _apply_fires()
+
+    facts = mocks.text.await_args.kwargs["facts"]
+    assert any("7 fire alert detections" in fact for fact in facts), facts
