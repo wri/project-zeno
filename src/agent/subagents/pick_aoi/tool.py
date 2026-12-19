@@ -26,6 +26,10 @@ from src.agent.config import AgentSettings
 from src.agent.i18n import t
 from src.agent.language import DEFAULT_LANGUAGE
 from src.agent.llms import resilient_output
+from src.agent.subagents.pick_aoi.aoi_catalog import (
+    analytics_aois,
+    aois_from_analytics_api,
+)
 from src.agent.subagents.pick_aoi.global_queries import (
     handle_global_request,
     is_global_request,
@@ -57,6 +61,7 @@ from src.shared.geocoding_helpers import (
     AOI_SOURCE_ID_COLUMNS,
     CONCESSION_SOURCES,
     SUBREGION_TO_SUBTYPE_MAPPING,
+    stored_source_ids,
 )
 from src.shared.logging_config import get_logger
 from src.shared.request_context import current_user_id
@@ -113,6 +118,11 @@ async def query_aoi_database(
     # The model's string is not trusted to be a place name: cut it to what
     # search accepts rather than fail the whole tool call on it.
     place_name = place_name.replace("\x00", "")[:MAX_SEARCH_NAME_CHARS]
+    if aois_from_analytics_api():
+        source = sources[0] if sources else None
+        return await analytics_aois().search(
+            place_name, source, user_id, result_limit
+        )
     return await search_aois(
         name=place_name,
         sources=sources,
@@ -260,6 +270,17 @@ async def query_subregion_database(
         )
 
     subregion_source = SUBREGION_SOURCE_MAPPING[subregion_name]
+    if (
+        aois_from_analytics_api()
+        and subregion_source not in CONCESSION_SOURCES
+    ):
+        # One past the most the selection accepts, so too many still shows.
+        most_rows = SUBREGION_LIMIT_ADMIN + 1
+        if subregion_source != "gadm":
+            most_rows = SUBREGION_LIMIT + 1
+        return await analytics_aois().subregions(
+            subregion_name, source, src_id, most_rows
+        )
     subtype = SUBREGION_TO_SUBTYPE_MAPPING[subregion_name]
     src_id_field = AOI_SOURCE_ID_COLUMNS[subregion_source]
 
@@ -269,7 +290,7 @@ async def query_subregion_database(
     )
 
     params: Dict[str, Any] = {
-        "src_id": src_id,
+        "src_ids": stored_source_ids(source, src_id),
         "source": source,
         "subregion_source": subregion_source,
         "subtype": subtype,
@@ -333,7 +354,7 @@ async def query_subregion_database(
         SELECT geometry AS geom
         FROM aois
         WHERE source = :source
-          AND source_id = :src_id
+          AND source_id = ANY(:src_ids)
           AND NOT is_deprecated
         LIMIT 1
     )
