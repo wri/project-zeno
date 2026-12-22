@@ -1,4 +1,5 @@
 dataset_id: 12
+layer_key: lgms
 dataset_name: Land GHG Monitoring System (LGMS)
 context_layers: null
 # The agent shows only the curated charts for this dataset and never
