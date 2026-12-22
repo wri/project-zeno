@@ -116,6 +116,11 @@ class WidgetFailedError(TemplateError):
     """A required widget failed, for example the analytics pull."""
 
 
+class UnusableAreaError(WidgetFailedError):
+    """A required widget failed because of the area (for example it is too
+    small to hold a pixel), so retrying with the same area cannot work."""
+
+
 class PeriodUnavailableError(TemplateError):
     """The day the template's period ends on could not be read."""
 
@@ -267,7 +272,12 @@ async def _pull_rows(
         **options,
     )
     if not result.data.success:
-        raise WidgetFailedError(
+        failed = (
+            UnusableAreaError
+            if result.data.permanent_failure
+            else WidgetFailedError
+        )
+        raise failed(
             f"Could not get {record['dataset_name']} data for "
             f"'{context.aoi['name']}': {result.data.message}"
         )
@@ -885,7 +895,13 @@ async def apply_template(
             # (the dashboard route and the chat tool) only report `message`,
             # so log the cause here. Only an exception that isn't a
             # TemplateError gets a traceback, because it implies a bug.
-            logger.error(
+            # An area that can't be analysed is the user's input, not a fault.
+            log = (
+                logger.warning
+                if isinstance(outcome, UnusableAreaError)
+                else logger.error
+            )
+            log(
                 "analysis_template_required_widget_failed",
                 template=template.name,
                 dashboard_id=str(dashboard.id),
@@ -894,7 +910,11 @@ async def apply_template(
                 error=_error_text(outcome),
                 exc_info=None if is_template_error else outcome,
             )
-            raise WidgetFailedError(message) from outcome
+            raise (
+                UnusableAreaError
+                if isinstance(outcome, UnusableAreaError)
+                else WidgetFailedError
+            )(message) from outcome
         warnings.append(message)
 
     # The section covers the dates of its data, not the requested period:
