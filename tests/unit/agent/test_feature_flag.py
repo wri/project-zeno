@@ -267,6 +267,11 @@ def test_lgms_profile_reveals_land_ghg():
     )
 
 
+def test_default_profile_excludes_viirs_fire_alerts():
+    config = default_registry.resolve(DEFAULT_PROFILE)
+    assert "VIIRS fire alerts" in config.availability().excluded_datasets
+
+
 def test_only_lgms_profile_is_public():
     # Anything added here is open to every user; the experimental surface
     # must stay behind the admin gate.

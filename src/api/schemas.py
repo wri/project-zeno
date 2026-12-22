@@ -913,7 +913,10 @@ class DashboardSectionUpdateRequest(BaseModel):
     position: Optional[int] = None
 
 
-_WIDGET_TYPES = ("insight", "map", "text", "alerts")
+_WIDGET_TYPES = ("insight", "map", "text", "alerts", "fire_alerts")
+# The live alert lists. They share one config shape; the type says which
+# list the frontend fetches.
+_ALERTS_WIDGET_TYPES = ("alerts", "fire_alerts")
 # The longest integrated alerts period: an alerts widget's `days` and one
 # alerts list request.
 ALERTS_MAX_DAYS = 365
@@ -925,7 +928,9 @@ TEXT_WIDGET_SOURCES = ("template", "user")
 
 class DashboardWidgetCreateRequest(BaseModel):
     widget_type: str = Field(
-        description="Widget kind: `insight`, `map`, `text` or `alerts`.",
+        description=(
+            "Widget kind: `insight`, `map`, `text`, `alerts` or `fire_alerts`."
+        ),
     )
     insight_id: Optional[UUID] = Field(
         default=None,
@@ -951,7 +956,9 @@ class DashboardWidgetCreateRequest(BaseModel):
             "their map): `alerts` with `aoi` (`source`, `src_id`, "
             "`subtype`, optional `name`) and `days`, the period length; "
             "and `dataset`, the integrated alerts layer snapshot as for a "
-            "map widget."
+            "map widget. Fire alerts widgets (a live list of VIIRS fire "
+            "alert days next to their map): the same config, with the fire "
+            "alerts layer snapshot."
         ),
     )
     position: Optional[int] = Field(
@@ -1015,7 +1022,7 @@ class DashboardWidgetCreateRequest(BaseModel):
         Only those are checked. The snapshot keys may evolve, as for map
         widgets, and the area's `name` is display only.
         """
-        if self.widget_type != "alerts":
+        if self.widget_type not in _ALERTS_WIDGET_TYPES:
             return self
         config = self.config or {}
         alerts = config.get("alerts")
@@ -1125,6 +1132,13 @@ class DashboardWidgetResponse(BaseModel):
     insight: Optional[InsightResponse] = None
 
 
+class DashboardSubscriptionEligibility(BaseModel):
+    """Whether the dashboard has a widget each dataset's email needs."""
+
+    integrated_alerts: bool = False
+    viirs: bool = False
+
+
 class DashboardDatasetSubscription(BaseModel):
     # Empty when nothing is on.
     channels: List[SubscriptionChannel] = []
@@ -1141,6 +1155,11 @@ class DashboardResponse(BaseModel):
     # Whether the owner can subscribe to notification emails: the dashboard
     # has an integrated alerts widget.
     eligible_for_subscription: bool = False
+    # The same, per dataset. `eligible_for_subscription` is its
+    # `integrated_alerts` and stays for older readers.
+    eligibility: DashboardSubscriptionEligibility = Field(
+        default_factory=DashboardSubscriptionEligibility
+    )
     created_at: datetime
     updated_at: datetime
     aois: List[DashboardAoiResponse] = []
@@ -1164,20 +1183,37 @@ class DashboardSubscriptionsRequest(BaseModel):
 
 
 class BulkSubscriptionsRequest(BaseModel):
-    """Dashboards to subscribe to a channel, for every dataset."""
+    """Dashboards to subscribe to a channel: `dashboard_ids` for integrated
+    alerts, or `datasets` to name the dashboards of each dataset, as
+    `DELETE /api/subscriptions` listed them."""
 
     channel: SubscriptionChannel
-    dashboard_ids: List[UUID] = Field(min_length=1)
+    dashboard_ids: Optional[List[UUID]] = Field(default=None, min_length=1)
+    datasets: Optional[Dict[Dataset, List[UUID]]] = Field(
+        default=None, min_length=1
+    )
+
+    @model_validator(mode="after")
+    def _one_of_dashboards_or_datasets(self):
+        if (self.dashboard_ids is None) == (self.datasets is None):
+            raise ValueError("Send either dashboard_ids or datasets")
+        return self
 
 
 class BulkSubscriptionsResponse(BaseModel):
     dashboard_ids: List[UUID] = Field(
-        description="The dashboards whose subscription changed."
+        description="The dashboards whose subscription changed, for any "
+        "dataset."
+    )
+    datasets: Dict[Dataset, List[UUID]] = Field(
+        default_factory=dict,
+        description="The same dashboards per dataset, to send back to "
+        "restore exactly them.",
     )
     skipped: List[UUID] = Field(
         default_factory=list,
         description="Requested dashboards that are not the user's or not "
-        "eligible for subscription.",
+        "eligible for subscription, for at least one requested dataset.",
     )
 
 
@@ -1363,6 +1399,83 @@ class AlertsListResponse(BaseModel):
         description=(
             "One row per day with high or highest confidence alerts, "
             "newest first. Low confidence alerts are left out."
+        )
+    )
+
+
+class FireAlertsListRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: str = Field(
+        min_length=1,
+        max_length=64,
+        description="Data source of the area, `gadm` or `custom`.",
+    )
+    src_id: str = Field(
+        min_length=1,
+        max_length=128,
+        description="Source-specific id of the area, e.g. `BRA.16.137_2`.",
+    )
+    subtype: str = Field(
+        min_length=1,
+        max_length=64,
+        description=(
+            "Area subtype: `country`, `state-province`, `district-county` "
+            "or `custom-area`."
+        ),
+    )
+    start_date: Optional[date] = Field(
+        default=None,
+        description=(
+            "Defaults to 13 days before the end date; an earlier date than "
+            "the data keeps (365 days) is raised to its first day."
+        ),
+    )
+    end_date: Optional[date] = Field(
+        default=None,
+        description=(
+            "Defaults to the latest alert date in the data; a later date is "
+            "lowered to it."
+        ),
+    )
+
+
+class FireAlertsDayResponse(BaseModel):
+    alert_date: date
+    low: int = Field(description="Low confidence fire alerts.")
+    nominal: int = Field(description="Nominal confidence fire alerts.")
+    high: int = Field(description="High confidence fire alerts.")
+    total: int = Field(description="Fire alerts of every confidence.")
+
+
+class FireAlertsListResponse(BaseModel):
+    data_to: Optional[date] = Field(
+        description=(
+            "The area's latest day with fire alerts in the period; null "
+            "when there is none."
+        )
+    )
+    latest_alert_date: date = Field(
+        description=(
+            "The latest alert date in the data, which the default period "
+            "ends on."
+        )
+    )
+    start_date: date = Field(
+        description="Start of the period, clamped to the data."
+    )
+    end_date: date = Field(
+        description=(
+            "End of the period, clamped to the latest alert date in the data."
+        )
+    )
+    total_alert_count: int = Field(
+        description="Fire alerts of every confidence in the period."
+    )
+    rows: List[FireAlertsDayResponse] = Field(
+        description=(
+            "Every day of the period, newest first; a day without fire "
+            "alerts has zero counts."
         )
     )
 

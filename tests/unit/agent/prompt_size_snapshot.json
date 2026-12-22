@@ -1,11 +1,11 @@
 {
   "datasets": {
     "Deforestation (sLUC) Emission Factors by Agricultural Crop": {
-      "cautions": 982,
+      "cautions": 748,
       "code_instructions": 820,
       "function_usage_notes": 458,
-      "presentation_instructions": 406,
-      "prompt_instructions": 1913,
+      "presentation_instructions": 443,
+      "prompt_instructions": 1945,
       "selection_hints": 422
     },
     "Forest greenhouse gas net flux": {
@@ -80,11 +80,11 @@
       "context_layer_descriptions": 1565,
       "function_usage_notes": 42,
       "presentation_instructions": 2827,
-      "prompt_instructions": 1425,
-      "selection_hints": 770
+      "prompt_instructions": 1470,
+      "selection_hints": 774
     },
     "Tree cover loss by dominant driver": {
-      "cautions": 1516,
+      "cautions": 1322,
       "code_instructions": 1319,
       "function_usage_notes": 42,
       "presentation_instructions": 273,
@@ -99,6 +99,10 @@
       "presentation_instructions": 1456,
       "prompt_instructions": 814,
       "selection_hints": 602
+    },
+    "VIIRS fire alerts": {
+      "function_usage_notes": 68,
+      "selection_hints": 55
     }
   },
   "profiles": {
@@ -133,11 +137,11 @@
         "search_insights": 434,
         "send_nudge": 551,
         "show_boundary_layer": 601,
-        "show_imagery": 942,
-        "show_planet_imagery": 896,
+        "show_imagery": 993,
+        "show_planet_imagery": 944,
         "update_insight_display": 834
       },
-      "tools_total": 15142
+      "tools_total": 15241
     },
     "experimental": {
       "system_prompt": 11660,
@@ -161,11 +165,11 @@
         "search_insights": 434,
         "send_nudge": 551,
         "show_boundary_layer": 601,
-        "show_imagery": 942,
-        "show_planet_imagery": 896,
+        "show_imagery": 993,
+        "show_planet_imagery": 944,
         "update_insight_display": 834
       },
-      "tools_total": 16476
+      "tools_total": 16575
     },
     "lgms": {
       "system_prompt": 11660,
@@ -188,14 +192,14 @@
         "search_insights": 434,
         "send_nudge": 551,
         "show_boundary_layer": 601,
-        "show_imagery": 942,
-        "show_planet_imagery": 896,
+        "show_imagery": 993,
+        "show_planet_imagery": 944,
         "update_insight_display": 834
       },
-      "tools_total": 15142
+      "tools_total": 15241
     },
     "monitoring": {
-      "system_prompt": 13595,
+      "system_prompt": 14073,
       "tools": {
         "add_dashboard_section": 864,
         "add_map_widget": 771,
@@ -217,16 +221,16 @@
         "search_insights": 434,
         "send_nudge": 551,
         "show_boundary_layer": 601,
-        "show_imagery": 942,
-        "show_planet_imagery": 896,
+        "show_imagery": 993,
+        "show_planet_imagery": 944,
         "update_insight_display": 834
       },
-      "tools_total": 15792
+      "tools_total": 15891
     }
   },
   "skills": {
     "analyze": 4069,
-    "capabilities": 11674,
+    "capabilities": 11786,
     "concessions-layer": 1869,
     "dashboard": 7246,
     "explore": 1823,

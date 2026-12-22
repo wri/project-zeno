@@ -11,6 +11,7 @@ from src.agent.imagery import (
     PlanetImageryProvider,
     Sentinel2ImageryProvider,
 )
+from src.agent.imagery.sentinel2 import area_refusal
 from src.agent.tool_spec import ToolCategory, ToolSpec
 from src.agent.tools.show_imagery import build_request, provider_command
 from src.shared.logging_config import get_logger
@@ -62,6 +63,13 @@ async def show_planet_imagery(
         target_date,
     )
 
+    # Check the area before the provider is chosen. The Planet footprint
+    # holds large areas such as Brazil, and the Planet provider does no area
+    # check, so without this a refused area still got a Planet layer.
+    refusal = await area_refusal(request)
+    if refusal is not None:
+        return provider_command(refusal, tool_call_id)
+
     if PLANET_PROVIDER.is_before_start_date(request.target_date):
         prefix = BEFORE_START_PREFIX
     elif not PLANET_PROVIDER.covers(
@@ -79,11 +87,8 @@ async def show_planet_imagery(
         )
 
     # Still show imagery rather than dead-ending with no layer, and say why.
+    # The area check above already passed, so this does not refuse.
     result = await SENTINEL2_PROVIDER.get_imagery(request)
-    # A refusal shows no imagery, so a prefix that says "Sentinel-2 is shown
-    # instead" would contradict it.
-    if result.status == "error":
-        return provider_command(result, tool_call_id)
     return provider_command(
         replace(
             result, message=f"{prefix}{MENTION_PLANET_NOTE}{result.message}"

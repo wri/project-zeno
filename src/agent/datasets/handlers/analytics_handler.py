@@ -156,6 +156,14 @@ LAND_GHG_INVENTORY_ID = [
     for ds in DATASETS
     if ds["dataset_name"] == "Land GHG Monitoring System (LGMS)"
 ][0]
+VIIRS_FIRE_ALERTS_ID = [
+    ds["dataset_id"]
+    for ds in DATASETS
+    if ds["dataset_name"] == "VIIRS fire alerts"
+][0]
+# The endpoint counts high confidence detections only unless asked for more,
+# so every pull asks for every level.
+VIIRS_FIRE_ALERTS_CONFIDENCES = ["low", "nominal", "high"]
 
 # The land classes the integrated alerts endpoint can restrict alerts to,
 # sent as its land_filter when the dataset's context layer names one.
@@ -374,6 +382,7 @@ class AnalyticsHandler(DataSourceHandler):
             SLUC_EMISSION_FACTORS_ID,
             TREE_COVER_LOSS_BY_FIRES_ID,
             LAND_GHG_INVENTORY_ID,
+            VIIRS_FIRE_ALERTS_ID,
         ]
 
     def _get_aoi_type(self, aoi: Dict, dataset: dict) -> dict[str, str]:
@@ -483,6 +492,14 @@ class AnalyticsHandler(DataSourceHandler):
                 "start_date": start_date,
                 "end_date": end_date,
                 "land_filter": land_filter,
+            }
+
+        elif dataset.get("dataset_id") == VIIRS_FIRE_ALERTS_ID:
+            payload = {
+                **base_payload,
+                "start_date": start_date,
+                "end_date": end_date,
+                "alert_confidence": VIIRS_FIRE_ALERTS_CONFIDENCES,
             }
 
         elif dataset.get("dataset_id") in [

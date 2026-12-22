@@ -62,6 +62,12 @@ def migration_db_url(monkeypatch):
                 "ALTER TABLE dashboards DROP COLUMN eligible_for_subscription"
             )
         )
+        conn.execute(
+            text(
+                "ALTER TABLE dashboards "
+                "DROP COLUMN eligible_for_viirs_subscription"
+            )
+        )
     engine.dispose()
 
     # db/alembic/env.py reads the URL from the environment.

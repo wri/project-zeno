@@ -18,6 +18,7 @@ from src.api.routers import (
     chat,
     custom_areas,
     dashboards,
+    fire_alerts,
     geometry,
     insights,
     jobs,
@@ -209,6 +210,7 @@ app.include_router(insights.router)
 app.include_router(dashboards.router)
 app.include_router(subscriptions.router)
 app.include_router(alerts.router)
+app.include_router(fire_alerts.router)
 app.include_router(metadata.router)
 app.include_router(layers.router)
 app.include_router(admin.router)

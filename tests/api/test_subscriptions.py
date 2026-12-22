@@ -3,14 +3,16 @@
 import pytest
 from sqlalchemy import select
 
+from src.agent.datasets.handlers.analytics_handler import VIIRS_FIRE_ALERTS_ID
 from src.api.app import app
 from src.api.auth.dependencies import fetch_user_from_rw_api
-from src.api.data_models import SubscriptionOrm
+from src.api.data_models import InsightChartOrm, SubscriptionOrm
 from src.api.services.subscription import Dataset
 from tests.api.test_dashboards import (
     AUTH,
     _add_alerts_chart_widget,
     _create_dashboard,
+    _create_insight,
     _create_user,
 )
 from tests.conftest import async_session_maker
@@ -21,8 +23,14 @@ KBA = {
     "subtype": "key-biodiversity-area",
     "name": "Serra do Mar",
 }
-OFF = {"integrated_alerts": {"channels": []}}
-EMAIL_ON = {"integrated_alerts": {"channels": ["email"]}}
+OFF = {
+    "integrated_alerts": {"channels": []},
+    "viirs": {"channels": []},
+}
+EMAIL_ON = {
+    "integrated_alerts": {"channels": ["email"]},
+    "viirs": {"channels": []},
+}
 
 
 async def _put(
@@ -361,3 +369,225 @@ async def test_undoing_turn_off_all_restores_the_same_dashboards(
 
     assert len(await _rows(first["id"])) == 1
     assert await _rows(second["id"]) == []
+
+
+# --- Fires (VIIRS) -------------------------------------------------------
+
+
+async def _add_fires_chart_widget(client, dashboard_id, user_id):
+    insight = await _create_insight(user_id=user_id)
+    async with async_session_maker() as session:
+        session.add(
+            InsightChartOrm(
+                insight_id=insight.id,
+                title="VIIRS fire alerts",
+                chart_type="bar",
+                chart_data=[],
+                dataset_id=VIIRS_FIRE_ALERTS_ID,
+            )
+        )
+        await session.commit()
+    response = await client.post(
+        f"/api/dashboards/{dashboard_id}/widgets",
+        headers=AUTH,
+        json={"widget_type": "insight", "insight_id": str(insight.id)},
+    )
+    assert response.status_code == 201
+    (widget,) = (
+        w
+        for w in response.json()["widgets"]
+        if w["insight_id"] == str(insight.id)
+    )
+    return widget["id"]
+
+
+async def _datasets_on(dashboard_id):
+    return sorted(row.dataset.value for row in await _rows(dashboard_id))
+
+
+@pytest.mark.asyncio
+async def test_eligibility_is_reported_per_dataset(client, auth_override):
+    alerts_only = await _owned_dashboard(client, auth_override, "fires-elig")
+    both = await _another_dashboard(client, "fires-elig")
+    await _add_fires_chart_widget(client, both["id"], "fires-elig")
+
+    detail = (
+        await client.get(f"/api/dashboards/{alerts_only['id']}", headers=AUTH)
+    ).json()
+    both_detail = (
+        await client.get(f"/api/dashboards/{both['id']}", headers=AUTH)
+    ).json()
+
+    assert detail["eligibility"] == {
+        "integrated_alerts": True,
+        "viirs": False,
+    }
+    assert detail["eligible_for_subscription"] is True
+    assert both_detail["eligibility"] == {
+        "integrated_alerts": True,
+        "viirs": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_fires_email_is_a_separate_row_from_integrated_alerts(
+    client, auth_override
+):
+    dashboard = await _owned_dashboard(client, auth_override, "fires-row")
+    await _add_fires_chart_widget(client, dashboard["id"], "fires-row")
+    await _put(client, dashboard["id"], ["email"])
+
+    response = await _put(
+        client, dashboard["id"], ["email"], datasets=("viirs",)
+    )
+
+    assert response.status_code == 200
+    assert response.json()["subscriptions"] == {
+        "integrated_alerts": {"channels": ["email"]},
+        "viirs": {"channels": ["email"]},
+    }
+    assert await _datasets_on(dashboard["id"]) == [
+        "integrated_alerts",
+        "viirs",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_turning_fires_off_leaves_integrated_alerts_on(
+    client, auth_override
+):
+    dashboard = await _owned_dashboard(client, auth_override, "fires-off")
+    await _add_fires_chart_widget(client, dashboard["id"], "fires-off")
+    await _put(client, dashboard["id"], ["email"])
+    await _put(client, dashboard["id"], ["email"], datasets=("viirs",))
+
+    await _put(client, dashboard["id"], [], datasets=("viirs",))
+
+    assert await _datasets_on(dashboard["id"]) == ["integrated_alerts"]
+
+
+@pytest.mark.asyncio
+async def test_fires_email_without_a_fires_widget_is_409_and_saves_nothing(
+    client, auth_override
+):
+    dashboard = await _owned_dashboard(client, auth_override, "fires-409")
+
+    response = await _put(
+        client, dashboard["id"], ["email"], datasets=("viirs",)
+    )
+
+    assert response.status_code == 409
+    assert "fire" in response.json()["detail"].lower()
+    assert await _rows(dashboard["id"]) == []
+
+
+@pytest.mark.asyncio
+async def test_integrated_alerts_need_their_own_widget_not_a_fires_one(
+    client, auth_override
+):
+    dashboard = await _owned_dashboard(
+        client, auth_override, "fires-only", eligible=False
+    )
+    await _add_fires_chart_widget(client, dashboard["id"], "fires-only")
+
+    assert (await _put(client, dashboard["id"], ["email"])).status_code == 409
+    response = await _put(
+        client, dashboard["id"], ["email"], datasets=("viirs",)
+    )
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_turn_off_all_covers_both_datasets_and_lists_each(
+    client, auth_override
+):
+    both = await _owned_dashboard(client, auth_override, "fires-bulk")
+    await _add_fires_chart_widget(client, both["id"], "fires-bulk")
+    alerts_only = await _another_dashboard(client, "fires-bulk")
+    for dataset in ("integrated_alerts", "viirs"):
+        await _put(client, both["id"], ["email"], datasets=(dataset,))
+    await _put(client, alerts_only["id"], ["email"])
+
+    response = await _delete_all(client)
+
+    body = response.json()
+    assert set(body["dashboard_ids"]) == {both["id"], alerts_only["id"]}
+    assert set(body["datasets"]["integrated_alerts"]) == {
+        both["id"],
+        alerts_only["id"],
+    }
+    assert body["datasets"]["viirs"] == [both["id"]]
+    assert await _rows(both["id"]) == []
+
+
+@pytest.mark.asyncio
+async def test_undo_with_datasets_restores_exactly_what_was_off(
+    client, auth_override
+):
+    both = await _owned_dashboard(client, auth_override, "fires-undo")
+    await _add_fires_chart_widget(client, both["id"], "fires-undo")
+    alerts_only = await _another_dashboard(client, "fires-undo")
+    await _put(client, both["id"], ["email"], datasets=("viirs",))
+    await _put(client, alerts_only["id"], ["email"])
+    changed = (await _delete_all(client)).json()["datasets"]
+
+    response = await client.put(
+        "/api/subscriptions",
+        headers=AUTH,
+        json={"channel": "email", "datasets": changed},
+    )
+
+    assert response.status_code == 200
+    assert await _datasets_on(both["id"]) == ["viirs"]
+    assert await _datasets_on(alerts_only["id"]) == ["integrated_alerts"]
+
+
+@pytest.mark.asyncio
+async def test_undo_without_datasets_still_restores_integrated_alerts_only(
+    client, auth_override
+):
+    dashboard = await _owned_dashboard(client, auth_override, "fires-legacy")
+    await _add_fires_chart_widget(client, dashboard["id"], "fires-legacy")
+
+    await _put_many(client, [dashboard["id"]])
+
+    assert await _datasets_on(dashboard["id"]) == ["integrated_alerts"]
+
+
+@pytest.mark.asyncio
+async def test_undo_needs_dashboards_or_datasets_not_both_or_neither(
+    client, auth_override
+):
+    await _owned_dashboard(client, auth_override, "fires-422")
+    for body in (
+        {"channel": "email"},
+        {"channel": "email", "dashboard_ids": [], "datasets": {}},
+    ):
+        response = await client.put(
+            "/api/subscriptions", headers=AUTH, json=body
+        )
+        assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_removing_the_last_fires_widget_turns_only_fires_off(
+    client, auth_override
+):
+    dashboard = await _owned_dashboard(client, auth_override, "fires-lose")
+    fires_widget = await _add_fires_chart_widget(
+        client, dashboard["id"], "fires-lose"
+    )
+    await _put(client, dashboard["id"], ["email"])
+    await _put(client, dashboard["id"], ["email"], datasets=("viirs",))
+
+    response = await client.delete(
+        f"/api/dashboards/{dashboard['id']}/widgets/{fires_widget}",
+        headers=AUTH,
+    )
+    assert response.status_code == 204
+
+    assert await _datasets_on(dashboard["id"]) == ["integrated_alerts"]
+    after = (
+        await client.get(f"/api/dashboards/{dashboard['id']}", headers=AUTH)
+    ).json()
+    assert after["eligibility"]["viirs"] is False
