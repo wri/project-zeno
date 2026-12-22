@@ -25,7 +25,7 @@ import pandas as pd
 from pydantic import BaseModel
 
 from src.agent.datasets.config import DATASETS, catalog_layers
-from src.agent.datasets.dates import revise_date_range
+from src.agent.datasets.dates import available_range, revise_date_range
 from src.agent.datasets.handlers.analytics_handler import (
     DEFAULT_CANOPY_COVER,
     FOREST_CARBON_FLUX_ID,
@@ -212,17 +212,10 @@ def _canopy_values(dataset: dict) -> list[int]:
     return []
 
 
-def _available_end(dataset: dict) -> str:
-    # An ongoing dataset (integrated alerts) has no end date: it runs to
-    # today, as in revise_date_range.
-    return dataset.get("end_date") or str(date.today())
-
-
 def dataset_controls(dataset: dict) -> list[LayerControl]:
     """The controls of a catalog dataset's layer, in a fixed order."""
     dataset_id = dataset["dataset_id"]
-    start = dataset["start_date"]
-    end = _available_end(dataset)
+    start, end = available_range(dataset)
     controls: list[LayerControl] = []
 
     if dataset_id in YEARS_DATASET_IDS:
@@ -506,7 +499,7 @@ async def _resolve_dataset_layer(
                 f"{key} has no data in the requested range"
                 + (f" within {within}" if within else "")
             )
-        start, end = dataset["start_date"], _available_end(dataset)
+        start, end = available_range(dataset)
 
     selection = SimpleNamespace(
         dataset_id=dataset["dataset_id"],

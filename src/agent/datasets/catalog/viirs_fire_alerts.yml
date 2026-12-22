@@ -1,6 +1,7 @@
 # Hidden from the default agent profile (agent_config.py) until agent
 # analysis of fire alerts is in scope.
 dataset_id: 13
+layer_key: viirs-alerts
 dataset_name: VIIRS fire alerts
 description: >-
   Active fire detections from the VIIRS sensor on NOAA-20 (375 m), counted per

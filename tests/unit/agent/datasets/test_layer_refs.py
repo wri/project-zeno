@@ -1,5 +1,6 @@
 """Public layer keys, their controls, and the layer reference resolver."""
 
+from datetime import date
 from types import SimpleNamespace
 
 import pandas as pd
@@ -35,6 +36,7 @@ EXPECTED_KEYS = {
     "tcl-fires": (10, ["years", "canopy", "within"]),
     "integrated-alerts": (11, ["dates", "within"]),
     "lgms": (12, ["sub"]),
+    "viirs-alerts": (13, []),
     "primary-forest": (None, []),
     "intact-forest": (None, []),
 }
@@ -118,6 +120,20 @@ def test_bad_catalog_keys_are_refused(monkeypatch, datasets, message):
 
     with pytest.raises(ValueError, match=message):
         layer_refs._build_key_index()
+
+
+@pytest.mark.asyncio
+async def test_a_rolling_dataset_resolves_without_a_start_date():
+    result = await _resolve("viirs-alerts")
+
+    assert result.dataset_id == 13
+    assert result.params == {}
+    assert [layer.tile_url for layer in result.layers] == [
+        _dataset(13)["tile_url"]
+    ]
+    start = date.fromisoformat(result.start_date)
+    end = date.fromisoformat(result.end_date)
+    assert (end - start).days == _dataset(13)["rolling_days"] - 1
 
 
 @pytest.mark.asyncio
