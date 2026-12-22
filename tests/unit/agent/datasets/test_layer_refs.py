@@ -253,7 +253,7 @@ async def test_land_cover_takes_its_year():
     result = await _resolve("land-cover", year=2018)
 
     assert result.params == {"year": 2018}
-    assert "global-land-cover-2018" in result.layers[0].tile_url
+    assert "global_land_cover_2018.tif" in result.layers[0].tile_url
 
 
 @pytest.mark.asyncio
