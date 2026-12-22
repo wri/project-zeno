@@ -26,6 +26,7 @@ from src.api.services.analysis_templates import builder, text
 from src.api.services.analysis_templates.builder import (
     DashboardGoneError,
     NoAreaError,
+    UnusableAreaError,
     WidgetFailedError,
     apply_template,
 )
@@ -83,13 +84,16 @@ def _dashboard(aois=None):
     )
 
 
-def _pull(success=True, data=None, message="", canopy_cover=None):
+def _pull(
+    success=True, data=None, message="", canopy_cover=None, permanent=False
+):
     return DataPullResult(
         success=success,
         data=ROWS if data is None else data,
         message=message,
         analytics_api_url="https://analytics.example.com/result/1",
         canopy_cover=canopy_cover,
+        permanent_failure=permanent,
     )
 
 
@@ -423,6 +427,28 @@ async def test_without_a_fire_alerts_date_the_build_fails_and_writes_nothing():
     with pytest.raises(builder.TemplateError, match="latest fire alerts date"):
         await _apply(stack, template=FIRES_PERIOD)
     mocks.write.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_permanent_pull_failure_is_an_unusable_area():
+    mocks, stack = _patches(
+        pull=_pull(success=False, message="AOI is too small", permanent=True)
+    )
+
+    with pytest.raises(UnusableAreaError, match="AOI is too small"):
+        await _apply(stack)
+
+    mocks.write.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_transient_pull_failure_is_not_an_unusable_area():
+    mocks, stack = _patches(pull=_pull(success=False, message="API down"))
+
+    with pytest.raises(WidgetFailedError) as raised:
+        await _apply(stack)
+
+    assert not isinstance(raised.value, UnusableAreaError)
 
 
 @pytest.mark.asyncio

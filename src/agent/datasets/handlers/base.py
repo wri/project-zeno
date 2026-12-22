@@ -23,6 +23,9 @@ class DataPullResult(BaseModel):
     # The canopy cover threshold (percent) the request sent; None for a
     # dataset that takes none, and for a pull that sent no request.
     canopy_cover: Optional[int] = None
+    # True when the pull failed because of the request itself (for example an
+    # area too small to hold a pixel), so repeating it gives the same failure.
+    permanent_failure: bool = False
 
 
 class DataSourceHandler(ABC):
