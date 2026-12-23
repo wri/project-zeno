@@ -1,5 +1,8 @@
 name: Deploy Staging
 
+# Deploys a commit's image to staging by rolling the ECS service. Each new task
+# migrates the database before it serves (terraform/deployment/service.tf).
+
 on:
   workflow_dispatch:
     inputs:
@@ -7,13 +10,158 @@ on:
         description: project-zeno commit SHA to deploy (must exist in ECR)
         required: true
         type: string
+      dry_run:
+        description: Plan only, do not apply
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
 
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  TF_INPUT: "0"
+  ENVIRONMENT: staging
+  TF_VARS: -var-file=vars/staging.tfvars -var=image_tag=${{ inputs.commit_sha }}
+  # The load balancer only accepts staging traffic from the VPC's NAT gateway,
+  # so check through the EKS ingress, which routes this header to ECS.
+  PROXY_URL: https://api.staging.globalnaturewatch.org
+  PROXY_HEADER: "X-Backend: ecs"
+
 jobs:
   deploy:
+    name: staging ${{ inputs.commit_sha }}
     runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ./terraform/deployment
     steps:
-      - name: Placeholder
-        run: echo "Staging deploy for ${{ inputs.commit_sha }} is not implemented yet"
+      # The SHA ends up in shell commands and Terraform arguments, so accept
+      # nothing but a full commit hash.
+      - name: Validate the commit SHA
+        working-directory: ${{ github.workspace }}
+        env:
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          if ! [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "commit_sha must be a full 40-character lowercase commit hash"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Deploying migrates staging's long-lived database, so only migrations
+      # already on main may reach it.
+      - name: Verify the commit is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          status=$(gh api "repos/${{ github.repository }}/compare/main...$COMMIT_SHA" --jq .status)
+          if [ "$status" != "identical" ] && [ "$status" != "behind" ]; then
+            echo "$COMMIT_SHA is not on main (compare status: $status)"
+            exit 1
+          fi
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Verify the image exists
+        env:
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          aws ecr-public describe-images \
+            --region us-east-1 \
+            --repository-name project-zeno/zeno \
+            --image-ids imageTag="$COMMIT_SHA" \
+            --query 'imageDetails[0].imageTags' --output text
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.12.2
+          terraform_wrapper: false
+
+      - name: Terraform init
+        run: terraform init -backend-config=vars/backend-$ENVIRONMENT.tfvars
+
+      - name: Terraform plan
+        if: inputs.dry_run
+        run: terraform plan $TF_VARS
+
+      - name: Terraform apply
+        if: ${{ !inputs.dry_run }}
+        run: terraform apply -auto-approve $TF_VARS
+
+      # Not `aws ecs wait services-stable`: after the circuit breaker rolls back
+      # to the old revision the service is stable again, and that wait passes.
+      # New tasks migrate before they serve, and old ones drain for up to the
+      # deregistration delay, so allow 25 minutes.
+      - name: Wait for the rollout
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          cluster=$(terraform output -raw cluster_name)
+          service=$(terraform output -raw service_name)
+          expected=$(terraform output -raw task_definition_arn)
+          for attempt in $(seq 1 100); do
+            state=$(aws ecs describe-services --cluster "$cluster" --services "$service" \
+              --query "services[0].deployments[?taskDefinition=='$expected'] | [0].rolloutState" \
+              --output text)
+            case "$state" in
+              COMPLETED)
+                echo "Rolled out $expected"
+                exit 0 ;;
+              FAILED|None)
+                echo "Rollout of $expected failed (state: $state); the service is back on the previous revision"
+                aws ecs describe-services --cluster "$cluster" --services "$service" \
+                  --query 'services[0].events[:10].message' --output text
+                exit 1 ;;
+            esac
+            sleep 15
+          done
+          echo "Rollout of $expected did not complete in 25 minutes"
+          exit 1
+
+      - name: Smoke check
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          url="$PROXY_URL/openapi.json"
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 10 -o /dev/null -H "$PROXY_HEADER" "$url"; then
+              echo "Healthy after $attempt attempt(s): $url"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Not healthy at $url"
+          exit 1
+
+      - name: Summary
+        if: always()
+        env:
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          {
+            echo "## Deploy $ENVIRONMENT"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Commit | \`$COMMIT_SHA\` |"
+            echo "| Dry run | \`$DRY_RUN\` |"
+          } >> "$GITHUB_STEP_SUMMARY"

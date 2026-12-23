@@ -88,4 +88,11 @@ resource "aws_instance" "bastion" {
   }
 
   tags = merge(local.tags, { Name = "${local.prefix}-bastion" })
+
+  # The AMI lookup picks the newest image, so it changes whenever Amazon
+  # publishes one; without this, any apply of this stack replaces the bastion.
+  # To update it, replace it on purpose: terraform apply -replace=aws_instance.bastion
+  lifecycle {
+    ignore_changes = [ami]
+  }
 }
