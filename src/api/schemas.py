@@ -24,11 +24,7 @@ from src.agent.datasets.layer_refs import (
 from src.api.data_models import AoiRelationship, UserType
 from src.api.services.subscription import Dataset, SubscriptionChannel
 from src.api.services.widget_configs import is_renderable_imagery
-from src.api.user_profile_configs.countries import COUNTRIES
-from src.api.user_profile_configs.gis_expertise import GIS_EXPERTISE_LEVELS
-from src.api.user_profile_configs.languages import LANGUAGES
-from src.api.user_profile_configs.sectors import SECTOR_ROLES, SECTORS
-from src.api.user_profile_configs.topics import TOPICS
+from src.api.user_profile_configs.profile_fields import ProfileFields
 
 
 class ThreadModel(BaseModel):
@@ -92,7 +88,7 @@ def _rw_apps(extra_user_data: Any) -> Optional[List[str]]:
     return list(names) or None
 
 
-class UserModel(BaseModel):
+class UserModel(ProfileFields):
     """User model with relationships to threads and custom areas."""
 
     model_config = ConfigDict(
@@ -108,23 +104,7 @@ class UserModel(BaseModel):
     threads: list[ThreadModel] = []
     user_type: UserType = UserType.REGULAR
 
-    # New profile fields - Basic
-    first_name: Optional[str] = None
-    last_name: Optional[str] = None
-    profile_description: Optional[str] = Field(
-        None, description="What are you looking for or trying to do with Zeno?"
-    )
-
-    # New profile fields - Detailed
-    sector_code: Optional[str] = None
-    role_code: Optional[str] = None
-    job_title: Optional[str] = None
-    company_organization: Optional[str] = None
-    country_code: Optional[str] = None
-    preferred_language_code: Optional[str] = None
-    gis_expertise_level: Optional[str] = None
-    areas_of_interest: Optional[str] = None
-    topics: Optional[List[str]] = None
+    # Profile fields: the shared ones come from ProfileFields.
     receive_news_emails: bool = False
     help_test_features: bool = False
     has_profile: bool = False
@@ -172,53 +152,6 @@ class UserModel(BaseModel):
                 return value
         return value
 
-    @field_validator("sector_code")
-    def validate_sector_code(cls, v):
-        if v is not None and v not in SECTORS:
-            raise ValueError(f"Invalid sector code: {v}")
-        return v
-
-    @field_validator("role_code")
-    def validate_role_code(cls, v, info):
-        if v is not None:
-            sector_code = info.data.get("sector_code")
-            if sector_code and sector_code in SECTOR_ROLES:
-                if v not in SECTOR_ROLES[sector_code]:
-                    raise ValueError(
-                        f"Invalid role code: {v} for sector: {sector_code}"
-                    )
-            elif v != "other":
-                raise ValueError(f"Invalid role code: {v}")
-        return v
-
-    @field_validator("country_code")
-    def validate_country_code(cls, v):
-        if v is not None and v not in COUNTRIES:
-            raise ValueError(f"Invalid country code: {v}")
-        return v
-
-    @field_validator("preferred_language_code")
-    def validate_language_code(cls, v):
-        if v is not None and v not in LANGUAGES:
-            raise ValueError(f"Invalid language code: {v}")
-        return v
-
-    @field_validator("gis_expertise_level")
-    def validate_gis_expertise(cls, v):
-        if v is not None and v not in GIS_EXPERTISE_LEVELS:
-            raise ValueError(f"Invalid GIS expertise level: {v}")
-        return v
-
-    @field_validator("topics")
-    def validate_topics(cls, v):
-        if v is not None:
-            if not isinstance(v, list):
-                raise ValueError("Topics must be a list")
-            for topic in v:
-                if topic not in TOPICS:
-                    raise ValueError(f"Invalid topic: {topic}")
-        return v
-
 
 class UserTypeUpdateRequest(BaseModel):
     """Request schema for changing a user's user_type via the admin endpoint."""
@@ -237,26 +170,10 @@ class UserTypeUpdateRequest(BaseModel):
 TERMS_VERSION_MAX_LENGTH = 32
 
 
-class UserProfileUpdateRequest(BaseModel):
+class UserProfileUpdateRequest(ProfileFields):
     """Request schema for updating user profile fields."""
 
-    # Basic profile fields
-    first_name: Optional[str] = None
-    last_name: Optional[str] = None
-    profile_description: Optional[str] = Field(
-        None, description="What are you looking for or trying to do with Zeno?"
-    )
-
-    # Detailed profile fields
-    sector_code: Optional[str] = None
-    role_code: Optional[str] = None
-    job_title: Optional[str] = None
-    company_organization: Optional[str] = None
-    country_code: Optional[str] = None
-    preferred_language_code: Optional[str] = None
-    gis_expertise_level: Optional[str] = None
-    areas_of_interest: Optional[str] = None
-    topics: Optional[List[str]] = None
+    # Profile fields: the shared ones come from ProfileFields.
     receive_news_emails: Optional[bool] = None
     help_test_features: Optional[bool] = None
     has_profile: Optional[bool] = None
@@ -270,53 +187,6 @@ class UserProfileUpdateRequest(BaseModel):
             max_length=TERMS_VERSION_MAX_LENGTH,
         ),
     ] = Field(None, description="Version of the terms being accepted")
-
-    @field_validator("sector_code")
-    def validate_sector_code(cls, v):
-        if v is not None and v not in SECTORS:
-            raise ValueError(f"Invalid sector code: {v}")
-        return v
-
-    @field_validator("role_code")
-    def validate_role_code(cls, v, info):
-        if v is not None:
-            sector_code = info.data.get("sector_code")
-            if sector_code and sector_code in SECTOR_ROLES:
-                if v not in SECTOR_ROLES[sector_code]:
-                    raise ValueError(
-                        f"Invalid role code: {v} for sector: {sector_code}"
-                    )
-            elif v != "other":
-                raise ValueError(f"Invalid role code: {v}")
-        return v
-
-    @field_validator("country_code")
-    def validate_country_code(cls, v):
-        if v is not None and v not in COUNTRIES:
-            raise ValueError(f"Invalid country code: {v}")
-        return v
-
-    @field_validator("preferred_language_code")
-    def validate_language_code(cls, v):
-        if v is not None and v not in LANGUAGES:
-            raise ValueError(f"Invalid language code: {v}")
-        return v
-
-    @field_validator("gis_expertise_level")
-    def validate_gis_expertise(cls, v):
-        if v is not None and v not in GIS_EXPERTISE_LEVELS:
-            raise ValueError(f"Invalid GIS expertise level: {v}")
-        return v
-
-    @field_validator("topics")
-    def validate_topics(cls, v):
-        if v is not None:
-            if not isinstance(v, list):
-                raise ValueError("Topics must be a list")
-            for topic in v:
-                if topic not in TOPICS:
-                    raise ValueError(f"Invalid topic: {topic}")
-        return v
 
 
 class ProfilePrefillSuggestion(TypedDict, total=False):
@@ -348,17 +218,6 @@ class ProfilePrefillResponse(BaseModel):
     found: bool
     source: Optional[Literal["gfw"]] = None
     suggestion: Optional[ProfilePrefillSuggestion] = None
-
-
-class ProfileConfigResponse(BaseModel):
-    """Response schema for profile configuration options."""
-
-    sectors: dict[str, str] = SECTORS
-    sector_roles: dict[str, dict[str, str]] = SECTOR_ROLES
-    countries: dict[str, str] = COUNTRIES
-    languages: dict[str, str] = LANGUAGES
-    gis_expertise_levels: dict[str, str] = GIS_EXPERTISE_LEVELS
-    topics: dict[str, str] = TOPICS
 
 
 class QuotaModel(BaseModel):
@@ -623,6 +482,20 @@ class ChatRequest(BaseModel):
         max_length=64,
         pattern=r"^[a-z0-9][a-z0-9-]*$",
         description="Feature flag selecting the agent profile (slug: lowercase, digits, hyphens)",
+    )
+
+    # The model that drives the agent for this request (admins only).
+    # No slug pattern: the router checks the name against MODEL_REGISTRY,
+    # whose keys can hold ":" and "." (OpenRouter slugs such as
+    # "or:deepseek-v4.1-flash").
+    model: Optional[str] = Field(
+        None,
+        max_length=128,
+        description=(
+            "Name of a registered model (a MODEL_REGISTRY key, such as "
+            "'sonnet') that drives the agent for this request instead of the "
+            "MODEL setting. Admin, superuser and machine users only."
+        ),
     )
 
     # Chat info
