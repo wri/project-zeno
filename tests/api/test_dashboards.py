@@ -5,7 +5,10 @@ from datetime import date
 
 import pytest
 
-from src.agent.datasets.handlers.analytics_handler import INTEGRATED_ALERTS_ID
+from src.agent.datasets.handlers.analytics_handler import (
+    INTEGRATED_ALERTS_ID,
+    VIIRS_FIRE_ALERTS_ID,
+)
 from src.api.app import app
 from src.api.data_models import (
     InsightChartOrm,
@@ -14,6 +17,8 @@ from src.api.data_models import (
     UserOrm,
 )
 from src.api.routers.dashboards import get_alerts_source
+from src.api.routers.fire_alerts import get_fire_alerts_list_service
+from src.api.services.fire_alerts_list import FireAlertsDay, FireAlertsList
 from src.shared.config import SharedSettings
 from tests.conftest import async_session_maker
 
@@ -1419,7 +1424,9 @@ def fake_alerts_source():
     app.dependency_overrides.pop(get_alerts_source, None)
 
 
-async def _add_alerts_chart_widget(client, dashboard_id, user_id):
+async def _add_alerts_chart_widget(
+    client, dashboard_id, user_id, dataset_id=INTEGRATED_ALERTS_ID
+):
     insight = await _create_insight(user_id=user_id)
     async with async_session_maker() as session:
         session.add(
@@ -1428,7 +1435,7 @@ async def _add_alerts_chart_widget(client, dashboard_id, user_id):
                 title="Integrated alerts",
                 chart_type="line",
                 chart_data=[],
-                dataset_id=INTEGRATED_ALERTS_ID,
+                dataset_id=dataset_id,
             )
         )
         await session.commit()
@@ -1469,8 +1476,53 @@ async def test_alerts_summary_reports_dashboards_with_alerts_chart(
         "2026-10-11",
     )
     assert body["dashboards"] == {
-        with_alerts["id"]: {"integrated_alerts": 42.0, "errors": {}}
+        with_alerts["id"]: {
+            "integrated_alerts": 42.0,
+            "fire_alerts": None,
+            "errors": {},
+        }
     }
+
+
+class FakeFireAlerts:
+    async def list(self, aoi):
+        latest = date(2026, 12, 22)
+        return FireAlertsList(
+            data_to=latest,
+            latest_alert_date=latest,
+            start_date=latest,
+            end_date=latest,
+            rows=[FireAlertsDay(latest, 1, 2, 3)],
+        )
+
+
+@pytest.mark.asyncio
+async def test_alerts_summary_counts_fires_only_when_asked(
+    client, auth_override, fake_alerts_source
+):
+    app.dependency_overrides[get_fire_alerts_list_service] = FakeFireAlerts
+    user = await _create_user("alerts-fires")
+    auth_override(user.id)
+    dashboard = await _create_dashboard(client)
+    await _add_alerts_chart_widget(
+        client, dashboard["id"], user.id, VIIRS_FIRE_ALERTS_ID
+    )
+
+    without = await _alerts_summary(client, [dashboard["id"]])
+    with_fires = await _alerts_summary(
+        client, [dashboard["id"]], include_fires=True
+    )
+    app.dependency_overrides.pop(get_fire_alerts_list_service)
+
+    assert without.json()["dashboards"] == {}
+    assert with_fires.json()["dashboards"] == {
+        dashboard["id"]: {
+            "integrated_alerts": None,
+            "fire_alerts": 5,
+            "errors": {},
+        }
+    }
+    assert with_fires.json()["fires_end_date"] == "2026-12-22"
 
 
 @pytest.mark.asyncio

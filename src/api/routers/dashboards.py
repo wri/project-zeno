@@ -36,6 +36,7 @@ from src.api.repositories import dashboard_writer
 from src.api.repositories.insight_access import (
     is_visible_to_user as insight_is_visible_to_user,
 )
+from src.api.routers.fire_alerts import get_fire_alerts_list_service
 from src.api.routers.insights import (
     _row_to_response as _insight_row_to_response,
 )
@@ -79,6 +80,7 @@ from src.api.services.dashboard_alerts import (
     InvalidPeriodError,
 )
 from src.api.services.dashboard_aoi import dashboard_aoi
+from src.api.services.fire_alerts_list import FireAlertsListService
 from src.api.services.subscription import (
     Dataset,
     SubscriptionChannel,
@@ -313,8 +315,9 @@ def get_alerts_source() -> AlertsSource:
 
 def get_dashboard_alerts_service(
     source: AlertsSource = Depends(get_alerts_source),
+    fires: FireAlertsListService = Depends(get_fire_alerts_list_service),
 ) -> DashboardAlertsService:
-    return DashboardAlertsService(source)
+    return DashboardAlertsService(source, fires=fires)
 
 
 @router.post(
@@ -333,15 +336,27 @@ async def summarize_dashboard_alerts(
 
     The AOI is any area the alerts list takes. An area whose alerts are not
     ready within the summary's time limit is null this time; the analytics
-    API keeps computing, so a later request gets them."""
+    API keeps computing, so a later request gets them.
+
+    With ``include_fires``, dashboards with a fire alerts chart or map also
+    get their high and nominal confidence fire alerts in the week to the
+    latest fire alert date."""
     rows = await dashboard_writer.get_visible_dashboards_with_dataset(
         body.dashboard_ids, user.id, INTEGRATED_ALERTS_ID
+    )
+    fires_rows = (
+        await dashboard_writer.get_visible_dashboards_eligible_for_fires(
+            body.dashboard_ids, user.id
+        )
+        if body.include_fires
+        else []
     )
     try:
         report = await service.summarize(
             {row.id: dashboard_aoi(row) for row in rows},
             body.start_date,
             body.end_date,
+            {row.id: dashboard_aoi(row) for row in fires_rows},
         )
     except InvalidPeriodError as error:
         raise HTTPException(

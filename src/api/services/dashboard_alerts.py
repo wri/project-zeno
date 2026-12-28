@@ -4,9 +4,16 @@ that date is unavailable, the default is the latest full Sunday-to-Saturday
 week."""
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
-from typing import Callable, Iterable, Optional, Protocol
+from typing import (
+    Awaitable,
+    Callable,
+    Iterable,
+    Optional,
+    Protocol,
+    TypeVar,
+)
 from uuid import UUID
 
 import cachetools
@@ -24,6 +31,13 @@ from src.shared.geocoding_helpers import format_id
 from src.shared.logging_config import get_logger
 
 logger = get_logger(__name__)
+
+T = TypeVar("T")
+
+# The areas fire alerts are counted in, as for the fire alerts list.
+FIRE_ALERTS_AOI_SUBTYPES = (*ANALYTICS_ADMIN_SUBTYPES, "custom-area")
+# The confidence levels that count as new fires, as the banner counts them.
+NEW_FIRE_CONFIDENCES = ("nominal", "high")
 
 SATURDAY = 5
 # The default period: the latest alert date and the days before it.
@@ -99,6 +113,7 @@ def read_alert_rows(
 class DashboardAlerts:
     integrated_alerts: Optional[float]
     errors: dict[str, str] = field(default_factory=dict)
+    fire_alerts: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -106,6 +121,14 @@ class AlertsReport:
     start_date: date
     end_date: date
     dashboards: dict[UUID, DashboardAlerts]
+    fires_start_date: Optional[date] = None
+    fires_end_date: Optional[date] = None
+
+
+class FireAlertsSource(Protocol):
+    async def list(self, aoi: dict):
+        """The area's ``FireAlertsList`` over its default period."""
+        ...
 
 
 class AlertsSource(Protocol):
@@ -159,8 +182,10 @@ class DashboardAlertsService:
         source: AlertsSource,
         today: Callable[[], date] = date.today,
         single_area_timeout_seconds: float = SINGLE_AREA_TIMEOUT_SECONDS,
+        fires: Optional[FireAlertsSource] = None,
     ):
         self.source = source
+        self.fires = fires
         self.today = today
         self.single_area_timeout_seconds = single_area_timeout_seconds
 
@@ -169,10 +194,14 @@ class DashboardAlertsService:
         aoi_by_dashboard: dict[UUID, Optional[dict]],
         start: Optional[date] = None,
         end: Optional[date] = None,
+        fires_aoi_by_dashboard: Optional[dict[UUID, Optional[dict]]] = None,
     ) -> AlertsReport:
         """High and highest confidence alerts between start and end, which
         default together to the week ending on the latest alert date. A
-        dashboard whose alerts cannot be fetched or read is unavailable."""
+        dashboard whose alerts cannot be fetched or read is unavailable.
+
+        The dashboards in ``fires_aoi_by_dashboard`` also get their new fire
+        alerts, over a week of their own."""
         if (start is None) != (end is None):
             raise InvalidPeriodError(
                 "Send both start_date and end_date, or neither."
@@ -186,17 +215,82 @@ class DashboardAlertsService:
             for dashboard_id, aoi in aoi_by_dashboard.items()
             if aoi is not None and supports_alerts(aoi)
         }
-        alerts_by_src_id = await self._alerts_by_src_id(
-            distinct_aois(supported.values()), start, end
+        fires_supported = {
+            dashboard_id: aoi
+            for dashboard_id, aoi in (fires_aoi_by_dashboard or {}).items()
+            if aoi is not None and aoi["subtype"] in FIRE_ALERTS_AOI_SUBTYPES
+        }
+        alerts_by_src_id, (fires_by_src_id, fires_end) = await asyncio.gather(
+            self._alerts_by_src_id(
+                distinct_aois(supported.values()), start, end
+            ),
+            self._new_fires_by_src_id(distinct_aois(fires_supported.values())),
         )
+        dashboards = {
+            dashboard_id: alerts_by_src_id[aoi["src_id"]]
+            for dashboard_id, aoi in supported.items()
+        }
+        for dashboard_id, aoi in fires_supported.items():
+            alerts = dashboards.get(
+                dashboard_id, DashboardAlerts(integrated_alerts=None)
+            )
+            count = fires_by_src_id.get(aoi["src_id"])
+            errors = (
+                alerts.errors
+                if count is not None
+                else {
+                    **alerts.errors,
+                    "fire_alerts": "Fire alerts data is unavailable",
+                }
+            )
+            dashboards[dashboard_id] = replace(
+                alerts, fire_alerts=count, errors=errors
+            )
         return AlertsReport(
             start_date=start,
             end_date=end,
-            dashboards={
-                dashboard_id: alerts_by_src_id[aoi["src_id"]]
-                for dashboard_id, aoi in supported.items()
-            },
+            dashboards=dashboards,
+            fires_start_date=(
+                period_ending(fires_end)[0] if fires_end else None
+            ),
+            fires_end_date=fires_end,
         )
+
+    async def _new_fires_by_src_id(
+        self, aois: list[dict]
+    ) -> tuple[dict[str, int], Optional[date]]:
+        """Each AOI's high and nominal fire alerts in the week to the latest
+        fire alert date, and that date. An AOI whose alerts cannot be had is
+        left out."""
+        # ponytail: one request per area, admin areas included; batch GADM
+        # levels 0 to 2 if a page of dashboards is slow.
+        counts: dict[str, int] = {}
+        latest: list[date] = []
+        source = self.fires
+        if source is None:
+            return counts, None
+
+        async def count_one(aoi: dict) -> None:
+            try:
+                fires = await source.list(aoi)
+            except AlertsUnavailableError as error:
+                logger.warning(
+                    "dashboard_fire_alerts_unavailable", error=str(error)
+                )
+                return
+            start, _ = period_ending(fires.latest_alert_date)
+            counts[aoi["src_id"]] = sum(
+                getattr(row, confidence)
+                for row in fires.rows
+                if row.alert_date >= start
+                for confidence in NEW_FIRE_CONFIDENCES
+            )
+            latest.append(fires.latest_alert_date)
+
+        await self._within_limits(
+            {aoi["src_id"]: aoi for aoi in aois}, count_one
+        )
+        return counts, max(latest, default=None)
 
     async def _default_period(self) -> tuple[date, date]:
         try:
@@ -234,19 +328,42 @@ class DashboardAlertsService:
     async def _pull_each(
         self, aois: list[dict], start: date, end: date
     ) -> dict[str, DashboardAlerts]:
-        """Each AOI's alerts from its own request, at most
-        SINGLE_AREA_CONCURRENCY at once. An AOI whose request is not done
-        within single_area_timeout_seconds of the start is unavailable."""
-        if not aois:
+        """Each AOI's alerts from its own request (``_within_limits``)."""
+
+        async def pull_one(aoi: dict) -> dict[str, DashboardAlerts]:
+            return await self._pull([aoi], start, end)
+
+        done = await self._within_limits(
+            {aoi["src_id"]: aoi for aoi in aois}, pull_one
+        )
+        alerts = {
+            aoi["src_id"]: unavailable()
+            for aoi in aois
+            if aoi["src_id"] not in done
+        }
+        for result in done.values():
+            alerts.update(result)
+        return alerts
+
+    async def _within_limits(
+        self,
+        aoi_by_src_id: dict[str, dict],
+        request: Callable[[dict], Awaitable[T]],
+    ) -> dict[str, T]:
+        """``request`` for each AOI, at most SINGLE_AREA_CONCURRENCY at once.
+        An AOI whose request is not done within single_area_timeout_seconds
+        of the start is cancelled and left out."""
+        if not aoi_by_src_id:
             return {}
         slots = asyncio.Semaphore(SINGLE_AREA_CONCURRENCY)
 
-        async def pull_one(aoi: dict) -> dict[str, DashboardAlerts]:
+        async def one(aoi: dict) -> T:
             async with slots:
-                return await self._pull([aoi], start, end)
+                return await request(aoi)
 
         tasks = {
-            aoi["src_id"]: asyncio.create_task(pull_one(aoi)) for aoi in aois
+            src_id: asyncio.create_task(one(aoi))
+            for src_id, aoi in aoi_by_src_id.items()
         }
         _, pending = await asyncio.wait(
             tasks.values(), timeout=self.single_area_timeout_seconds
@@ -263,11 +380,11 @@ class DashboardAlertsService:
                 src_ids=late,
                 timeout_seconds=self.single_area_timeout_seconds,
             )
-        alerts = {src_id: unavailable() for src_id in late}
-        for src_id, task in tasks.items():
-            if task not in pending:
-                alerts.update(task.result())
-        return alerts
+        return {
+            src_id: task.result()
+            for src_id, task in tasks.items()
+            if task not in pending
+        }
 
     async def _pull(
         self, aois: list[dict], start: date, end: date
