@@ -1424,7 +1424,8 @@ class FireAlertsListRequest(BaseModel):
         max_length=64,
         description=(
             "Area subtype: `country`, `state-province`, `district-county`, "
-            "`protected-area`, `key-biodiversity-area`, "
+            "`municipality`, `locality`, `neighbourhood`, `protected-area`, "
+            "`key-biodiversity-area`, "
             "`indigenous-and-community-land` or `custom-area`."
         ),
     )

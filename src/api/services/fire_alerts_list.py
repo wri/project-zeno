@@ -13,7 +13,7 @@ import httpx
 
 from src.agent.datasets.config import DATASETS
 from src.agent.datasets.handlers.analytics_handler import (
-    ANALYTICS_ADMIN_SUBTYPES,
+    ADMIN_SUBTYPES,
     NAMED_AOI_TYPES,
     VIIRS_FIRE_ALERTS_ID,
 )
@@ -32,7 +32,7 @@ from src.api.services.fire_alerts_counts import count_fire_alerts_by_day
 # The analytics API counts fires in GADM levels 0 to 2 from precomputed
 # results, and in the other areas from their geometry.
 FIRE_ALERTS_SUBTYPES = (
-    *ANALYTICS_ADMIN_SUBTYPES,
+    *ADMIN_SUBTYPES,
     *NAMED_AOI_TYPES,
     "custom-area",
 )
@@ -105,8 +105,8 @@ class FireAlertsListService:
             raise UnsupportedAreaError(
                 f"The fire alerts list is not available for "
                 f"{aoi.get('subtype')!r} areas. It is available for "
-                "countries, states or provinces, districts, protected areas, "
-                "key biodiversity areas, indigenous lands and custom areas."
+                "admin areas, protected areas, key biodiversity areas, "
+                "indigenous lands and custom areas."
             )
         latest = await self.latest.latest_alert_date()
         first_kept = latest - timedelta(days=FIRE_ALERTS_KEPT_DAYS - 1)

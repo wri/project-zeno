@@ -106,21 +106,21 @@ async def test_fire_alerts_list(
 
 
 @pytest.mark.asyncio
-async def test_fire_alerts_list_refuses_a_municipality(
+async def test_fire_alerts_list_refuses_a_concession(
     client, auth_override, fake_fire_alerts_list_service
 ):
-    user = await _create_user("fire-alerts-municipality")
+    user = await _create_user("fire-alerts-concession")
     auth_override(user.id)
 
     response = await client.post(
         "/api/fire-alerts/list",
         headers=AUTH,
         json={
-            "source": "gadm",
-            "src_id": "BRA.16.137.1_2",
-            "subtype": "municipality",
+            "source": "logging",
+            "src_id": "1234",
+            "subtype": "logging-concession",
         },
     )
 
     assert response.status_code == 422
-    assert "municipality" in response.json()["detail"]
+    assert "logging-concession" in response.json()["detail"]

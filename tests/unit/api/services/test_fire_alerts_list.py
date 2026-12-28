@@ -157,6 +157,11 @@ async def test_pulls_viirs_fire_alerts_once_for_a_copy_of_the_area():
     [
         {"source": "gadm", "src_id": "BRA", "subtype": "country"},
         {"source": "gadm", "src_id": "BRA.16_1", "subtype": "state-province"},
+        {
+            "source": "gadm",
+            "src_id": "BRA.16.137.1_2",
+            "subtype": "municipality",
+        },
         {"source": "custom", "src_id": "a1b2", "subtype": "custom-area"},
     ],
 )
@@ -169,19 +174,12 @@ async def test_admin_and_custom_areas_are_listed(aoi):
     assert len(handler.calls) == 1
 
 
-@pytest.mark.parametrize(
-    "subtype",
-    [
-        "municipality",
-        "logging-concession",
-    ],
-)
 @pytest.mark.asyncio
-async def test_an_unsupported_area_never_reaches_the_api(subtype):
+async def test_an_unsupported_area_never_reaches_the_api():
     handler = FakeHandler(_rows())
 
     with pytest.raises(UnsupportedAreaError):
-        await _list(handler, aoi={**DISTRICT, "subtype": subtype})
+        await _list(handler, aoi={**DISTRICT, "subtype": "logging-concession"})
 
     assert handler.calls == []
 

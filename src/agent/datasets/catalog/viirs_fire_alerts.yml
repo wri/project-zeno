@@ -9,7 +9,7 @@ description: >-
 selection_hints: >-
   Near-real-time active fire detections, not burned area.
 function_usage_notes: >-
-  Counts detections per day and confidence level for GADM levels 0 to 2,
+  Counts detections per day and confidence level for GADM admin areas,
   protected areas, key biodiversity areas, indigenous lands and custom areas.
 # The jev decision model reads decision_card as this dataset's option and
 # decision_key as its option key (src/agent/subagents/pick_dataset/tool.py).
@@ -19,7 +19,7 @@ decision_key: viirs_fires
 decision_card: >-
   VIIRS fire alerts (last 365 days). Daily counts of active fire detections at
   375 m, by confidence level (low, nominal, high). Detections of active fires,
-  not burned area. Not available below GADM level 2.
+  not burned area.
 content_date: Last 365 days, updated daily
 content_date_fixed: false
 # The data keeps a rolling year, so it has no fixed start date.
