@@ -65,7 +65,8 @@ async def list_fire_alerts(
     (low, nominal and high), newest first.
 
     The period defaults to the 30 days to the latest alert date. Admin areas
-    (countries, states or provinces, districts) and custom areas only.
+    (countries, states or provinces, districts), protected areas, key
+    biodiversity areas, indigenous lands and custom areas only.
 
     422 for any other area type or an empty period. 502 with a fixed message
     when the analytics API fails or does not answer within 60 seconds.

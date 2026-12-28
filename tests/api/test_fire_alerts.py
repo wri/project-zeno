@@ -21,6 +21,21 @@ CUSTOM_AREA = {
     "src_id": "9f1c2b7e-0000-4000-8000-000000000001",
     "subtype": "custom-area",
 }
+PROTECTED_AREA = {
+    "source": "wdpa",
+    "src_id": "555625448",
+    "subtype": "protected-area",
+}
+KEY_BIODIVERSITY_AREA = {
+    "source": "kba",
+    "src_id": "8111",
+    "subtype": "key-biodiversity-area",
+}
+INDIGENOUS_LAND = {
+    "source": "landmark",
+    "src_id": "MEX11287",
+    "subtype": "indigenous-and-community-land",
+}
 DATA = {
     "alert_date": ["2026-12-06", "2026-12-06", "2026-12-08"],
     "alert_confidence": ["nominal", "high", "low"],
@@ -47,7 +62,15 @@ async def test_fire_alerts_list_requires_auth(
 
 
 @pytest.mark.parametrize(
-    "aoi", [DISTRICT, CUSTOM_AREA], ids=["admin", "custom"]
+    "aoi",
+    [
+        DISTRICT,
+        CUSTOM_AREA,
+        PROTECTED_AREA,
+        KEY_BIODIVERSITY_AREA,
+        INDIGENOUS_LAND,
+    ],
+    ids=["admin", "custom", "protected", "key-biodiversity", "indigenous"],
 )
 @pytest.mark.asyncio
 async def test_fire_alerts_list(
@@ -83,17 +106,21 @@ async def test_fire_alerts_list(
 
 
 @pytest.mark.asyncio
-async def test_fire_alerts_list_refuses_a_protected_area(
+async def test_fire_alerts_list_refuses_a_municipality(
     client, auth_override, fake_fire_alerts_list_service
 ):
-    user = await _create_user("fire-alerts-protected-area")
+    user = await _create_user("fire-alerts-municipality")
     auth_override(user.id)
 
     response = await client.post(
         "/api/fire-alerts/list",
         headers=AUTH,
-        json={"source": "wdpa", "src_id": "555", "subtype": "protected-area"},
+        json={
+            "source": "gadm",
+            "src_id": "BRA.16.137.1_2",
+            "subtype": "municipality",
+        },
     )
 
     assert response.status_code == 422
-    assert "protected-area" in response.json()["detail"]
+    assert "municipality" in response.json()["detail"]

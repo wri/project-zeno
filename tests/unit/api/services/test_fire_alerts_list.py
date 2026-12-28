@@ -172,9 +172,6 @@ async def test_admin_and_custom_areas_are_listed(aoi):
 @pytest.mark.parametrize(
     "subtype",
     [
-        "protected-area",
-        "key-biodiversity-area",
-        "indigenous-and-community-land",
         "municipality",
         "logging-concession",
     ],
