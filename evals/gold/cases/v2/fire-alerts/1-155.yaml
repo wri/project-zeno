@@ -1,8 +1,8 @@
 id: 1-155
-uid: 02a6047145ce2bcf
+uid: d268090287e1ccd4
 status: not doing
 group: fire-alerts
-query: How many fire alerts were there in Pará in 2023?
+query: How many fire alerts were there in Pará, Brazil in 2023?
 expected:
   aoi_ids: BRA.14_1
   aoi_source: gadm

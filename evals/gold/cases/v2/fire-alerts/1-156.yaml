@@ -1,8 +1,8 @@
 id: 1-156
-uid: 8e4f5a0c87bdbde9
+uid: 2224c8defdd41e41
 status: not doing
 group: fire-alerts
-query: How many hectares burned in Pará in {last_month}?
+query: How many hectares burned in Pará, Brazil in {last_month}?
 expected:
   aoi_ids: BRA.14_1
   aoi_source: gadm

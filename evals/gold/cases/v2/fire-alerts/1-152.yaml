@@ -1,8 +1,8 @@
 id: 1-152
-uid: f2cf821aa2c79ac2
+uid: 58fd9423b519d33c
 status: not doing
 group: fire-alerts
-query: Which day in the past week had the most high-confidence fire alerts in Pará?
+query: Which day in the past week had the most high-confidence fire alerts in Pará, Brazil?
 expected:
   aoi_ids: BRA.14_1
   aoi_source: gadm

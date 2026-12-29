@@ -1,5 +1,5 @@
 id: 1-151
-uid: 7bf4b6bce9bc12de
+uid: d0c46c36986a760c
 status: not doing
 group: fire-alerts
 query: Show me fire alerts in Mato Grosso by week over the past year.
@@ -7,8 +7,9 @@ expected:
   aoi_ids: BRA.12_1
   aoi_source: gadm
   dataset_id: '13'
-  chart_type: bar;line
-  text: Shows the fire alerts for each week, and the figures in the text match the chart
+  chart_type: bar;stacked-bar;line
+  text: Describes VIIRS fire alerts by week over the past year, such as which week had the
+    most
   scope: analyse
 notes:
   scenario: The data is daily, so the agent must sum it by week.
