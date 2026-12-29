@@ -1,6 +1,6 @@
 """Map tile layers for a dataset over a date range."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Optional
 
@@ -19,8 +19,12 @@ from src.agent.datasets.handlers.analytics_handler import (
     TREE_COVER_LOSS_BY_DRIVER_ID,
     TREE_COVER_LOSS_BY_FIRES_ID,
     TREE_COVER_LOSS_ID,
+    VIIRS_FIRE_ALERTS_ID,
 )
 from src.shared.config import SharedSettings
+
+# The fire alerts tile service refuses a longer period.
+FIRE_TILES_MAX_DAYS = 90
 
 
 class ContextLayer(BaseModel):
@@ -57,6 +61,11 @@ def get_tile_services_for_dataset(
     tile_url = selected_row.tile_url
     start_date = datetime.strptime(start_date, "%Y-%m-%d").date()
     end_date = datetime.strptime(end_date, "%Y-%m-%d").date()
+
+    if selection_result.dataset_id == VIIRS_FIRE_ALERTS_ID:
+        start_date = max(
+            start_date, end_date - timedelta(days=FIRE_TILES_MAX_DAYS - 1)
+        )
 
     if tile_url and not tile_url.startswith("http"):
         tile_url = SharedSettings.eoapi_base_url + tile_url
@@ -132,13 +141,20 @@ def get_tile_services_for_dataset(
             )
         else:
             tile_url += "&start_year=2001&end_year=2025"
-    elif selection_result.dataset_id == INTEGRATED_ALERTS_ID:
+    elif selection_result.dataset_id in [
+        INTEGRATED_ALERTS_ID,
+        VIIRS_FIRE_ALERTS_ID,
+    ]:
         tile_url += f"&start_date={start_date}&end_date={end_date}"
     elif selection_result.dataset_id in [LAND_COVER_CHANGE_ID, GRASSLANDS_ID]:
         # Annual raster item in URL; start/end are already clamped to dataset YAML
         tile_url = tile_url.format(year=end_date.year)
 
     layers = get_dataset_layers(selected_row, tile_url)
+    if selection_result.dataset_id == VIIRS_FIRE_ALERTS_ID:
+        # The legend reads these: the map can cover less than the analysis.
+        for layer in layers:
+            layer.start_date, layer.end_date = str(start_date), str(end_date)
 
     return tile_url, context_layers, layers
 

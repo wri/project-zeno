@@ -128,9 +128,8 @@ async def test_a_rolling_dataset_resolves_without_a_start_date():
 
     assert result.dataset_id == 13
     assert result.params == {}
-    assert [layer.tile_url for layer in result.layers] == [
-        _dataset(13)["tile_url"]
-    ]
+    (layer,) = result.layers
+    assert layer.tile_url.startswith(_dataset(13)["tile_url"])
     start = date.fromisoformat(result.start_date)
     end = date.fromisoformat(result.end_date)
     assert (end - start).days == _dataset(13)["rolling_days"] - 1

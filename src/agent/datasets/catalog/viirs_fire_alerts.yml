@@ -59,8 +59,9 @@ presentation_instructions: >-
   counted. When all levels are counted, say so and give the number that are high
   confidence. Never give an area in hectares. The standard chart shows one
   area's alerts by day, already split by confidence level. The map layer shows
-  only high-confidence alerts from the last 30 days: when you add it or describe
-  it, say so, and never say that the map covers the last 365 days.
+  only high-confidence alerts, for the period of the request. For a period of
+  more than 90 days, or when the user names none, it shows the last 90 days:
+  say so, and never say that the map covers the last 365 days.
 cautions: >-
   Fire alerts are detections of active fires, not burned area: one fire can give
   many detections, over several pixels and days. Some fires are missed because
