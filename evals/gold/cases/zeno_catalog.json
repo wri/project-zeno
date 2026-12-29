@@ -2,9 +2,9 @@
   "source": {
     "repo": "https://github.com/wri/project-zeno.git",
     "ref": "origin/main",
-    "sha": "69fba963060f162886b8b856f748dc99a1ab60fa",
+    "sha": "1371e9a6810e6d54f8fb5b3379ce772a63705446",
     "path": "src/agent/datasets/catalog",
-    "synced": "2026-10-22"
+    "synced": "2026-12-29"
   },
   "datasets": [
     {
@@ -282,6 +282,20 @@
       "content_date_fixed": false,
       "start_date": "2016-01-01",
       "end_date": "2024-12-31"
+    },
+    {
+      "dataset_id": "13",
+      "dataset_name": "VIIRS fire alerts",
+      "parameters": [],
+      "context_layers": [],
+      "instructions": [
+        "selection_hints"
+      ],
+      "analytics_api_endpoint": "/v0/land_change/viirs_fire_alerts/analytics",
+      "content_date": "Last 365 days, updated daily",
+      "content_date_fixed": false,
+      "start_date": null,
+      "end_date": null
     }
   ]
 }

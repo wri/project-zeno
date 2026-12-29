@@ -43,12 +43,18 @@ PAYLOAD_STYLES: dict[str, PayloadStyle] = {
     "10": "loss",  # tree cover loss from fires
     "11": "date",  # integrated alerts
     "12": "none",  # LGMS
+    "13": "date",  # VIIRS fire alerts
 }
 
 # TCL, drivers, and TCLF share an endpoint but have different intersections
 INTERSECTIONS: dict[str, tuple[str, ...]] = {
     "8": ("driver",),
     "10": ("fire",),
+}
+
+# The confidence levels zeno asks for, where the API returns fewer by default
+ALERT_CONFIDENCES: dict[str, tuple[str, ...]] = {
+    "13": ("low", "nominal", "high"),
 }
 
 
@@ -60,10 +66,12 @@ class Dataset:
     name: str
     endpoint: str  # from cases/zeno_catalog.json
     style: PayloadStyle  # defined above
-    start_date: str  # from cases/zeno_catalog.json
+    # from cases/zeno_catalog.json; None when the data keeps a rolling window
+    start_date: str | None
     end_date: str | None = None  # from cases/zeno_catalog.json
     fixed: bool = False
     intersections: tuple[str, ...] = ()  # defined above
+    alert_confidences: tuple[str, ...] = ()  # defined above
 
 
 class CatalogError(Exception):
@@ -92,19 +100,19 @@ def datasets() -> dict[str, Dataset]:
     for entry in raw.get("datasets") or []:
         dataset_id = str(entry.get("dataset_id", "")).strip()
         endpoint = entry.get("analytics_api_endpoint")
-        start_date = entry.get("start_date")
-        if not dataset_id or not endpoint or not start_date:
-            # catalog entry with no endpoint or start/end date can't be requested.
+        if not dataset_id or not endpoint:
+            # catalog entry with no endpoint can't be requested.
             continue
         table[dataset_id] = Dataset(
             dataset_id=dataset_id,
             name=str(entry.get("dataset_name") or ""),
             endpoint=str(endpoint),
             style=PAYLOAD_STYLES.get(dataset_id, "unsupported"),
-            start_date=str(start_date),
+            start_date=str(entry["start_date"]) if entry.get("start_date") else None,
             end_date=str(entry["end_date"]) if entry.get("end_date") else None,
             fixed=bool(entry.get("content_date_fixed")),
             intersections=INTERSECTIONS.get(dataset_id, ()),
+            alert_confidences=ALERT_CONFIDENCES.get(dataset_id, ()),
         )
     if not table:
         raise CatalogError(
