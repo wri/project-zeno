@@ -1,5 +1,5 @@
 id: 1-153
-uid: d2989b68a0543c77
+uid: 6b72bcc0bf3cbfba
 status: not doing
 group: fire-alerts
 query: Compare the fire alerts in the Brazilian states of Pará, Mato Grosso and Amazonas in
@@ -14,6 +14,7 @@ expected:
   top_areas: '1'
   chart_type: bar;stacked-bar
   text: Names {top_areas} as the area with the most fire alerts
+  chart_route: codeact
   scope: analyse
 notes:
   scenario: Several named areas over the same period.

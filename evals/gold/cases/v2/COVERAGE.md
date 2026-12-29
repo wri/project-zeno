@@ -6,7 +6,7 @@ is stale (`--check`). Coverage counts use **gating** checks only;
 info-only checks are listed separately (they never enter a verdict).
 Terms are defined in the [README glossary](../../README.md#glossary).
 
-`caseset_version eb5deed7899d6d59` · 166 cases · done 92 · not doing 45 · ready 27 · todo 2 · **121 active** (everything but `not doing` runs by default)
+`caseset_version 1617aaeb40b5540c` · 168 cases · done 92 · not doing 47 · ready 27 · todo 2 · **121 active** (everything but `not doing` runs by default)
 
 _Last updated: 2026-12-29_
 
@@ -23,7 +23,7 @@ _Last updated: 2026-12-29_
 | dataset-parameters | 1 | 1 | done 1 |
 | dataset-suggestion | 8 | 6 | done 6, not doing 2 |
 | direct | 31 | 23 | done 15, not doing 8, ready 7, todo 1 |
-| fire-alerts | 8 | 0 | not doing 8 |
+| fire-alerts | 10 | 0 | not doing 10 |
 | imagery | 5 | 1 | done 1, not doing 4 |
 | metadata | 5 | 5 | done 5 |
 | multilingual | 5 | 5 | done 5 |
@@ -80,6 +80,7 @@ exists.
 | chart_type | 1 | chart_type_match |
 | dashboard_text | 1 | dashboard_text_match |
 | dataset_parameters | 1 | dataset_parameter_match |
+| chart_route | 0 ← unused | chart_route_match |
 | suggested_datasets | 0 ← unused | suggested_datasets_match (legacy: the agent now writes nudge; author nudge_type / nudge_options) |
 
 ## Dataset coverage (project-zeno catalog)
@@ -161,6 +162,8 @@ answer-graded column) exercise the other three.
 | 1-154 | not doing | fire-alerts | 2026-12-29: not doing while gold runs target the default profile. Needs a 3-trial ff=experimental pass befo... |
 | 1-155 | not doing | fire-alerts | 2026-12-29: not doing while gold runs target the default profile. Needs a 3-trial ff=experimental pass befo... |
 | 1-156 | not doing | fire-alerts | 2026-12-29: not doing while gold runs target the default profile. Needs a 3-trial ff=experimental pass befo... |
+| 1-157 | not doing | fire-alerts | 2026-12-29: not doing while gold runs target the default profile. Needs a 3-trial ff=experimental pass befo... |
+| 1-158 | not doing | fire-alerts | 2026-12-29: not doing while gold runs target the default profile. Needs a 3-trial ff=experimental pass befo... |
 | mt-004 | not doing | multiturn | not doing 2026-11-18 (AJ, PZB-1714): in run 20261116T154957Z_ephemeral (PR #896, GitHub Actions run 4389870... |
 | mt-007 | not doing | multiturn | 2026-09-23: parked (not doing). Two standing, reproduced issues without a clean fix: T1's primary-forest-vs... |
 | mt-010 | not doing | multiturn | 2026-09-16: not doing. The behaviour is unreleased - wri/project-zeno#827 was open at authoring time, and t... |
@@ -171,7 +174,7 @@ answer-graded column) exercise the other three.
 
 ## Known gaps
 
-- Expected fields no active case uses: suggested_datasets.
+- Expected fields no active case uses: chart_route, suggested_datasets.
   Their checks cannot fire until a case sets the field. Leave
   `suggested_datasets` unused: it is legacy (the agent now writes
   `nudge`), so author `nudge_type` / `nudge_options` instead.

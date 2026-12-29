@@ -1,4 +1,4 @@
-"""Output-bucket checks, both deterministic.
+"""Output-bucket checks, all deterministic.
 
 ``chart_well_formed`` needs no expectation: it fails a chart whose data is empty
 or whose axis or series fields name keys absent from the data, since that renders badly
@@ -8,11 +8,17 @@ spec is an Analysis failure, and the two reasons read differently.
 
 ``chart_type_match`` compares the first chart's type with the case's
 ``chart_type`` expectation (``;``-separated alternatives).
+
+``chart_route_match`` compares who drew the chart with the case's
+``chart_route`` expectation: ``codeact`` for a chart from generated code,
+``curated`` for a standard chart that no model wrote.
 """
 
 from __future__ import annotations
 
 from typing import Any
+
+CHART_ROUTES = ("codeact", "curated")
 
 
 def evaluate_chart_well_formed(agent_state: dict[str, Any]) -> dict[str, Any]:
@@ -97,4 +103,24 @@ def evaluate_chart_type(
         alt.strip().lower() for alt in expected_chart_type.split(";") if alt.strip()
     }
     result["chart_type_match_score"] = 1.0 if actual.lower() in alternatives else 0.0
+    return result
+
+
+def evaluate_chart_route(
+    agent_state: dict[str, Any], expected_chart_route: str
+) -> dict[str, Any]:
+    result: dict[str, Any] = {
+        "chart_route_match_score": None,
+        "actual_chart_route": None,
+    }
+    if not expected_chart_route:
+        return result
+    if agent_state.get("charts_data"):
+        result["actual_chart_route"] = (
+            "codeact" if agent_state.get("codeact_parts") else "curated"
+        )
+    # a route expectation implies a chart; none is a failure
+    result["chart_route_match_score"] = (
+        1.0 if result["actual_chart_route"] == expected_chart_route else 0.0
+    )
     return result

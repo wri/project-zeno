@@ -79,6 +79,7 @@ DETERMINISTIC_FIELDS = {
     "dashboard_text",
     "scope",
     "chart_type",
+    "chart_route",
     "class_values",
     "clarification",
     # ground_truth is the most deterministic expectation in the set: the figure

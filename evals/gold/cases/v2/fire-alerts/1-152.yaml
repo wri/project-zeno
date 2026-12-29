@@ -12,7 +12,7 @@ expected:
   text: Names the day with the most high-confidence fire alerts and gives its count
   scope: analyse
 notes:
-  scenario: A derived figure that no standard chart gives.
+  scenario: The peak day of one confidence level, not of the total.
   env_gated: VIIRS fire alerts (dataset 13) is hidden from the default profile; use `--ff
     experimental` to reveal it.
   status_reason: '2026-12-29: not doing while gold runs target the default profile. Needs

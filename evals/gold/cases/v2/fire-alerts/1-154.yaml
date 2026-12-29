@@ -1,5 +1,5 @@
 id: 1-154
-uid: fc2f09b90bafb6f8
+uid: 090a6d77f8ac5178
 status: not doing
 group: fire-alerts
 query: Which three states of Brazil had the most fire alerts in the past week?
@@ -14,6 +14,7 @@ expected:
   ground_truth: sum(alert_count)
   top_areas: '3'
   text: Names {top_areas} as the three states with the most fire alerts
+  chart_route: codeact
   scope: analyse
 notes:
   scenario: Ranks every state, so the agent must pull all 27 and not only the ones it expects

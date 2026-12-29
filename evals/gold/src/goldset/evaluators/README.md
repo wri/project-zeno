@@ -71,6 +71,7 @@ This is the canonical check-to-bucket map; other docs link here. Bucket tags com
 | [`chart_produced`](#chart_produced) | output | gating | deterministic | `guards.evaluate_guards` | `answer`, unless `clarification` is `true` |
 | [`chart_well_formed`](#chart_well_formed) | output | gating | deterministic | `output_checks.evaluate_chart_well_formed` | any row with charts |
 | [`chart_type_match`](#chart_type_match) | output | gating | deterministic | `output_checks.evaluate_chart_type` | `chart_type` |
+| [`chart_route_match`](#chart_route_match) | output | gating | deterministic | `output_checks.evaluate_chart_route` | `chart_route` |
 | [`dashboard_created`](#dashboard_created) | output and scope (shared) | gating | deterministic | `dashboard_evaluator.evaluate_dashboard_created` | `dashboard_created`, or any row where a dashboard was created |
 | [`dashboard_aoi_match`](#dashboard_aoi_match) | output | gating | deterministic | `dashboard_evaluator.evaluate_dashboard_aoi` | `aoi_ids`, and a dashboard was fetched |
 | [`dashboard_widgets_match`](#dashboard_widgets_match) | output | gating | deterministic | `dashboard_evaluator.evaluate_dashboard_widgets` | `dashboard_widgets`, and a dashboard was fetched |
@@ -434,6 +435,19 @@ Output · gating · deterministic · `output_checks.evaluate_chart_type` · runs
 **Triage.**
 - Only `charts_data[0]` is inspected, so a row whose second chart has the expected type fails.
 - Chart type is the agent's least predictable output, and [cases/README.md](../../../cases/README.md) advises against staking a verdict on it; a case that does should list alternatives (`bar;table`). The census in COVERAGE.md shows whether any active case sets the field.
+
+## `chart_route_match`
+
+Output · gating · deterministic · `output_checks.evaluate_chart_route` · runs when: `chart_route` is set
+
+**Measures.** Whether the chart came from the expected route: `curated` for a standard chart that no model wrote, `codeact` for a chart from generated code. A turn with charts and `codeact_parts` took the `codeact` route; one with charts and no `codeact_parts` took `curated`.
+
+**Scores.** `1.0` when the routes agree · `0.0` when they differ, or when no chart was produced · `null` when `chart_route` is not set.
+
+**Evidence.** `reasons.chart_route_match`: none · `actuals.chart_route_match` (failing rows only): `actual_chart_route`.
+
+**Triage.**
+- `curated` on a case that expects `codeact` usually means the agent showed the standard chart for a question it does not answer, such as a weekly step.
 
 ## `dashboard_created`
 

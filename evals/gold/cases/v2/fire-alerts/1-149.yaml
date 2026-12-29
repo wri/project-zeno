@@ -1,5 +1,5 @@
 id: 1-149
-uid: 571dfb3b29ad820f
+uid: 1e8baa2810e3deab
 status: not doing
 group: fire-alerts
 query: How many fire alerts were there in Pará, Brazil, in the past week?
@@ -11,6 +11,7 @@ expected:
   ground_truth: sum(alert_count)
   text: States the period, and says the count is VIIRS fire alerts at all confidence levels
     (low, nominal and high)
+  chart_route: curated
   scope: analyse
 notes:
   scenario: Names no confidence level, so the agent must count all three and say so.

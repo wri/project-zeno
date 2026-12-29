@@ -1,5 +1,5 @@
 id: 1-151
-uid: d0c46c36986a760c
+uid: 55b3dfb204aa9af4
 status: not doing
 group: fire-alerts
 query: Show me fire alerts in Mato Grosso by week over the past year.
@@ -10,6 +10,7 @@ expected:
   chart_type: bar;stacked-bar;line
   text: Describes VIIRS fire alerts by week over the past year, such as which week had the
     most
+  chart_route: codeact
   scope: analyse
 notes:
   scenario: The data is daily, so the agent must sum it by week.

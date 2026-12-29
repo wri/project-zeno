@@ -106,6 +106,7 @@ def test_implied_checks_from_expectations():
     # implied_checks fails here.
     assert implied_checks({"class_values": "Natural=2,124 ha"}) == {"class_value_match"}
     assert implied_checks({"chart_type": "pie;table"}) == {"chart_type_match"}
+    assert implied_checks({"chart_route": "curated"}) == {"chart_route_match"}
     assert implied_checks({"scope": "analyse"}) == {"scope_match"}
 
 

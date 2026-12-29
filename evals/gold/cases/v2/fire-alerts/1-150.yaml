@@ -1,5 +1,5 @@
 id: 1-150
-uid: 5e5c2fb5fe6927fc
+uid: 94cb44cb150b05bf
 status: not doing
 group: fire-alerts
 query: How many high-confidence fire alerts were there in Rondônia in the past week?
@@ -10,6 +10,7 @@ expected:
   period: latest_week
   ground_truth: sum(alert_count) WHERE alert_confidence=high
   text: Gives a count and says it is high-confidence fire alerts only
+  chart_route: curated
   scope: analyse
 notes:
   scenario: Names one confidence level, so the agent must leave the other two out.

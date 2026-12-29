@@ -2,8 +2,8 @@
 
 Test-name prefixes map to checks: a2 `class_value_match` and a3
 `chart_integrity` (analysis bucket), e1 `answer_traceability` (explanation),
-o2 `chart_well_formed` and o3 `chart_type_match` (output), s1 `scope_match`
-(scope).
+o2 `chart_well_formed`, o3 `chart_type_match` and o4 `chart_route_match`
+(output), s1 `scope_match` (scope).
 
 Fixtures copy the shape of the staging results that exposed each failure
 (1-027, 1-060, 1-085).
@@ -21,6 +21,7 @@ from goldset.evaluators.explanation_checks import (
     first_bold_claim,
 )
 from goldset.evaluators.output_checks import (
+    evaluate_chart_route,
     evaluate_chart_type,
     evaluate_chart_well_formed,
 )
@@ -224,6 +225,23 @@ def test_o3_alternatives_and_missing_chart():
         evaluate_chart_type(state(charts=[CHART_1_027]), "")["chart_type_match_score"]
         is None
     )
+
+
+# --- chart_route_match
+
+
+def test_o4_route_is_codeact_only_when_code_drew_the_chart():
+    curated = {"charts_data": [CHART_1_027]}
+    codeact = {**curated, "codeact_parts": [{"type": "code"}]}
+
+    def score(agent_state, expected):
+        return evaluate_chart_route(agent_state, expected)["chart_route_match_score"]
+
+    assert score(curated, "curated") == 1.0
+    assert score(curated, "codeact") == 0.0
+    assert score(codeact, "codeact") == 1.0
+    assert score({"charts_data": []}, "curated") == 0.0
+    assert score(curated, "") is None
 
 
 # --- non-dict chart elements must never raise (guarded like inner rows)

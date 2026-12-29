@@ -216,6 +216,7 @@ class ExpectedData(BaseModel):
     ground_truth_values: list[float] = []  # fetched at run start, not from the case,
     ground_truth_unresolved: str = ""  # so deliberately unprefixed
     expected_chart_type: str = ""
+    expected_chart_route: str = ""
     expected_scope: str = ""
     expected_class_values: str = ""
     test_id: str = ""
