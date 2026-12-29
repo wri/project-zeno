@@ -549,7 +549,8 @@ async def test_apply_fires_nrt_monitoring(client, auth_override, aoi):
         patch.object(
             builder.AnalyticsFireAlertsLatestDate,
             "latest_alert_date",
-            AsyncMock(return_value=date.today()),
+            # The data holds complete days only, so it ends on yesterday.
+            AsyncMock(return_value=date.today() - timedelta(days=1)),
         ),
     ):
         response = await _apply(
