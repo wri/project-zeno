@@ -56,7 +56,8 @@ presentation_instructions: >-
   Call the data "VIIRS fire alerts" and the counts "fire alerts" or
   "detections", never "fires". State the period and the confidence levels
   counted. When all levels are counted, say so and give the number that are high
-  confidence. Never give an area in hectares.
+  confidence. Never give an area in hectares. The standard chart shows one
+  area's alerts by day, already split by confidence level.
 cautions: >-
   Fire alerts are detections of active fires, not burned area: one fire can give
   many detections, over several pixels and days. Some fires are missed because
