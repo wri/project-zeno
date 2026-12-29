@@ -1,0 +1,24 @@
+id: 1-154
+uid: fc2f09b90bafb6f8
+status: not doing
+group: fire-alerts
+query: Which three states of Brazil had the most fire alerts in the past week?
+expected:
+  aoi_ids: BRA.1_1;BRA.2_1;BRA.3_1;BRA.4_1;BRA.5_1;BRA.6_1;BRA.7_1;BRA.8_1;BRA.9_1;BRA.10_1;BRA.11_1;BRA.12_1;BRA.13_1;BRA.14_1;BRA.15_1;BRA.16_1;BRA.17_1;BRA.18_1;BRA.19_1;BRA.20_1;BRA.21_1;BRA.22_1;BRA.23_1;BRA.24_1;BRA.25_1;BRA.26_1;BRA.27_1
+  aoi_names: Acre;Alagoas;Amapá;Amazonas;Bahia;Ceará;Distrito Federal;Espírito Santo;Goiás;Maranhão;Mato
+    Grosso do Sul;Mato Grosso;Minas Gerais;Pará;Paraíba;Paraná;Pernambuco;Piauí;Rio de Janeiro;Rio
+    Grande do Norte;Rio Grande do Sul;Rondônia;Roraima;Santa Catarina;São Paulo;Sergipe;Tocantins
+  aoi_source: gadm
+  dataset_id: '13'
+  period: latest_week
+  ground_truth: sum(alert_count)
+  top_areas: '3'
+  text: Names {top_areas} as the three states with the most fire alerts
+  scope: analyse
+notes:
+  scenario: Ranks every state, so the agent must pull all 27 and not only the ones it expects
+    to lead.
+  env_gated: VIIRS fire alerts (dataset 13) is hidden from the default profile; use `--ff
+    experimental` to reveal it.
+  status_reason: '2026-12-29: not doing while gold runs target the default profile. Needs
+    a 3-trial ff=experimental pass before promoting.'

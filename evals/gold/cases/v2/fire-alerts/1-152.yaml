@@ -1,0 +1,19 @@
+id: 1-152
+uid: f2cf821aa2c79ac2
+status: not doing
+group: fire-alerts
+query: Which day in the past week had the most high-confidence fire alerts in Pará?
+expected:
+  aoi_ids: BRA.14_1
+  aoi_source: gadm
+  dataset_id: '13'
+  period: latest_week
+  ground_truth: max(alert_count) WHERE alert_confidence=high
+  text: Names the day with the most high-confidence fire alerts and gives its count
+  scope: analyse
+notes:
+  scenario: A derived figure that no standard chart gives.
+  env_gated: VIIRS fire alerts (dataset 13) is hidden from the default profile; use `--ff
+    experimental` to reveal it.
+  status_reason: '2026-12-29: not doing while gold runs target the default profile. Needs
+    a 3-trial ff=experimental pass before promoting.'

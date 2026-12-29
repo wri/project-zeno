@@ -1,6 +1,6 @@
 {
-  "caseset_version": "97a5437e85b4e668",
-  "case_count": 158,
+  "caseset_version": "4a2477f259499d5f",
+  "case_count": 166,
   "source": "gold-live.csv",
   "uid_includes_deltas": true,
   "cases": [
@@ -854,6 +854,54 @@
       "id": "1-148",
       "uid": "0e170bbf3b6c9ffa",
       "group": "alerts",
+      "status": "not doing"
+    },
+    {
+      "id": "1-149",
+      "uid": "e219eaef41d47c95",
+      "group": "fire-alerts",
+      "status": "not doing"
+    },
+    {
+      "id": "1-150",
+      "uid": "5e5c2fb5fe6927fc",
+      "group": "fire-alerts",
+      "status": "not doing"
+    },
+    {
+      "id": "1-151",
+      "uid": "7bf4b6bce9bc12de",
+      "group": "fire-alerts",
+      "status": "not doing"
+    },
+    {
+      "id": "1-152",
+      "uid": "f2cf821aa2c79ac2",
+      "group": "fire-alerts",
+      "status": "not doing"
+    },
+    {
+      "id": "1-153",
+      "uid": "3f0f09f771f5e2ae",
+      "group": "fire-alerts",
+      "status": "not doing"
+    },
+    {
+      "id": "1-154",
+      "uid": "fc2f09b90bafb6f8",
+      "group": "fire-alerts",
+      "status": "not doing"
+    },
+    {
+      "id": "1-155",
+      "uid": "02a6047145ce2bcf",
+      "group": "fire-alerts",
+      "status": "not doing"
+    },
+    {
+      "id": "1-156",
+      "uid": "8e4f5a0c87bdbde9",
+      "group": "fire-alerts",
       "status": "not doing"
     },
     {

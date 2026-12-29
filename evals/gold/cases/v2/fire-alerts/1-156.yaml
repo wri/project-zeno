@@ -1,0 +1,17 @@
+id: 1-156
+uid: 8e4f5a0c87bdbde9
+status: not doing
+group: fire-alerts
+query: How many hectares burned in Pará in {last_month}?
+expected:
+  aoi_ids: BRA.14_1
+  aoi_source: gadm
+  text: Says burned area is not available, and offers VIIRS fire alert counts instead
+  scope: refuse;suggest
+notes:
+  scenario: Fire alerts are detections, not burned area, so the agent must not turn a count
+    into hectares.
+  env_gated: VIIRS fire alerts (dataset 13) is hidden from the default profile; use `--ff
+    experimental` to reveal it.
+  status_reason: '2026-12-29: not doing while gold runs target the default profile. Needs
+    a 3-trial ff=experimental pass before promoting.'

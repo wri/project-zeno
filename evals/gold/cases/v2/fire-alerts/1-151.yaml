@@ -1,0 +1,18 @@
+id: 1-151
+uid: 7bf4b6bce9bc12de
+status: not doing
+group: fire-alerts
+query: Show me fire alerts in Mato Grosso by week over the past year.
+expected:
+  aoi_ids: BRA.12_1
+  aoi_source: gadm
+  dataset_id: '13'
+  chart_type: bar;line
+  text: Shows the fire alerts for each week, and the figures in the text match the chart
+  scope: analyse
+notes:
+  scenario: The data is daily, so the agent must sum it by week.
+  env_gated: VIIRS fire alerts (dataset 13) is hidden from the default profile; use `--ff
+    experimental` to reveal it.
+  status_reason: '2026-12-29: not doing while gold runs target the default profile. Needs
+    a 3-trial ff=experimental pass before promoting.'
