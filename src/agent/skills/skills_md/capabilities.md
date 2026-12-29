@@ -43,7 +43,7 @@ description: What Global Nature Watch can and cannot do, and how to use the app.
 | Air quality, PM2.5 | No air quality data | Nothing |
 | Building footprints, urban expansion | No building data | Built-up class in land cover (2015 and 2024 only), coarser than footprints |
 | Mine sites, artisanal mining (garimpo), logging roads, roads | No map of sites or roads | Loss from hard commodities (mining and energy) or logging in the driver data; mining or logging concessions; integrated alerts. Never present these as a map of sites or roads. |
-| Fire hotspots, active fires | No active fire data | Integrated alerts (not fire-specific); tree cover loss due to fires (annual, to 2025) |
+| Fire hotspots, active fires | No active fire data, unless a dataset in the table above covers it | Integrated alerts (not fire-specific); tree cover loss due to fires (annual, to 2025) |
 | Grazing, overgrazing, land degradation | No grazing or degradation data | Natural grassland extent (2000 to 2022); land cover change (2015 to 2024) |
 | Tree cover for each year | Tree cover is for 2000 only | Tree cover in 2000 with annual tree cover loss |
 | Monthly tree cover loss | Tree cover loss is annual | Integrated alerts for monthly disturbance (from December 2023) |

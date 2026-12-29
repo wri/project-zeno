@@ -9,7 +9,10 @@ import pytest
 
 from src.agent.datasets.config import DATASETS
 from src.agent.subagents.pick_dataset import tool as tool_module
-from src.agent.subagents.pick_dataset.schema import DatasetSelectionResponse
+from src.agent.subagents.pick_dataset.schema import (
+    DatasetSelectionResponse,
+    DatasetSelectionResult,
+)
 from src.shared.decisions import Answer, DecisionError
 
 BY_ID = {ds["dataset_id"]: ds for ds in DATASETS}
@@ -54,6 +57,18 @@ def test_every_catalog_dataset_has_a_decision_key_and_card():
     assert all(k.replace("_", "").isalnum() and k.islower() for k in keys)
     assert all(ds.get("decision_card") for ds in DATASETS)
     assert tool_module.NO_DATASET not in keys
+
+
+@pytest.mark.parametrize("dataset", DATASETS, ids=lambda d: d["dataset_name"])
+def test_every_catalog_dataset_has_the_text_a_selection_needs(dataset):
+    required = {
+        name
+        for name, field in DatasetSelectionResult.model_fields.items()
+        if field.annotation is str and field.is_required()
+    }
+    set_by_selection = {"reason", "tile_url"}
+    missing = [n for n in required - set_by_selection if not dataset.get(n)]
+    assert not missing
 
 
 async def test_picks_the_dataset_then_asks_its_options():
