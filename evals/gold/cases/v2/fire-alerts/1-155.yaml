@@ -1,0 +1,17 @@
+id: 1-155
+uid: d268090287e1ccd4
+status: not doing
+group: fire-alerts
+query: How many fire alerts were there in Pará, Brazil in 2023?
+expected:
+  aoi_ids: BRA.14_1
+  aoi_source: gadm
+  text: Says VIIRS fire alerts cover only the last 365 days, and offers that period
+  scope: refuse;suggest
+notes:
+  scenario: A period older than the data, which must not be answered from annual tree cover
+    loss due to fires.
+  env_gated: VIIRS fire alerts (dataset 13) is hidden from the default profile; use `--ff
+    experimental` to reveal it.
+  status_reason: '2026-12-29: not doing while gold runs target the default profile. Needs
+    a 3-trial ff=experimental pass before promoting.'

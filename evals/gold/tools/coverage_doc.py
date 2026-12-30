@@ -69,6 +69,7 @@ FIELD_CHECKS = {
     "dashboard_text": "dashboard_text_match",
     "class_values": "class_value_match (info-only)",
     "chart_type": "chart_type_match",
+    "chart_route": "chart_route_match",
     "scope": "scope_match",
     "aoi_source": "no check of its own (dashboard_aoi_match also compares it)",
     "dataset_name": "reference only",

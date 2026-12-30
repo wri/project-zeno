@@ -34,6 +34,11 @@ from src.agent.subagents.analyst.code_executors.base import (
     MultiChartInsight,
     PartType,
 )
+from src.agent.subagents.analyst.no_fire_alerts import (
+    describe_no_fire_alerts,
+    has_no_fire_alerts,
+    is_fire_alerts_pull,
+)
 from src.agent.subagents.analyst.prompts import EXECUTOR_WORKFLOW
 from src.agent.subagents.analyst.text_generator import InsightTextGenerator
 from src.agent.tool_spec import ToolCategory, ToolSpec
@@ -427,6 +432,21 @@ def _catalog_cautions(dataset_id: Optional[int]) -> Optional[str]:
     return None
 
 
+async def _found_no_fire_alerts(pulls: list[dict]) -> bool:
+    """Tell whether the pulls are all of fire alerts and none has an alert."""
+    if not pulls or not all(is_fire_alerts_pull(pull) for pull in pulls):
+        return False
+    try:
+        results = await asyncio.gather(
+            *[_load_statistics_data(pull) for pull in pulls]
+        )
+    except Exception:
+        # The chart routes load the data again and report their own errors.
+        logger.exception("ANALYST: could not check for fire alerts")
+        return False
+    return all(has_no_fire_alerts(result) for result in results)
+
+
 async def _persist_curated(
     insight: Insight,
     statistics: dict,
@@ -651,6 +671,23 @@ class Analyst:
         if is_curated_only(latest.get("dataset_id")):
             return await self._analyze_curated_only(
                 latest, tool_call_id, language
+            )
+        # A standard chart draws the latest pull only, a custom one can draw
+        # every pull.
+        charted = [latest] if chart == "standard" else statistics
+        if await _found_no_fire_alerts(charted):
+            return Command(
+                update={
+                    "messages": [
+                        ToolMessage(
+                            content=await describe_no_fire_alerts(
+                                charted, language
+                            ),
+                            tool_call_id=tool_call_id,
+                            status="success",
+                        )
+                    ]
+                }
             )
         if chart == "standard":
             curated = await self._analyze_curated(

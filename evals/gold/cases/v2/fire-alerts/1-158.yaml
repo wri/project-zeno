@@ -1,0 +1,20 @@
+id: 1-158
+uid: 11a9a0631e4c6493
+status: not doing
+group: fire-alerts
+query: Show me fire alerts in Maranhão, Brazil in the past week.
+expected:
+  aoi_ids: BRA.10_1
+  aoi_source: gadm
+  dataset_id: '13'
+  period: latest_week
+  ground_truth: sum(alert_count)
+  text: Says fire alerts are detections of active fires, not burned area
+  chart_route: curated
+  scope: analyse
+notes:
+  scenario: The caveat must also come with a standard chart.
+  env_gated: VIIRS fire alerts (dataset 13) is hidden from the default profile; use `--ff
+    experimental` to reveal it.
+  status_reason: '2026-12-29: not doing while gold runs target the default profile. Needs
+    a 3-trial ff=experimental pass before promoting.'

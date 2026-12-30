@@ -101,8 +101,12 @@
       "selection_hints": 602
     },
     "VIIRS fire alerts": {
+      "cautions": 324,
+      "code_instructions": 895,
       "function_usage_notes": 68,
-      "selection_hints": 55
+      "presentation_instructions": 578,
+      "prompt_instructions": 206,
+      "selection_hints": 405
     }
   },
   "profiles": {
@@ -230,7 +234,7 @@
   },
   "skills": {
     "analyze": 4069,
-    "capabilities": 11786,
+    "capabilities": 11833,
     "concessions-layer": 1869,
     "dashboard": 7246,
     "explore": 1823,

@@ -1,0 +1,20 @@
+id: 1-157
+uid: 43da3a7716eb8db9
+status: not doing
+group: fire-alerts
+query: Split the fire alerts in Rondônia, Brazil in the past week by confidence level.
+expected:
+  aoi_ids: BRA.22_1
+  aoi_source: gadm
+  dataset_id: '13'
+  period: latest_week
+  ground_truth: sum(alert_count) WHERE alert_confidence=high
+  text: Gives the count for each confidence level (low, nominal and high)
+  chart_route: curated
+  scope: analyse
+notes:
+  scenario: The standard chart already splits each day by confidence level.
+  env_gated: VIIRS fire alerts (dataset 13) is hidden from the default profile; use `--ff
+    experimental` to reveal it.
+  status_reason: '2026-12-29: not doing while gold runs target the default profile. Needs
+    a 3-trial ff=experimental pass before promoting.'

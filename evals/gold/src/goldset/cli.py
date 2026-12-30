@@ -124,6 +124,7 @@ ACTUALS_FOR_CHECK = {
     "suggested_datasets_match": ("actual_suggested_datasets",),
     "nudge_match": ("actual_nudge_type", "actual_nudge_options"),
     "chart_type_match": ("actual_chart_type",),
+    "chart_route_match": ("actual_chart_route",),
     "scope_match": ("actual_scope",),
     "class_value_match": ("actual_class_values",),
     "answer_traceability": ("actual_traceability_claim",),

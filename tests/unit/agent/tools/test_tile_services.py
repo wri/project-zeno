@@ -18,6 +18,7 @@ from src.agent.datasets.dates import revise_date_range
 from src.agent.datasets.handlers.analytics_handler import (
     INTEGRATED_ALERTS_ID,
     TREE_COVER_LOSS_ID,
+    VIIRS_FIRE_ALERTS_ID,
 )
 from src.agent.datasets.tiles import (
     get_dataset_layers,
@@ -334,3 +335,29 @@ async def test_every_catalog_dataset_can_be_moved(dataset_id, context_layer):
     )
 
     assert (moved["start_date"], moved["end_date"]) == (start, end)
+
+
+@pytest.mark.parametrize(
+    "requested_start, drawn_start",
+    [("2026-12-22", "2026-12-22"), ("2025-12-29", "2026-09-30")],
+    ids=["a-week", "a-year"],
+)
+def test_fires_layer_draws_at_most_the_last_90_days_of_the_period(
+    requested_start, drawn_start
+):
+    record = next(
+        ds for ds in DATASETS if ds["dataset_id"] == VIIRS_FIRE_ALERTS_ID
+    )
+    picked = {"dataset_id": VIIRS_FIRE_ALERTS_ID, "context_layer": None}
+
+    moved = with_date_range(picked, requested_start, "2026-12-28")
+
+    (layer,) = moved["layers"]
+    assert layer["tile_url"] == (
+        f"{record['tile_url']}&start_date={drawn_start}&end_date=2026-12-28"
+    )
+    assert (layer["start_date"], layer["end_date"]) == (
+        drawn_start,
+        "2026-12-28",
+    )
+    assert moved["start_date"] == requested_start

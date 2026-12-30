@@ -43,6 +43,7 @@ def test_the_enabled_views():
         "tcl_by_fires.annual_split",
         "tree_cover.extent",
         "integrated_alerts.by_confidence",
+        "fire_alerts.by_confidence",
         "tree_cover_gain.by_period",
     }
     assert [v.id for v in agent_views(TREE_COVER_LOSS_ID)] == [

@@ -370,6 +370,39 @@ def test_integrated_alerts_payload_is_dates_only(layer):
     }
 
 
+def _fire_alerts_case(**dates) -> Case:
+    expected = {
+        "aoi_ids": "BRA.14_1",
+        "aoi_source": "gadm",
+        "dataset_id": "13",
+        "ground_truth": "sum(alert_count)",
+        **dates,
+    }
+    return Case(
+        id="f", status="done", group="fire-alerts", query="q", expected=expected
+    )
+
+
+def test_fire_alerts_request_every_confidence_level():
+    """The API counts high confidence only unless asked for more, and the agent
+    asks for every level."""
+    request = build_request(
+        _fire_alerts_case(start_date="2026-11-01", end_date="2026-11-30")
+    )
+    assert request.endpoint == "/v0/land_change/viirs_fire_alerts/analytics"
+    assert request.payload == {
+        "aoi": {"type": "admin", "ids": ["BRA.14"]},
+        "start_date": "2026-11-01",
+        "end_date": "2026-11-30",
+        "alert_confidence": ["low", "nominal", "high"],
+    }
+
+
+def test_a_dataset_without_a_fixed_start_needs_dates_on_the_case():
+    with pytest.raises(RequestError, match="no start date"):
+        build_request(_fire_alerts_case())
+
+
 def test_dataset_alternatives_select_one_payload():
     """`dataset_id: "8;10"` names two defensible routings (cases/README.md,
     1-062). 8 and 10 share an endpoint, so the alternative shows up in the

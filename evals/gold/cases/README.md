@@ -188,6 +188,11 @@ already carries — `aoi_ids`, `aoi_source`, `dataset_id`, `context_layer`,
 asserts what query the agent should build. `ground_truth` is purely the
 *response* side.
 
+**Periods.** For data that updates daily, `period: latest_week` sets the
+request's dates when the run starts, in place of `start_date`/`end_date`: the 7
+days ending on the latest data date. VIIRS fire alerts keep only a rolling year,
+so their ground-truth cases always need a period.
+
 **Four rules, each with a case behind it:**
 
 1. **The selector names the API's column, not the agent's.** The agent renames

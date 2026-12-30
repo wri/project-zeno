@@ -39,6 +39,7 @@ from goldset.evaluators.explanation_checks import evaluate_answer_traceability
 from goldset.evaluators.groundtruth_checks import evaluate_ground_truth
 from goldset.evaluators.guards import evaluate_guards
 from goldset.evaluators.output_checks import (
+    evaluate_chart_route,
     evaluate_chart_type,
     evaluate_chart_well_formed,
 )
@@ -232,10 +233,15 @@ EVALUATORS: tuple[EvaluatorSpec, ...] = (
     EvaluatorSpec(
         name="output_checks",
         kind="deterministic",
-        score_fields=("chart_well_formed_score", "chart_type_match_score"),
+        score_fields=(
+            "chart_well_formed_score",
+            "chart_type_match_score",
+            "chart_route_match_score",
+        ),
         run=lambda state, expected, query, dashboard: {
             **evaluate_chart_well_formed(state),
             **evaluate_chart_type(state, expected.expected_chart_type),
+            **evaluate_chart_route(state, expected.expected_chart_route),
         },
     ),
     EvaluatorSpec(

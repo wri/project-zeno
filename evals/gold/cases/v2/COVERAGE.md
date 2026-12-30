@@ -6,15 +6,15 @@ is stale (`--check`). Coverage counts use **gating** checks only;
 info-only checks are listed separately (they never enter a verdict).
 Terms are defined in the [README glossary](../../README.md#glossary).
 
-`caseset_version 4f2595c19e8d8261` · 157 cases · done 92 · not doing 36 · ready 27 · todo 2 · **121 active** (everything but `not doing` runs by default)
+`caseset_version 1617aaeb40b5540c` · 168 cases · done 92 · not doing 47 · ready 27 · todo 2 · **121 active** (everything but `not doing` runs by default)
 
-_Last updated: 2026-12-03_
+_Last updated: 2026-12-29_
 
 ## Groups
 
 | group | cases | active | statuses |
 |---|---|---|---|
-| alerts | 3 | 0 | not doing 3 |
+| alerts | 4 | 0 | not doing 4 |
 | boundary-layer | 3 | 3 | ready 3 |
 | class-comparison | 9 | 6 | done 6, not doing 3 |
 | comparative | 14 | 13 | done 11, not doing 1, ready 1, todo 1 |
@@ -23,6 +23,7 @@ _Last updated: 2026-12-03_
 | dataset-parameters | 1 | 1 | done 1 |
 | dataset-suggestion | 8 | 6 | done 6, not doing 2 |
 | direct | 31 | 23 | done 15, not doing 8, ready 7, todo 1 |
+| fire-alerts | 10 | 0 | not doing 10 |
 | imagery | 5 | 1 | done 1, not doing 4 |
 | metadata | 5 | 5 | done 5 |
 | multilingual | 5 | 5 | done 5 |
@@ -79,11 +80,12 @@ exists.
 | chart_type | 1 | chart_type_match |
 | dashboard_text | 1 | dashboard_text_match |
 | dataset_parameters | 1 | dataset_parameter_match |
+| chart_route | 0 ← unused | chart_route_match |
 | suggested_datasets | 0 ← unused | suggested_datasets_match (legacy: the agent now writes nudge; author nudge_type / nudge_options) |
 
 ## Dataset coverage (project-zeno catalog)
 
-Catalog snapshot `cases/zeno_catalog.json`: project-zeno@69fba96 (origin/main, synced 2026-10-22), 12 datasets. Refresh with
+Catalog snapshot `cases/zeno_catalog.json`: project-zeno@1371e9a (origin/main, synced 2026-12-29), 13 datasets. Refresh with
 `uv run python tools/sync_zeno_catalog.py`, then regenerate this doc.
 A case counts toward every dataset its `dataset_id` accepts (`8;10`
 counts toward both 8 and 10).
@@ -110,6 +112,7 @@ answer-graded column) exercise the other three.
 | 10 | Tree cover loss due to fires | 2 | 1 | canopy_cover ×0 ← gap | primary_forest ×0 ← gap, intact_forest ×0 ← gap |
 | 11 | Integrated alerts | 12 | 9 | — | natural_lands ×4 |
 | 12 | Land GHG Monitoring System (LGMS) | 0 ← gap | 0 | — | — |
+| 13 | VIIRS fire alerts (missing: code_instructions, presentation_instructions, prompt_instructions) | 0 ← gap | 0 | — | — |
 
 ## Multi-turn
 
@@ -150,6 +153,17 @@ answer-graded column) exercise the other three.
 | 1-145 | not doing | alerts | 2026-12-03: not doing while gold runs target the default profile. Needs a 3-trial ff=monitoring pass before... |
 | 1-146 | not doing | alerts | 2026-12-03: not doing while gold runs target the default profile. Needs a 3-trial ff=monitoring pass before... |
 | 1-147 | not doing | alerts | 2026-12-03: not doing while gold runs target the default profile. Needs a 3-trial ff=monitoring pass before... |
+| 1-148 | not doing | alerts | 2026-12-11: not doing while gold runs target the default profile. Needs a 3-trial ff=monitoring pass before... |
+| 1-149 | not doing | fire-alerts | 2026-12-29: not doing while gold runs target the default profile. Needs a 3-trial ff=experimental pass befo... |
+| 1-150 | not doing | fire-alerts | 2026-12-29: not doing while gold runs target the default profile. Needs a 3-trial ff=experimental pass befo... |
+| 1-151 | not doing | fire-alerts | 2026-12-29: not doing while gold runs target the default profile. Needs a 3-trial ff=experimental pass befo... |
+| 1-152 | not doing | fire-alerts | 2026-12-29: not doing while gold runs target the default profile. Needs a 3-trial ff=experimental pass befo... |
+| 1-153 | not doing | fire-alerts | 2026-12-29: not doing while gold runs target the default profile. Needs a 3-trial ff=experimental pass befo... |
+| 1-154 | not doing | fire-alerts | 2026-12-29: not doing while gold runs target the default profile. Needs a 3-trial ff=experimental pass befo... |
+| 1-155 | not doing | fire-alerts | 2026-12-29: not doing while gold runs target the default profile. Needs a 3-trial ff=experimental pass befo... |
+| 1-156 | not doing | fire-alerts | 2026-12-29: not doing while gold runs target the default profile. Needs a 3-trial ff=experimental pass befo... |
+| 1-157 | not doing | fire-alerts | 2026-12-29: not doing while gold runs target the default profile. Needs a 3-trial ff=experimental pass befo... |
+| 1-158 | not doing | fire-alerts | 2026-12-29: not doing while gold runs target the default profile. Needs a 3-trial ff=experimental pass befo... |
 | mt-004 | not doing | multiturn | not doing 2026-11-18 (AJ, PZB-1714): in run 20261116T154957Z_ephemeral (PR #896, GitHub Actions run 4389870... |
 | mt-007 | not doing | multiturn | 2026-09-23: parked (not doing). Two standing, reproduced issues without a clean fix: T1's primary-forest-vs... |
 | mt-010 | not doing | multiturn | 2026-09-16: not doing. The behaviour is unreleased - wri/project-zeno#827 was open at authoring time, and t... |
@@ -160,7 +174,7 @@ answer-graded column) exercise the other three.
 
 ## Known gaps
 
-- Expected fields no active case uses: suggested_datasets.
+- Expected fields no active case uses: chart_route, suggested_datasets.
   Their checks cannot fire until a case sets the field. Leave
   `suggested_datasets` unused: it is legacy (the agent now writes
   `nudge`), so author `nudge_type` / `nudge_options` instead.
@@ -168,7 +182,7 @@ answer-graded column) exercise the other three.
   reported but never affect a verdict, so the bucket coverage above
   excludes them. Why each is info-only, and what would make it gate:
   [evaluators README](../../src/goldset/evaluators/README.md#info-only-checks).
-- Catalog datasets with no active case: 12.
+- Catalog datasets with no active case: 12, 13.
 - Catalog features no active case exercises — parameters: canopy_cover (6, 7, 8, 10); context layers: primary_forest (7, 10), intact_forest (10).
 - What each check measures: [evaluators README index](../../src/goldset/evaluators/README.md#index); how to write a case:
   [cases/README.md](../README.md).

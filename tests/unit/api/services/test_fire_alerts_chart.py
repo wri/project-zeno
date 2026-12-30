@@ -99,10 +99,10 @@ def test_an_unknown_confidence_level_raises():
         )
 
 
-def test_the_chart_is_a_view_the_agent_does_not_show():
+def test_the_chart_is_a_view_the_agent_can_show():
     (chart,) = FireAlertsChartGenerator().generate([])
 
     view = view_for_title(chart.title)
     assert view is get_view("fire_alerts.by_confidence")
     assert view.dataset_id == VIIRS_FIRE_ALERTS_ID
-    assert not view.agent_enabled
+    assert view.agent_enabled

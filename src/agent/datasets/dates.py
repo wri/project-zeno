@@ -6,12 +6,12 @@ from src.agent.datasets.config import DATASETS
 
 def available_range(dataset: dict) -> tuple[str, str]:
     """The first and last day a catalog dataset has data for."""
+    if dataset.get("rolling_days"):
+        # A rolling dataset holds complete days only, so today is never in it.
+        last_day = date.today() - timedelta(days=1)
+        first_day = last_day - timedelta(days=dataset["rolling_days"] - 1)
+        return str(first_day), str(last_day)
     start: Optional[str] = dataset.get("start_date")
-    if start is None and dataset.get("rolling_days"):
-        # The data keeps only its latest days, so its first day moves daily.
-        # Counting back from today never starts before the data, which may
-        # not have today's day yet.
-        start = str(date.today() - timedelta(days=dataset["rolling_days"] - 1))
     if start is None:
         raise ValueError(
             f"Dataset {dataset['dataset_id']} has no start_date or "

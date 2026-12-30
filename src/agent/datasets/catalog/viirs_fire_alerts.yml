@@ -1,5 +1,5 @@
 # Hidden from the default agent profile (agent_config.py) until agent
-# analysis of fire alerts is in scope.
+# analysis of fire alerts opens to all users.
 dataset_id: 13
 layer_key: viirs-alerts
 dataset_name: VIIRS fire alerts
@@ -7,7 +7,12 @@ description: >-
   Active fire detections from the VIIRS sensor on NOAA-20 (375 m), counted per
   day and confidence level (low, nominal, high) over the last 365 days.
 selection_hints: >-
-  Near-real-time active fire detections, not burned area.
+  DEFAULT dataset for recent or active fires, fire alerts, hotspots and
+  detections: how many, when, and which areas had the most. Also choose it when
+  the user asks for fire alerts in a period older than the last 365 days, so
+  that the user is told the limit. For tree cover lost to fire, in hectares or
+  by year, prefer Tree cover loss due to fires. It does not measure burned area,
+  and no other dataset does.
 function_usage_notes: >-
   Counts detections per day and confidence level for GADM admin areas,
   protected areas, key biodiversity areas, indigenous lands and custom areas.
@@ -17,12 +22,13 @@ function_usage_notes: >-
 # and step, breakdowns, its own limits. Do not name other datasets.
 decision_key: viirs_fires
 decision_card: >-
-  VIIRS fire alerts (last 365 days). Daily counts of active fire detections at
+  VIIRS fire alerts (last 365 days). Where and when fires are burning: the
+  general fires dataset and map layer. Daily counts of active fire detections at
   375 m, by confidence level (low, nominal, high). Detections of active fires,
   not burned area.
 content_date: Last 365 days, updated daily
 content_date_fixed: false
-# The data keeps a rolling year, so it has no fixed start date.
+# The data keeps the last 365 complete days, so it has no fixed start date.
 rolling_days: 365
 context_layers: []
 parameters: null
@@ -31,5 +37,45 @@ coverage:
   time_step: Daily
   limits: >-
     Active fire detections, not burned area. Days are UTC days.
-tile_url: https://tiles.globalforestwatch.org/nasa_viirs_fire_alerts/datashader/dynamic/{z}/{x}/{y}.png
+prompt_instructions: >-
+  Reports counts of active fire detections by day and confidence level (low,
+  nominal, high) over the last 365 days. Use it for how many fire alerts there
+  were, when they happened and which areas had the most.
+code_instructions: |-
+  DATA RULES:
+  - Each row is one area, day and confidence level, with the number of detections in alert_count
+  - alert_confidence values are low, nominal and high. Use all three unless the user names a level; then use only the levels named
+  - Always SUM alert_count. A day with no row had no detections, so count it as 0
+  - The unit is fire alerts. Never convert a count to hectares or any other area
+  CHART TYPES (generate exactly one chart):
+  - Over time → BAR chart, x = day, week or month as the user asks. Label a week by its first day
+  - Comparing or ranking areas → BAR chart with one bar per area, highest first, the same period for every area
+  - By confidence → stacked BAR chart, in the order low, nominal, high
+  KEY STATISTICS (always print):
+  - The total for each area and, when all levels are counted, how many of them are high confidence
+  - For a peak day, week or month: its date and its count
+presentation_instructions: >-
+  Call the data "VIIRS fire alerts" and the counts "fire alerts" or
+  "detections", never "fires". State the period and the confidence levels
+  counted. When all levels are counted, say so and give the number that are high
+  confidence. Never give an area in hectares. The standard chart shows one
+  area's alerts by day, already split by confidence level. The map layer shows
+  only high-confidence alerts, for the period of the request. For a period of
+  more than 90 days, or when the user names none, it shows the last 90 days:
+  say so, and never say that the map covers the last 365 days.
+cautions: >-
+  Fire alerts are detections of active fires, not burned area: one fire can give
+  many detections, over several pixels and days. Some fires are missed because
+  of cloud, smoke, their size or the time the satellite passes. Low-confidence
+  detections are more likely to be false. A detection does not mean that tree
+  cover was lost.
+methodology: >-
+  VIIRS fire alerts are near-real-time active fire detections from the VIIRS
+  sensor on the NOAA-20 satellite, distributed by NASA FIRMS. Each alert marks a
+  375-meter pixel where a fire or other thermal anomaly was burning when the
+  satellite passed overhead.
+citation: >-
+  NASA FIRMS. VIIRS NOAA-20 375 m Active Fire product (VJ114IMGTDL_NRT).
+  https://earthdata.nasa.gov/firms
+tile_url: https://tiles.globalforestwatch.org/nasa_viirs_fire_alerts/datashader/dynamic/{z}/{x}/{y}.png?high_confidence_only=true
 analytics_api_endpoint: /v0/land_change/viirs_fire_alerts/analytics

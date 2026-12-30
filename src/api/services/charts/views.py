@@ -138,9 +138,17 @@ VIEWS: tuple[ChartView, ...] = (
         "fire_alerts.by_confidence",
         VIIRS_FIRE_ALERTS_ID,
         "VIIRS fire alert counts (active fire detections) for each day, "
-        "split by confidence (low, nominal, high), as stacked bars.",
+        "split by confidence (low, nominal, high), as stacked bars. Answers "
+        "how many fire alerts there were in a period and when they occurred.",
+        agent_enabled=True,
         fact_kinds=("total", "max"),
         source_columns=("alert_confidence", "alert_count"),
+        agent_note=(
+            "Fire alerts are detections of active fires, not burned area. "
+            "The total of all series counts every confidence level: say so, "
+            "and give the high confidence total with it. If the user names "
+            "a level, give the figure of that level only."
+        ),
     ),
     ChartView(
         "lgms.annual_average",

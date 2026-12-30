@@ -63,6 +63,7 @@ DEDICATED: dict[str, str] = {
     "answer_traceability": EXPLANATION,
     "chart_well_formed": OUTPUT,
     "chart_type_match": OUTPUT,
+    "chart_route_match": OUTPUT,
     "scope_match": SCOPE,
     # Multi-turn: scored by runner/multiturn.py, not by a registry evaluator.
     "state_delta": RETRIEVAL,
@@ -252,6 +253,8 @@ def implied_checks(expected: dict[str, str]) -> set[str]:
         implied.add("class_value_match")
     if expected.get("chart_type"):
         implied.add("chart_type_match")
+    if expected.get("chart_route"):
+        implied.add("chart_route_match")
     if expected.get("scope"):
         implied.add("scope_match")
     return implied

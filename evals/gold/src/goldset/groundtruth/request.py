@@ -85,6 +85,16 @@ def canopy_cover(expected: dict[str, str]) -> int:
     return DEFAULT_CANOPY_COVER
 
 
+def _start_date(expected: dict[str, str], dataset: Dataset) -> str:
+    start = expected.get("start_date") or dataset.start_date
+    if not start:
+        raise RequestError(
+            f"dataset {dataset.dataset_id} ({dataset.name}) has no start date of its "
+            "own — give the case a period or dates"
+        )
+    return start
+
+
 def _years(expected: dict[str, str], dataset: Dataset) -> tuple[str, str]:
     """The analysis window, as years.
 
@@ -94,7 +104,7 @@ def _years(expected: dict[str, str], dataset: Dataset) -> tuple[str, str]:
     intent then lives in the ``ground_truth`` selector
     (``... WHERE tree_cover_loss_year=2019``), not in the request.
     """
-    start = (expected.get("start_date") or dataset.start_date)[:4]
+    start = _start_date(expected, dataset)[:4]
     end_raw = expected.get("end_date") or dataset.end_date
     if not end_raw:
         from datetime import UTC, datetime
@@ -104,7 +114,7 @@ def _years(expected: dict[str, str], dataset: Dataset) -> tuple[str, str]:
 
 
 def _dates(expected: dict[str, str], dataset: Dataset) -> tuple[str, str]:
-    start = expected.get("start_date") or dataset.start_date
+    start = _start_date(expected, dataset)
     end = expected.get("end_date") or dataset.end_date
     if not end:
         from datetime import UTC, datetime
@@ -181,12 +191,14 @@ def build_request(case: Any, dataset_id: str | None = None) -> AnalyticsRequest:
     layer = (expected.get("context_layer") or "").strip() or None
 
     if dataset.style == "date":
-        # Dates only, matching zeno's Integrated Alerts payload. The API rejects
+        # Dates, and confidence levels where zeno sends them. The API rejects
         # unknown fields with a 422, so no `intersections` key is sent, not even
         # an empty one. A context layer on the case is ignored, as zeno ignores
         # it, so the harness sends the same request as the agent.
         start, end = _dates(expected, dataset)
         payload |= {"start_date": start, "end_date": end}
+        if dataset.alert_confidences:
+            payload["alert_confidence"] = list(dataset.alert_confidences)
     elif dataset.style == "year":
         start, end = _years(expected, dataset)
         payload |= {"start_year": start, "end_year": end}

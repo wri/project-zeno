@@ -26,14 +26,14 @@ def catalog(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_rolling_dataset_starts_no_earlier_than_its_window(catalog):
+async def test_a_rolling_dataset_covers_its_window_up_to_yesterday(catalog):
     catalog(ROLLING)
 
     start, end, clamped = await revise_date_range(
-        "2024-01-01", "2026-12-13", 99
+        "2024-01-01", "2026-12-14", 99
     )
 
-    assert (start, end, clamped) == ("2025-12-15", "2026-12-13", True)
+    assert (start, end, clamped) == ("2025-12-14", "2026-12-13", True)
 
 
 @pytest.mark.asyncio
