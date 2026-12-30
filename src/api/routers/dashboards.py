@@ -47,6 +47,8 @@ from src.api.schemas import (
     DashboardAoiResponse,
     DashboardCreateRequest,
     DashboardDatasetSubscription,
+    DashboardFireAlertsSummaryRequest,
+    DashboardFireAlertsSummaryResponse,
     DashboardPublicToggleRequest,
     DashboardPublicToggleResponse,
     DashboardResponse,
@@ -80,6 +82,7 @@ from src.api.services.dashboard_alerts import (
     InvalidPeriodError,
 )
 from src.api.services.dashboard_aoi import dashboard_aoi
+from src.api.services.dashboard_fire_alerts import DashboardFireAlertsService
 from src.api.services.fire_alerts_list import FireAlertsListService
 from src.api.services.subscription import (
     Dataset,
@@ -315,9 +318,8 @@ def get_alerts_source() -> AlertsSource:
 
 def get_dashboard_alerts_service(
     source: AlertsSource = Depends(get_alerts_source),
-    fires: FireAlertsListService = Depends(get_fire_alerts_list_service),
 ) -> DashboardAlertsService:
-    return DashboardAlertsService(source, fires=fires)
+    return DashboardAlertsService(source)
 
 
 @router.post(
@@ -336,27 +338,15 @@ async def summarize_dashboard_alerts(
 
     The AOI is any area the alerts list takes. An area whose alerts are not
     ready within the summary's time limit is null this time; the analytics
-    API keeps computing, so a later request gets them.
-
-    With ``include_fires``, dashboards with a fire alerts chart or map also
-    get their high and nominal confidence fire alerts in the week to the
-    latest fire alert date."""
+    API keeps computing, so a later request gets them."""
     rows = await dashboard_writer.get_visible_dashboards_with_dataset(
         body.dashboard_ids, user.id, INTEGRATED_ALERTS_ID
-    )
-    fires_rows = (
-        await dashboard_writer.get_visible_dashboards_eligible_for_fires(
-            body.dashboard_ids, user.id
-        )
-        if body.include_fires
-        else []
     )
     try:
         report = await service.summarize(
             {row.id: dashboard_aoi(row) for row in rows},
             body.start_date,
             body.end_date,
-            {row.id: dashboard_aoi(row) for row in fires_rows},
         )
     except InvalidPeriodError as error:
         raise HTTPException(
@@ -364,6 +354,41 @@ async def summarize_dashboard_alerts(
             detail=str(error),
         )
     return DashboardAlertsSummaryResponse.model_validate(
+        report, from_attributes=True
+    )
+
+
+def get_dashboard_fire_alerts_service(
+    source: FireAlertsListService = Depends(get_fire_alerts_list_service),
+) -> DashboardFireAlertsService:
+    return DashboardFireAlertsService(source)
+
+
+@router.post(
+    "/api/dashboards/fire-alerts-summary",
+    response_model=DashboardFireAlertsSummaryResponse,
+)
+async def summarize_dashboard_fire_alerts(
+    body: DashboardFireAlertsSummaryRequest,
+    user: UserModel = Depends(require_auth),
+    service: DashboardFireAlertsService = Depends(
+        get_dashboard_fire_alerts_service
+    ),
+):
+    """High and nominal confidence VIIRS fire alerts in each dashboard's AOI
+    in the week to the latest fire alert date, for the dashboards with a fire
+    alerts chart or map.
+
+    Admin areas (countries, states or provinces, districts) and custom areas
+    only. An area whose alerts are not ready within the summary's time limit
+    is null this time."""
+    rows = await dashboard_writer.get_visible_dashboards_eligible_for_fires(
+        body.dashboard_ids, user.id
+    )
+    report = await service.summarize(
+        {row.id: dashboard_aoi(row) for row in rows}
+    )
+    return DashboardFireAlertsSummaryResponse.model_validate(
         report, from_attributes=True
     )
 

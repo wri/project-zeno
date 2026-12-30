@@ -1281,13 +1281,6 @@ class DashboardAlertsSummaryRequest(BaseModel):
             "date."
         ),
     )
-    include_fires: bool = Field(
-        default=False,
-        description=(
-            "Also count new VIIRS fire alerts, for the dashboards with a "
-            "fire alerts chart or map."
-        ),
-    )
 
 
 class DashboardAlertsResponse(BaseModel):
@@ -1297,14 +1290,6 @@ class DashboardAlertsResponse(BaseModel):
             "it could not be fetched or read."
         )
     )
-    fire_alerts: Optional[int] = Field(
-        default=None,
-        description=(
-            "High and nominal confidence fire alerts in the fires period; "
-            "null when not asked for, when the dashboard has no fire alerts "
-            "chart or map, or when they could not be fetched."
-        ),
-    )
     errors: Dict[str, str] = Field(
         default={}, description="Why an alert type could not be fetched."
     )
@@ -1313,20 +1298,44 @@ class DashboardAlertsResponse(BaseModel):
 class DashboardAlertsSummaryResponse(BaseModel):
     start_date: date
     end_date: date
-    fires_start_date: Optional[date] = Field(
-        default=None,
-        description=(
-            "The 7 days the fire alerts are counted over, ending on the "
-            "latest fire alert date; null when none were counted."
-        ),
-    )
-    fires_end_date: Optional[date] = None
     dashboards: Dict[UUID, DashboardAlertsResponse] = Field(
         description=(
             "Dashboards the user may see that have an integrated alerts chart "
             "and a GADM country, state-province or district-county AOI, or "
-            "a custom area AOI. With include_fires, also those with a fire "
-            "alerts chart or map."
+            "a custom area AOI."
+        )
+    )
+
+
+class DashboardFireAlertsSummaryRequest(BaseModel):
+    dashboard_ids: List[UUID] = Field(min_length=1, max_length=50)
+
+
+class DashboardFireAlertsResponse(BaseModel):
+    fire_alerts: Optional[int] = Field(
+        description=(
+            "High and nominal confidence fire alerts in the period; null "
+            "when they could not be fetched."
+        )
+    )
+    errors: Dict[str, str] = Field(
+        default={}, description="Why the fire alerts could not be fetched."
+    )
+
+
+class DashboardFireAlertsSummaryResponse(BaseModel):
+    start_date: Optional[date] = Field(
+        description=(
+            "The 7 days the fire alerts are counted over, ending on the "
+            "latest fire alert date; null when none were counted."
+        )
+    )
+    end_date: Optional[date]
+    dashboards: Dict[UUID, DashboardFireAlertsResponse] = Field(
+        description=(
+            "Dashboards the user may see that have a fire alerts chart or "
+            "map and a GADM country, state-province or district-county AOI, "
+            "or a custom area AOI."
         )
     )
 

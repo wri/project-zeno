@@ -13,7 +13,7 @@ import httpx
 
 from src.agent.datasets.config import DATASETS
 from src.agent.datasets.handlers.analytics_handler import (
-    ANALYTICS_ADMIN_SUBTYPES,
+    FIRE_ALERTS_SUBTYPES,
     VIIRS_FIRE_ALERTS_ID,
 )
 from src.agent.datasets.handlers.base import DataSourceHandler
@@ -28,9 +28,6 @@ from src.api.services.dashboard_alerts import (
 )
 from src.api.services.fire_alerts_counts import count_fire_alerts_by_day
 
-# The analytics API counts fires in GADM levels 0 to 2 from precomputed
-# results, and in custom areas from their geometry.
-FIRE_ALERTS_SUBTYPES = (*ANALYTICS_ADMIN_SUBTYPES, "custom-area")
 # The period when the caller gives no start date, both ends counted.
 FIRE_ALERTS_LIST_DEFAULT_DAYS = 30
 # The data holds this many days, to its newest day.

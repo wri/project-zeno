@@ -1,5 +1,5 @@
 import asyncio
-from datetime import date, timedelta
+from datetime import date
 from uuid import uuid4
 
 import httpx
@@ -17,7 +17,6 @@ from src.api.services.dashboard_alerts import (
     InvalidPeriodError,
     latest_alert_week,
 )
-from src.api.services.fire_alerts_list import FireAlertsDay, FireAlertsList
 
 pytestmark = pytest.mark.usefixtures("clear_latest_alert_date_cache")
 
@@ -614,106 +613,3 @@ async def test_analytics_source_raises_without_a_latest_alert_date(response):
     with pytest.raises(AlertsUnavailableError):
         await source.latest_alert_date()
     assert len(requests) == 2
-
-
-FIRES_LATEST = date(2026, 12, 22)
-
-
-class FakeFireAlerts:
-    """Every day of the last 30 has 1 low, 2 nominal and 3 high detections."""
-
-    def __init__(self, failing=(), hanging=()):
-        self.failing = set(failing)
-        self.hanging = set(hanging)
-        self.calls = []
-
-    async def list(self, aoi):
-        self.calls.append(aoi["src_id"])
-        if aoi["src_id"] in self.hanging:
-            await asyncio.Event().wait()
-        if aoi["src_id"] in self.failing:
-            raise AlertsUnavailableError("timed out")
-        return FireAlertsList(
-            data_to=FIRES_LATEST,
-            latest_alert_date=FIRES_LATEST,
-            start_date=FIRES_LATEST - timedelta(days=29),
-            end_date=FIRES_LATEST,
-            rows=[
-                FireAlertsDay(FIRES_LATEST - timedelta(days=n), 1, 2, 3)
-                for n in range(30)
-            ],
-        )
-
-
-def _fires_service(fires, source=None, **kwargs):
-    return DashboardAlertsService(
-        source or FakeAlertsSource({"BRA.16_1": 12.5}),
-        fires=fires,
-        today=lambda: MONDAY,
-        **kwargs,
-    )
-
-
-@pytest.mark.asyncio
-async def test_summarize_without_fires_dashboards_pulls_no_fires():
-    fires = FakeFireAlerts()
-
-    report = await _fires_service(fires).summarize({uuid4(): PARANA})
-
-    assert fires.calls == []
-    assert (report.fires_start_date, report.fires_end_date) == (None, None)
-
-
-@pytest.mark.asyncio
-async def test_summarize_counts_a_week_of_high_and_nominal_fires():
-    both, fires_only = uuid4(), uuid4()
-    fires = FakeFireAlerts()
-
-    report = await _fires_service(fires).summarize(
-        {both: PARANA}, fires_aoi_by_dashboard={both: PARANA, fires_only: PARA}
-    )
-
-    assert (report.fires_start_date, report.fires_end_date) == (
-        date(2026, 12, 16),
-        FIRES_LATEST,
-    )
-    assert report.dashboards == {
-        both: DashboardAlerts(integrated_alerts=12.5, fire_alerts=35),
-        fires_only: DashboardAlerts(integrated_alerts=None, fire_alerts=35),
-    }
-
-
-@pytest.mark.asyncio
-async def test_summarize_pulls_a_shared_area_once_and_skips_unsupported():
-    fires = FakeFireAlerts()
-
-    await _fires_service(fires).summarize(
-        {},
-        fires_aoi_by_dashboard={
-            uuid4(): PARANA,
-            uuid4(): PARANA,
-            uuid4(): CURITIBA,
-            uuid4(): None,
-        },
-    )
-
-    assert fires.calls == ["BRA.16_1"]
-
-
-@pytest.mark.asyncio
-async def test_summarize_keeps_the_other_counts_when_fires_fail():
-    failed, slow, fine = uuid4(), uuid4(), uuid4()
-    fires = FakeFireAlerts(failing=["BRA.14_1"], hanging=[MY_AREA["src_id"]])
-
-    report = await _fires_service(
-        fires, single_area_timeout_seconds=0.05
-    ).summarize(
-        {failed: PARA},
-        fires_aoi_by_dashboard={failed: PARA, slow: MY_AREA, fine: PARANA},
-    )
-
-    assert report.dashboards[fine].fire_alerts == 35
-    assert report.dashboards[slow].fire_alerts is None
-    assert report.dashboards[failed].fire_alerts is None
-    assert report.dashboards[failed].integrated_alerts == 0.0
-    assert "fire_alerts" in report.dashboards[failed].errors

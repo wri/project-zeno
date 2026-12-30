@@ -41,6 +41,10 @@ ADMIN_SUBTYPES = (
 # The GADM admin levels, 0 to 2, that every analytics endpoint takes and has
 # precomputed results for. The API computes levels 3 to 5 on the fly.
 ANALYTICS_ADMIN_SUBTYPES = ADMIN_SUBTYPES[:3]
+# The areas fire alerts are had for: the analytics API counts fires in GADM
+# levels 0 to 2 from precomputed results, and in custom areas from their
+# geometry.
+FIRE_ALERTS_SUBTYPES = (*ANALYTICS_ADMIN_SUBTYPES, "custom-area")
 # The AOI subtypes the analytics API knows by name, and its type for each.
 NAMED_AOI_TYPES = {
     "key-biodiversity-area": "key_biodiversity_area",

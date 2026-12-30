@@ -1476,53 +1476,8 @@ async def test_alerts_summary_reports_dashboards_with_alerts_chart(
         "2026-10-11",
     )
     assert body["dashboards"] == {
-        with_alerts["id"]: {
-            "integrated_alerts": 42.0,
-            "fire_alerts": None,
-            "errors": {},
-        }
+        with_alerts["id"]: {"integrated_alerts": 42.0, "errors": {}}
     }
-
-
-class FakeFireAlerts:
-    async def list(self, aoi):
-        latest = date(2026, 12, 22)
-        return FireAlertsList(
-            data_to=latest,
-            latest_alert_date=latest,
-            start_date=latest,
-            end_date=latest,
-            rows=[FireAlertsDay(latest, 1, 2, 3)],
-        )
-
-
-@pytest.mark.asyncio
-async def test_alerts_summary_counts_fires_only_when_asked(
-    client, auth_override, fake_alerts_source
-):
-    app.dependency_overrides[get_fire_alerts_list_service] = FakeFireAlerts
-    user = await _create_user("alerts-fires")
-    auth_override(user.id)
-    dashboard = await _create_dashboard(client)
-    await _add_alerts_chart_widget(
-        client, dashboard["id"], user.id, VIIRS_FIRE_ALERTS_ID
-    )
-
-    without = await _alerts_summary(client, [dashboard["id"]])
-    with_fires = await _alerts_summary(
-        client, [dashboard["id"]], include_fires=True
-    )
-    app.dependency_overrides.pop(get_fire_alerts_list_service)
-
-    assert without.json()["dashboards"] == {}
-    assert with_fires.json()["dashboards"] == {
-        dashboard["id"]: {
-            "integrated_alerts": None,
-            "fire_alerts": 5,
-            "errors": {},
-        }
-    }
-    assert with_fires.json()["fires_end_date"] == "2026-12-22"
 
 
 @pytest.mark.asyncio
@@ -1578,3 +1533,84 @@ async def test_alerts_summary_rejects_one_date_without_the_other(
     )
 
     assert response.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# POST /api/dashboards/fire-alerts-summary
+# ---------------------------------------------------------------------------
+class FakeFireAlerts:
+    async def list(self, aoi):
+        latest = date(2026, 12, 22)
+        return FireAlertsList(
+            data_to=latest,
+            latest_alert_date=latest,
+            start_date=latest,
+            end_date=latest,
+            rows=[FireAlertsDay(latest, 1, 2, 3)],
+        )
+
+
+@pytest.fixture
+def fake_fire_alerts():
+    app.dependency_overrides[get_fire_alerts_list_service] = FakeFireAlerts
+    yield
+    app.dependency_overrides.pop(get_fire_alerts_list_service, None)
+
+
+async def _fire_alerts_summary(client, dashboard_ids, headers=AUTH):
+    return await client.post(
+        "/api/dashboards/fire-alerts-summary",
+        headers=headers,
+        json={"dashboard_ids": [str(i) for i in dashboard_ids]},
+    )
+
+
+@pytest.mark.asyncio
+async def test_fire_alerts_summary_reports_dashboards_with_fires_chart(
+    client, auth_override, fake_fire_alerts
+):
+    user = await _create_user("fires-owner")
+    auth_override(user.id)
+    with_fires = await _create_dashboard(client)
+    await _add_alerts_chart_widget(
+        client, with_fires["id"], user.id, VIIRS_FIRE_ALERTS_ID
+    )
+    integrated_only = await _create_dashboard(client)
+    await _add_alerts_chart_widget(client, integrated_only["id"], user.id)
+
+    response = await _fire_alerts_summary(
+        client, [with_fires["id"], integrated_only["id"]]
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "start_date": "2026-12-16",
+        "end_date": "2026-12-22",
+        "dashboards": {with_fires["id"]: {"fire_alerts": 5, "errors": {}}},
+    }
+
+
+@pytest.mark.asyncio
+async def test_fire_alerts_summary_leaves_out_other_users_private_dashboards(
+    client, auth_override, fake_fire_alerts
+):
+    owner = await _create_user("fires-victim")
+    other = await _create_user("fires-snoop")
+    auth_override(owner.id)
+    dashboard = await _create_dashboard(client)
+    await _add_alerts_chart_widget(
+        client, dashboard["id"], owner.id, VIIRS_FIRE_ALERTS_ID
+    )
+
+    auth_override(other.id)
+    response = await _fire_alerts_summary(client, [dashboard["id"]])
+
+    assert response.status_code == 200
+    assert response.json()["dashboards"] == {}
+
+
+@pytest.mark.asyncio
+async def test_fire_alerts_summary_requires_auth(client, fake_fire_alerts):
+    response = await _fire_alerts_summary(client, [uuid.uuid4()], headers={})
+
+    assert response.status_code == 401
