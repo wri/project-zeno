@@ -1557,10 +1557,10 @@ def fake_fire_alerts():
     app.dependency_overrides.pop(get_fire_alerts_list_service, None)
 
 
-async def _fire_alerts_summary(client, dashboard_ids, headers=AUTH):
+async def _fire_alerts_summary(client, dashboard_ids):
     return await client.post(
         "/api/dashboards/fire-alerts-summary",
-        headers=headers,
+        headers=AUTH,
         json={"dashboard_ids": [str(i) for i in dashboard_ids]},
     )
 
@@ -1611,6 +1611,9 @@ async def test_fire_alerts_summary_leaves_out_other_users_private_dashboards(
 
 @pytest.mark.asyncio
 async def test_fire_alerts_summary_requires_auth(client, fake_fire_alerts):
-    response = await _fire_alerts_summary(client, [uuid.uuid4()], headers={})
+    response = await client.post(
+        "/api/dashboards/fire-alerts-summary",
+        json={"dashboard_ids": [str(uuid.uuid4())]},
+    )
 
     assert response.status_code == 401
