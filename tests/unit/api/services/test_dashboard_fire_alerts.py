@@ -82,7 +82,12 @@ async def test_summarize_pulls_a_shared_area_once_and_skips_unsupported():
     fires = FakeFireAlerts()
 
     await DashboardFireAlertsService(fires).summarize(
-        {uuid4(): PARANA, uuid4(): PARANA, uuid4(): CURITIBA, uuid4(): None}
+        {
+            uuid4(): PARANA,
+            uuid4(): PARANA,
+            uuid4(): {**CURITIBA, "subtype": "river-basin"},
+            uuid4(): None,
+        }
     )
 
     assert fires.calls == ["BRA.16_1"]

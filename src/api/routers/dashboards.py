@@ -379,8 +379,8 @@ async def summarize_dashboard_fire_alerts(
     in the week to the latest fire alert date, for the dashboards with a fire
     alerts chart or map.
 
-    Admin areas (countries, states or provinces, districts) and custom areas
-    only. An area whose alerts are not ready within the summary's time limit
+    Admin areas, protected areas, key biodiversity areas, indigenous lands
+    and custom areas only. An area whose alerts are not ready within the summary's time limit
     is null this time."""
     rows = await dashboard_writer.get_visible_dashboards_eligible_for_fires(
         body.dashboard_ids, user.id

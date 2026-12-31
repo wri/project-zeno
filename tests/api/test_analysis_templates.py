@@ -531,16 +531,24 @@ CUSTOM_AREA = {
     "subtype": "custom-area",
     "name": "My forest",
 }
+PROTECTED_AREA = {
+    "source": "wdpa",
+    "src_id": "555625448",
+    "subtype": "protected-area",
+    "name": "My park",
+}
 
 
 @pytest.mark.parametrize(
     "aoi",
-    [None, CUSTOM_AREA],
-    ids=["admin", "custom"],
+    [None, CUSTOM_AREA, PROTECTED_AREA],
+    ids=["admin", "custom", "protected"],
 )
 @pytest.mark.asyncio
 async def test_apply_fires_nrt_monitoring(client, auth_override, aoi):
-    user = await _create_user(f"fires-owner-{'custom' if aoi else 'admin'}")
+    user = await _create_user(
+        f"fires-owner-{aoi['subtype'] if aoi else 'admin'}"
+    )
     auth_override(user.id)
     dashboard = await _create_dashboard(client, aois=[aoi] if aoi else None)
 

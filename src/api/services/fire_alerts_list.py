@@ -97,7 +97,8 @@ class FireAlertsListService:
             raise UnsupportedAreaError(
                 f"The fire alerts list is not available for "
                 f"{aoi.get('subtype')!r} areas. It is available for "
-                "countries, states or provinces, districts and custom areas."
+                "admin areas, protected areas, key biodiversity areas, "
+                "indigenous lands and custom areas."
             )
         latest = await self.latest.latest_alert_date()
         first_kept = latest - timedelta(days=FIRE_ALERTS_KEPT_DAYS - 1)

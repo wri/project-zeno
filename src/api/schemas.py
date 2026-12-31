@@ -1442,7 +1442,10 @@ class FireAlertsListRequest(BaseModel):
     source: str = Field(
         min_length=1,
         max_length=64,
-        description="Data source of the area, `gadm` or `custom`.",
+        description=(
+            "Data source of the area: `gadm`, `wdpa`, `kba`, `landmark` or "
+            "`custom`."
+        ),
     )
     src_id: str = Field(
         min_length=1,
@@ -1453,8 +1456,10 @@ class FireAlertsListRequest(BaseModel):
         min_length=1,
         max_length=64,
         description=(
-            "Area subtype: `country`, `state-province`, `district-county` "
-            "or `custom-area`."
+            "Area subtype: `country`, `state-province`, `district-county`, "
+            "`municipality`, `locality`, `neighbourhood`, `protected-area`, "
+            "`key-biodiversity-area`, "
+            "`indigenous-and-community-land` or `custom-area`."
         ),
     )
     start_date: Optional[date] = Field(
