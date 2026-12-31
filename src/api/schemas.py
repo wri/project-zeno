@@ -1307,6 +1307,39 @@ class DashboardAlertsSummaryResponse(BaseModel):
     )
 
 
+class DashboardFireAlertsSummaryRequest(BaseModel):
+    dashboard_ids: List[UUID] = Field(min_length=1, max_length=50)
+
+
+class DashboardFireAlertsResponse(BaseModel):
+    fire_alerts: Optional[int] = Field(
+        description=(
+            "High and nominal confidence fire alerts in the period; null "
+            "when they could not be fetched."
+        )
+    )
+    errors: Dict[str, str] = Field(
+        default={}, description="Why the fire alerts could not be fetched."
+    )
+
+
+class DashboardFireAlertsSummaryResponse(BaseModel):
+    start_date: Optional[date] = Field(
+        description=(
+            "The 7 days the fire alerts are counted over, ending on the "
+            "latest fire alert date; null when none were counted."
+        )
+    )
+    end_date: Optional[date]
+    dashboards: Dict[UUID, DashboardFireAlertsResponse] = Field(
+        description=(
+            "Dashboards the user may see that have a fire alerts chart or "
+            "map and a GADM country, state-province or district-county AOI, "
+            "or a custom area AOI."
+        )
+    )
+
+
 # The land classes the integrated alerts list can be restricted to: the
 # analytics API's land_filter.
 AlertsLandFilter = Literal["natural_lands", "natural_forests"]

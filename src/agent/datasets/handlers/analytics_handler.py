@@ -47,6 +47,10 @@ NAMED_AOI_TYPES = {
     "indigenous-and-community-land": "indigenous_land",
     "protected-area": "protected_area",
 }
+# The areas fire alerts are had for. The analytics API counts fires in GADM
+# levels 0 to 2 from precomputed results, and in the other areas from their
+# geometry.
+FIRE_ALERTS_SUBTYPES = (*ADMIN_SUBTYPES, *NAMED_AOI_TYPES, "custom-area")
 SLUC_GADM_LEVELS = ["country", "state-province", "district-county"]
 
 SLUC_CROPS = [

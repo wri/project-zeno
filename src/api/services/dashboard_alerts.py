@@ -6,7 +6,14 @@ week."""
 import asyncio
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Callable, Iterable, Optional, Protocol
+from typing import (
+    Awaitable,
+    Callable,
+    Iterable,
+    Optional,
+    Protocol,
+    TypeVar,
+)
 from uuid import UUID
 
 import cachetools
@@ -24,6 +31,8 @@ from src.shared.geocoding_helpers import format_id
 from src.shared.logging_config import get_logger
 
 logger = get_logger(__name__)
+
+T = TypeVar("T")
 
 SATURDAY = 5
 # The default period: the latest alert date and the days before it.
@@ -153,6 +162,45 @@ def unavailable() -> DashboardAlerts:
     )
 
 
+async def within_limits(
+    aoi_by_src_id: dict[str, dict],
+    request: Callable[[dict], Awaitable[T]],
+    timeout_seconds: float,
+    timeout_event: str,
+) -> dict[str, T]:
+    """``request`` for each AOI, at most SINGLE_AREA_CONCURRENCY at once. An
+    AOI whose request is not done within timeout_seconds of the start is
+    cancelled, logged as ``timeout_event`` and left out."""
+    if not aoi_by_src_id:
+        return {}
+    slots = asyncio.Semaphore(SINGLE_AREA_CONCURRENCY)
+
+    async def one(aoi: dict) -> T:
+        async with slots:
+            return await request(aoi)
+
+    tasks = {
+        src_id: asyncio.create_task(one(aoi))
+        for src_id, aoi in aoi_by_src_id.items()
+    }
+    _, pending = await asyncio.wait(tasks.values(), timeout=timeout_seconds)
+    for task in pending:
+        task.cancel()
+    # Let the cancelled requests unwind before their tasks are dropped.
+    await asyncio.gather(*pending, return_exceptions=True)
+    late = [src_id for src_id, task in tasks.items() if task in pending]
+    if late:
+        # Ids only: custom area names are user text.
+        logger.warning(
+            timeout_event, src_ids=late, timeout_seconds=timeout_seconds
+        )
+    return {
+        src_id: task.result()
+        for src_id, task in tasks.items()
+        if task not in pending
+    }
+
+
 class DashboardAlertsService:
     def __init__(
         self,
@@ -234,39 +282,24 @@ class DashboardAlertsService:
     async def _pull_each(
         self, aois: list[dict], start: date, end: date
     ) -> dict[str, DashboardAlerts]:
-        """Each AOI's alerts from its own request, at most
-        SINGLE_AREA_CONCURRENCY at once. An AOI whose request is not done
-        within single_area_timeout_seconds of the start is unavailable."""
-        if not aois:
-            return {}
-        slots = asyncio.Semaphore(SINGLE_AREA_CONCURRENCY)
+        """Each AOI's alerts from its own request (``within_limits``)."""
 
         async def pull_one(aoi: dict) -> dict[str, DashboardAlerts]:
-            async with slots:
-                return await self._pull([aoi], start, end)
+            return await self._pull([aoi], start, end)
 
-        tasks = {
-            aoi["src_id"]: asyncio.create_task(pull_one(aoi)) for aoi in aois
-        }
-        _, pending = await asyncio.wait(
-            tasks.values(), timeout=self.single_area_timeout_seconds
+        done = await within_limits(
+            {aoi["src_id"]: aoi for aoi in aois},
+            pull_one,
+            self.single_area_timeout_seconds,
+            "dashboard_alerts_single_area_timeout",
         )
-        for task in pending:
-            task.cancel()
-        # Let the cancelled requests unwind before their tasks are dropped.
-        await asyncio.gather(*pending, return_exceptions=True)
-        late = [src_id for src_id, task in tasks.items() if task in pending]
-        if late:
-            # Ids only: custom area names are user text.
-            logger.warning(
-                "dashboard_alerts_single_area_timeout",
-                src_ids=late,
-                timeout_seconds=self.single_area_timeout_seconds,
-            )
-        alerts = {src_id: unavailable() for src_id in late}
-        for src_id, task in tasks.items():
-            if task not in pending:
-                alerts.update(task.result())
+        alerts = {
+            aoi["src_id"]: unavailable()
+            for aoi in aois
+            if aoi["src_id"] not in done
+        }
+        for result in done.values():
+            alerts.update(result)
         return alerts
 
     async def _pull(

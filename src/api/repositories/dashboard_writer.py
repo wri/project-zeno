@@ -156,6 +156,24 @@ async def get_dashboard(dashboard_id) -> Optional[DashboardOrm]:
         return result.scalar_one_or_none()
 
 
+async def get_visible_dashboards_eligible_for_fires(
+    dashboard_ids: list[UUID], user_id: str
+) -> list[DashboardOrm]:
+    """The dashboards the user may see that have a fire alerts chart or map,
+    with their AOIs."""
+    async with get_session_from_pool() as session:
+        result = await session.execute(
+            select(DashboardOrm)
+            .options(selectinload(DashboardOrm.aois))
+            .where(
+                DashboardOrm.id.in_(dashboard_ids),
+                DashboardOrm.eligible_for_viirs_subscription,
+                visible_dashboards_clause(user_id),
+            )
+        )
+        return list(result.scalars().all())
+
+
 async def get_visible_dashboards_with_dataset(
     dashboard_ids: list[UUID], user_id: str, dataset_id: int
 ) -> list[DashboardOrm]:
