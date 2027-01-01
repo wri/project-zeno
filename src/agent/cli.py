@@ -38,6 +38,7 @@ from src.agent.graph import (
     get_checkpointer_pool,
     get_prompt,
 )
+from src.agent.llms import AVAILABLE_MODELS
 from src.agent.tools.pull_data import fetch_statistics_from_url
 from src.api.data_models import UserOrm
 from src.shared.database import (
@@ -618,6 +619,7 @@ async def _fetch_agent(
     use_postgres: bool,
     use_memory: bool,
     ff: Optional[str] = None,
+    model: Optional[str] = None,
 ):
     if ff:
         config = default_registry.resolve(ff)
@@ -628,9 +630,11 @@ async def _fetch_agent(
             default_registry.resolve(), system_prompt=system_prompt
         )
     if use_postgres:
-        return await fetch_zeno(config=config)
+        return await fetch_zeno(config=config, model=model)
     checkpointer = InMemorySaver() if use_memory else None
-    return await fetch_zeno(config=config, checkpointer=checkpointer)
+    return await fetch_zeno(
+        config=config, checkpointer=checkpointer, model=model
+    )
 
 
 async def _interactive_loop(
@@ -691,6 +695,7 @@ async def _async_main(
     user_email: str,
     verbose: bool,
     ff: Optional[str] = None,
+    model: Optional[str] = None,
     view_context: Optional[dict] = None,
 ) -> None:
     structlog.contextvars.clear_contextvars()
@@ -720,6 +725,7 @@ async def _async_main(
             use_postgres=use_postgres,
             use_memory=use_memory,
             ff=ff,
+            model=model,
         )
         try:
             if is_interactive:
@@ -778,6 +784,12 @@ async def _async_main(
     help="Feature flag: load a named agent profile from the registry (e.g. 'cat').",
 )
 @click.option(
+    "--model",
+    type=click.Choice(AVAILABLE_MODELS),
+    default=None,
+    help="Drive the agent with this registered model instead of MODEL.",
+)
+@click.option(
     "--show-prompt",
     is_flag=True,
     help="Print the default system prompt and exit.",
@@ -829,6 +841,7 @@ def main(
     prompt: Optional[str],
     prompt_file: Optional[Path],
     ff: Optional[str],
+    model: Optional[str],
     show_prompt: bool,
     thread_id: Optional[str],
     checkpoint: bool,
@@ -866,6 +879,7 @@ def main(
                 user_email=resolved_user_email,
                 verbose=verbose,
                 ff=ff,
+                model=model,
                 view_context=view_context,
             )
         )
