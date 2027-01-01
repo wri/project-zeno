@@ -1,13 +1,12 @@
-"""The option lists jev picks from in zap mode."""
+"""The option lists the decider picks from in zap mode."""
 
-import re
 from datetime import date, timedelta
 from typing import Optional
 
 KEEP = "keep"
 NONE = "none"
 
-# Short, uniform dataset descriptions ("capability cards"), from the jev
+# Short, uniform dataset descriptions ("capability cards"), from the decider
 # dataset-picker experiments (PR #841, variant `cards:neutral`). They scored
 # 94-98% on the dataset step, against 78-96% for the long catalog text.
 # Not offered: 9 (sLUC emission factors, table data with no map layer) and
@@ -37,6 +36,17 @@ PLACE_INSTRUCTIONS = (
     f"area. Pick '{KEEP}' when the request names no area."
 )
 
+ANALYSIS_INSTRUCTIONS = (
+    "Does the request ask for a chart or an analysis, or for numbers, "
+    "statistics, data or insights? Yes: 'chart the loss', 'analyze', 'how "
+    "much forest was lost', 'what are the trends', 'give me the data'. No: "
+    "'show tree cover loss in Peru', 'zoom to Brazil', 'fires in this area'."
+)
+ANALYSIS = {
+    "yes": "Yes: a chart, an analysis, numbers or data",
+    "no": "No: only the map",
+}
+
 SCOPE_INSTRUCTIONS = "How many areas does the request ask about?"
 SCOPES = {
     "single": "One named area, or no area at all",
@@ -44,6 +54,14 @@ SCOPES = {
     "subregions": "The parts of one area, e.g. 'which district in Amazonas'",
     "global": "The whole world, or a ranking of all countries",
 }
+
+TIME_INSTRUCTIONS = (
+    "Which words of the request name the time period to show? Each option "
+    "gives words of the request and the dates that they mean. Pick the "
+    "option with all the time words, e.g. 'from 2015 to 2020' and not "
+    "'2015'. A word that is not about time (e.g. 'may' in 'what may cause') "
+    f"is not a time. Pick '{KEEP}' when the request names no time."
+)
 
 PERIOD_INSTRUCTIONS = (
     "Which time period does the request ask about? "
@@ -61,27 +79,18 @@ CONTEXT_INSTRUCTIONS = (
     f"Pick '{NONE}' otherwise."
 )
 
+CONTEXT_KEEP_INSTRUCTIONS = (
+    "Should the data be limited to a type of forest? The map shows a forest "
+    f"type now. Pick '{KEEP}' when the request does not name a forest type. "
+    "Pick another forest type only when the request asks for it. Pick "
+    f"'{NONE}' only when the request asks for all tree cover."
+)
+
 CANOPY_INSTRUCTIONS = (
     "Which minimum canopy cover does the request ask for? "
     f"Pick '{NONE}' when the request does not name a canopy cover or canopy "
     "density threshold."
 )
-
-MAX_SPAN = 4
-
-
-def place_spans(prompt: str) -> list[str]:
-    """All groups of 1 to MAX_SPAN words of the prompt, as stac-zap does."""
-    words = [w.strip(".") for w in re.findall(r"[\w'’.-]+", prompt)]
-    words = [w for w in words if w]
-    return sorted(
-        {
-            " ".join(words[i : i + n])
-            for n in range(1, MAX_SPAN + 1)
-            for i in range(len(words) - n + 1)
-        }
-    )
-
 
 FIRST_YEAR = 2001
 
@@ -116,3 +125,106 @@ def period_range(
     if period.isdigit():
         return f"{period}-01-01", f"{period}-12-31"
     return None, None
+
+
+# --- The dashboard page -----------------------------------------------------
+
+CLOUD_INSTRUCTIONS = (
+    "Which maximum cloud cover does the request ask for, for satellite "
+    "imagery? Pick the nearest value; 'cloud-free' or 'no clouds' is the "
+    f"lowest value. Pick '{NONE}' when the request names no cloud cover. "
+    "Other percentages are not the cloud cover."
+)
+CLOUD_VALUES = (5, 10, 20, 30, 50)
+
+TITLE_INSTRUCTIONS = (
+    "Which words of the request are the new name or heading, e.g. 'Fire "
+    "season' in 'rename the section to Fire season' or 'Deforestation' in "
+    "'add a section called Deforestation'? The data or the widget that the "
+    f"request names is not a new name. Pick '{KEEP}' when the request "
+    "writes out no new name."
+)
+
+ACTION_INSTRUCTIONS = (
+    "What does the user want to do on the dashboard? Pick an 'add' option "
+    "when the request asks for new content. Pick 'change_period' only when "
+    "the request asks to change a widget that is there, not to add one. "
+    "'That', 'it' or 'this' can mean the item of the last edit. Pick 'edit' "
+    f"for a change that no other option gives. Pick '{NONE}' when the "
+    "request asks for nothing on the dashboard."
+)
+
+# Short, uniform texts, in the form of the dataset cards: what the user
+# gets, then what it shows. At most 77 characters, so the panel does not
+# cut them. The texts of the additions are the texts of phase 4.
+ACTIONS: dict[str, str] = {
+    "add_chart": "Add a chart: one dataset for the dashboard area, with its "
+    "numbers",
+    "add_map": "Add a map: one dataset as a map layer of the dashboard area",
+    "add_template": "Add a ready-made section: recent alerts, recent fires, "
+    "natural forest loss, or loss drivers",
+    "add_imagery": "Add satellite imagery: a Sentinel-2 image of the area "
+    "near a date",
+    "add_section": "Add an empty section with no content, called a name that "
+    "the user writes",
+    "move": "Move a widget into a section, or out of its section",
+    "resize": "Make a widget wider or narrower: half width or full width",
+    "rename": "Rename the dashboard or a section to a name the user writes",
+    "change_period": "Show a chart or a map that is there for other dates",
+    "edit": "Another change: remove or delete a widget, a section or the "
+    "dashboard, publish the dashboard, write a note",
+    NONE: "Nothing on the dashboard: a question, a greeting, or another "
+    "subject",
+}
+
+ADD_ACTIONS = ("add_chart", "add_map", "add_template", "add_imagery")
+# The edits of phase 5 that need the `target` question.
+TARGET_ACTIONS = ("move", "resize", "rename", "change_period")
+EDIT_ACTIONS = ("add_section", *TARGET_ACTIONS)
+
+# The `target` question. The options are the widgets and the sections of
+# the dashboard (and the dashboard itself for `rename`), and "none".
+TARGET_INSTRUCTIONS = {
+    "move": "Which widget does the user want to move?",
+    "resize": "Which widget does the user want to make wider or narrower?",
+    "rename": "What does the user want to rename: the dashboard or a section?",
+    "change_period": "Which chart or map should show other dates?",
+}
+TARGET_RULES = (
+    " 'That', 'it' or 'this' means the item of the last edit. Pick "
+    f"'{NONE}' when no option is the item that the request names."
+)
+TARGET_NONE = "None of these: the request names an item that is not here"
+
+DESTINATION_INSTRUCTIONS = (
+    "Where does the user want to move the widget? Pick 'top' for the top "
+    f"level, outside all sections. Pick '{NONE}' when the request names a "
+    "place that is not here."
+)
+DESTINATION_TOP = "The top level of the dashboard, outside all sections"
+
+SIZE_INSTRUCTIONS = "Which width does the user want for the widget?"
+SIZES = {
+    "single": "Half width: one column, smaller, narrower",
+    "double": "Full width: two columns, larger, wider, the whole row",
+}
+
+TEMPLATE_INSTRUCTIONS = (
+    "Which ready-made section does the request ask for? "
+    f"Pick '{NONE}' when no section fits the request."
+)
+
+# One card for each analysis template in
+# src/api/services/analysis_templates/registry.py. A test checks that the
+# names agree with the registry.
+TEMPLATE_CARDS: dict[str, str] = {
+    "nrt-monitoring": "Recent disturbance alerts: the integrated alerts of "
+    "the last 30 days, day by day, with their list and recent imagery",
+    "fires-nrt-monitoring": "Recent fires: the VIIRS fire alerts of the "
+    "last 30 days, day by day, with their list and map and recent imagery",
+    "post-2020-forest-loss": "Natural forest loss since 2021: the share of "
+    "tree cover loss in natural forest, year by year, with a loss map and "
+    "recent imagery",
+    "forest-loss-drivers": "Tree cover loss and its drivers: the loss each "
+    "year since 2001, its causes, and a map of the drivers",
+}

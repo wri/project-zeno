@@ -1,20 +1,26 @@
 """Turn one prompt into a plan for the map, with no agent.
 
-Two jev calls (see `jev.py`):
+Two decider calls (see `decider.py`) answer choice questions:
 
-1. The dataset, the words of the prompt that name the area, the scope (one
-   area, or several) and the time period.
-2. The area, from the `search_aois` results for those words, and the context
-   layer and canopy cover of the dataset. Only asked when there is something
-   to ask.
+- Call 1: the dataset, the scope (one area, or several), the words that
+  name the area, and the time. The time options are the groups of words
+  that a calendar rule knows (`words.time_options`), each with its dates.
+  When the request names no time that the rules know, the `period` options
+  (e.g. "the last 5 years") give the time.
+- Then `search_aois` runs on the place words, and call 2 selects the area
+  from its results, the context layer and the canopy cover of the dataset.
 
-The plan has up to three steps: show the dataset, go to the area, chart the
-dataset for the area. The frontend runs them in order. Each question has a
-"keep" or "none" option, so a prompt can change nothing.
+The planner starts from the current state (`ZapCurrent`) and changes only
+what the request names, so a follow-up keeps the forest type, the canopy
+cover and the dates. The plan has up to three steps: show the dataset, go to
+the area, chart the dataset for the area. The chart is there only when the
+request asks for a chart, an analysis, numbers or data (the `analysis`
+question). The frontend runs them in order,
+and sets its state from them.
 """
 
 from datetime import date
-from typing import Optional
+from typing import TYPE_CHECKING, Literal, Optional
 
 import pandas as pd
 
@@ -27,7 +33,7 @@ from src.agent.subagents.pick_dataset.schema import (
     DatasetSelectionResult,
 )
 from src.api.services.zap import options as o
-from src.api.services.zap.jev import Answer, Question, build_state, decide
+from src.api.services.zap.decider import Answer, Question, build_state, decide
 from src.api.services.zap.models import (
     ZapAnalysis,
     ZapArea,
@@ -36,7 +42,22 @@ from src.api.services.zap.models import (
     ZapPlan,
     ZapStep,
 )
+from src.api.services.zap.words import (
+    Range,
+    canopy_percent,
+    is_map_view,
+    place_search_names,
+    snap_canopy,
+    time_options,
+    word_spans,
+)
 from src.shared.aoi_search import search_aois
+from src.shared.logging_config import get_logger
+
+if TYPE_CHECKING:
+    from src.api.services.zap.dashboard import ZapDashboard
+
+logger = get_logger(__name__)
 
 CANDIDATES = 8
 # A period answer below this probability leaves the dataset's own dates:
@@ -53,10 +74,19 @@ QUESTION_LABELS = {
     "dataset": "Dataset",
     "place": "Area words",
     "scope": "Scope",
+    "analysis": "Chart",
     "period": "Time",
+    "time": "Time",
     "area": "Area",
     "context": "Forest type",
     "canopy": "Canopy cover",
+    "action": "Action",
+    "template": "Template",
+    "cloud": "Cloud cover",
+    "target": "Target",
+    "destination": "Destination",
+    "size": "Width",
+    "title": "New name",
 }
 
 CATALOG = {ds["dataset_id"]: ds for ds in DATASETS}
@@ -78,10 +108,16 @@ def _area_label(row: dict) -> str:
 
 
 async def _candidates(words: str, user_id: str) -> list[dict]:
-    df = await search_aois(
-        name=words, sources=None, user_id=user_id, limit=CANDIDATES
-    )
-    rows = df.to_dict(orient="records")
+    """The `search_aois` results for the place words. When the words find
+    nothing, the cleaned form of the words (see `place_search_names`)."""
+    rows: list[dict] = []
+    for name in place_search_names(words):
+        df = await search_aois(
+            name=name, sources=None, user_id=user_id, limit=CANDIDATES
+        )
+        rows = df.to_dict(orient="records")
+        if rows:
+            break
     for row in rows:
         bbox = row.get("bbox")
         row["bbox"] = [float(v) for v in bbox] if bbox is not None else None
@@ -145,17 +181,120 @@ async def _dataset_args(
     )
 
 
+def _option_label(name: str, question: Question, choice: str) -> str:
+    if name == "dataset" and choice.isdigit():
+        return CATALOG[int(choice)]["dataset_name"]
+    label = question.options.get(choice, choice)
+    return label[:77] + "..." if len(label) > 80 else label
+
+
 def _decision(name: str, question: Question, answer: Answer) -> ZapDecision:
-    label = question.options.get(answer.choice, answer.choice)
-    if name == "dataset" and answer.choice.isdigit():
-        label = CATALOG[int(answer.choice)]["dataset_name"]
-    elif len(label) > 80:
-        label = label[:77] + "..."
+    return ZapDecision(
+        question=QUESTION_LABELS[name],
+        label=_option_label(name, question, answer.choice),
+        probability=round(answer.probability, 3),
+        source="decider",
+    )
+
+
+def _value_decision(
+    name: str,
+    label: str,
+    probability: float,
+    source: Literal["decider", "code"],
+) -> ZapDecision:
     return ZapDecision(
         question=QUESTION_LABELS[name],
         label=label,
-        probability=round(answer.probability, 3),
+        probability=round(probability, 3),
+        source=source,
     )
+
+
+def _context_label(value: str) -> str:
+    return CONTEXT_LABELS.get(value, value).split(":")[0]
+
+
+def _state_lines(current: ZapCurrent, dataset_name: str) -> dict[str, str]:
+    """The current map for the decider state. The time, the forest type and the
+    canopy cover are only given when the client sends them."""
+    lines = {
+        "Dataset": dataset_name,
+        "Area": current.area.name if current.area else "not set",
+    }
+    if current.start_date and current.end_date:
+        lines["Time"] = f"{current.start_date} to {current.end_date}"
+    if current.context_layer:
+        lines["Forest type"] = _context_label(current.context_layer)
+    if current.canopy_cover is not None:
+        lines["Canopy cover"] = f"at least {current.canopy_cover}%"
+    return lines
+
+
+async def _kept_range(current: ZapCurrent) -> Range:
+    """The dates to keep when the request names no time. When the current
+    dates are all the dates of the current dataset, the user did not select
+    a period: give the whole record of the next dataset."""
+    if not (current.start_date and current.end_date):
+        return None, None
+    if current.dataset_id is not None and current.dataset_id in CATALOG:
+        full_start, full_end, _ = await revise_date_range(
+            None, None, current.dataset_id, current.context_layer
+        )
+        if (current.start_date, current.end_date) == (full_start, full_end):
+            return None, None
+    return current.start_date, current.end_date
+
+
+def written_canopy_value(
+    value: float, permitted: list[int], decisions: list[ZapDecision]
+) -> tuple[int, Optional[str]]:
+    """The permitted canopy cover nearest to the percent that the request
+    writes out, with a code decision, and a note when it is far."""
+    canopy_cover, note = snap_canopy(value, permitted)
+    decisions.append(
+        _value_decision(
+            "canopy", f"At least {canopy_cover}% canopy cover", 1.0, "code"
+        )
+    )
+    return canopy_cover, note
+
+
+def time_question(times: dict[str, tuple[str, Range]]) -> dict[str, Question]:
+    """The `time` question of decider call 1: the groups of words of the
+    request that a calendar rule knows. No question when there are none."""
+    if not times:
+        return {}
+    return {
+        "time": Question(
+            o.TIME_INSTRUCTIONS,
+            {
+                **{key: label for key, (label, _) in times.items()},
+                o.KEEP: "The request names no time",
+            },
+        )
+    }
+
+
+def requested_time(
+    times: dict[str, tuple[str, Range]],
+    first: dict[str, Question],
+    answers: dict[str, Answer],
+    today: date,
+) -> tuple[Optional[Range], Optional[ZapDecision]]:
+    """The time of the request, and its decision. The time words that the
+    decider selects give the range. Else the `period` option, when it is
+    likely enough. None when the request names no time."""
+    time = answers.get("time")
+    if time and time.choice in times:
+        return times[time.choice][1], _decision("time", first["time"], time)
+    period = answers.get("period")
+    if period is None:
+        return None, None
+    decision = _decision("period", first["period"], period)
+    if period.choice == o.KEEP or period.probability < PERIOD_THRESHOLD:
+        return None, decision
+    return o.period_range(period.choice, today), decision
 
 
 async def plan_zap(
@@ -163,25 +302,29 @@ async def plan_zap(
     current: ZapCurrent,
     user_id: str,
     today: Optional[date] = None,
+    dashboard: Optional["ZapDashboard"] = None,
 ) -> ZapPlan:
+    """The plan for one request. On a dashboard page (`current.page`), the
+    dashboard planner (`dashboard.py`) makes the plan; `dashboard` replaces
+    the database row, for the eval and the tests."""
     today = today or date.today()
+    if current.page == "dashboard":
+        from src.api.services.zap.dashboard import plan_dashboard
+
+        return await plan_dashboard(prompt, current, user_id, today, dashboard)
     current_dataset = (
         CATALOG[current.dataset_id]["dataset_name"]
         if current.dataset_id in CATALOG
         else "not set"
     )
     state = build_state(
-        prompt,
-        {
-            "Dataset": current_dataset,
-            "Area": current.area.name if current.area else "not set",
-        },
-        str(today),
+        prompt, _state_lines(current, current_dataset), str(today)
     )
     decisions: list[ZapDecision] = []
     notes: list[str] = []
 
-    # Call 1: dataset, area words, scope, period.
+    # Decider call 1.
+    times = time_options(prompt, today)
     first = {
         "dataset": Question(
             o.DATASET_INSTRUCTIONS,
@@ -193,11 +336,12 @@ async def plan_zap(
         "place": Question(
             o.PLACE_INSTRUCTIONS,
             {
-                **{span: span for span in o.place_spans(prompt)},
+                **{span: span for span in word_spans(prompt)},
                 o.KEEP: "The request names no area",
             },
         ),
         "scope": Question(o.SCOPE_INSTRUCTIONS, o.SCOPES),
+        "analysis": Question(o.ANALYSIS_INSTRUCTIONS, o.ANALYSIS),
         "period": Question(
             o.PERIOD_INSTRUCTIONS,
             {
@@ -205,10 +349,13 @@ async def plan_zap(
                 o.KEEP: "The request names no time",
             },
         ),
+        **time_question(times),
     }
     answers = await decide(state, first)
-    for name, answer in answers.items():
-        decisions.append(_decision(name, first[name], answer))
+
+    for name in ("dataset", "scope", "analysis"):
+        if name in answers:
+            decisions.append(_decision(name, first[name], answers[name]))
 
     dataset_answer = answers.get("dataset")
     new_dataset = (
@@ -220,8 +367,14 @@ async def plan_zap(
         current.dataset_id if current.dataset_id in o.DATASET_CARDS else None
     )
 
-    scope = answers["scope"].choice if "scope" in answers else "single"
+    # The place words. "Here" or "this area" is the area of the map.
     words = answers["place"].choice if "place" in answers else o.KEEP
+    if "place" in answers:
+        decisions.append(_decision("place", first["place"], answers["place"]))
+    if words != o.KEEP and is_map_view(words):
+        words = o.KEEP
+
+    scope = answers["scope"].choice if "scope" in answers else "single"
     if scope != "single":
         notes.append(
             "Zap shows one area at a time. Ask the assistant to compare areas "
@@ -229,18 +382,15 @@ async def plan_zap(
         )
         words = o.KEEP
 
-    start: Optional[str] = None
-    end: Optional[str] = None
-    period = answers.get("period")
-    period_changed = bool(
-        period
-        and period.choice != o.KEEP
-        and period.probability >= PERIOD_THRESHOLD
+    requested, time_decision = requested_time(times, first, answers, today)
+    if time_decision:
+        decisions.append(time_decision)
+    time_named = requested is not None
+    start, end = (
+        requested if requested is not None else await _kept_range(current)
     )
-    if period and period_changed:
-        start, end = o.period_range(period.choice, today)
 
-    # Call 2: the area, and the options of the dataset.
+    # Decider call 2: the area, and the options of the dataset.
     second: dict[str, Question] = {}
     candidates: list[dict] = []
     if words != o.KEEP:
@@ -256,31 +406,50 @@ async def plan_zap(
         else:
             notes.append(f"No area found for '{words}'.")
     ds = CATALOG.get(dataset_id) if dataset_id else None
-    if ds and ds.get("context_layers"):
+    layers = [
+        layer["value"] for layer in (ds or {}).get("context_layers") or []
+    ]
+    kept_context = (
+        current.context_layer if current.context_layer in layers else None
+    )
+    if layers:
+        context_options = {
+            value: CONTEXT_LABELS.get(value, value) for value in layers
+        }
+        if kept_context:
+            context_options[o.KEEP] = (
+                "The request names no forest type: keep the current one "
+                f"({_context_label(kept_context)})"
+            )
+        context_options[o.NONE] = "All tree cover, no forest type filter"
         second["context"] = Question(
-            o.CONTEXT_INSTRUCTIONS,
-            {
-                **{
-                    layer["value"]: CONTEXT_LABELS.get(
-                        layer["value"], layer["value"]
-                    )
-                    for layer in ds["context_layers"]
-                },
-                o.NONE: "All tree cover, no forest type filter",
-            },
+            o.CONTEXT_KEEP_INSTRUCTIONS
+            if kept_context
+            else o.CONTEXT_INSTRUCTIONS,
+            context_options,
         )
-    if ds and _canopy_values(ds):
+    canopy_values = _canopy_values(ds) if ds else []
+    kept_canopy = (
+        current.canopy_cover
+        if canopy_values and current.canopy_cover is not None
+        else None
+    )
+    if kept_canopy is not None and kept_canopy not in canopy_values:
+        kept_canopy, _ = snap_canopy(kept_canopy, canopy_values)
+    written_canopy = canopy_percent(prompt) if canopy_values else None
+    if canopy_values and written_canopy is None:
         second["canopy"] = Question(
             o.CANOPY_INSTRUCTIONS,
             {
                 **{
                     str(v): f"At least {v}% canopy cover"
-                    for v in _canopy_values(ds)
+                    for v in canopy_values
                 },
-                o.NONE: "No threshold named (the default, 30%)",
+                o.NONE: "No threshold named (keep the current one)",
             },
         )
     later = await decide(state, second) if second else {}
+    later = {k: v for k, v in later.items() if k in second}
     for name, answer in later.items():
         decisions.append(_decision(name, second[name], answer))
 
@@ -299,24 +468,43 @@ async def plan_zap(
     elif "area" in later:
         notes.append(f"None of the areas found for '{words}' fits.")
 
-    context_layer = (
-        later["context"].choice
-        if "context" in later and later["context"].choice != o.NONE
-        else None
-    )
-    canopy_cover = (
-        int(later["canopy"].choice)
-        if "canopy" in later and later["canopy"].choice.isdigit()
-        else None
-    )
+    context_layer: Optional[str] = None
+    if "context" in later:
+        choice = later["context"].choice
+        if choice == o.KEEP:
+            context_layer = kept_context
+        elif choice != o.NONE:
+            context_layer = choice
+
+    canopy_cover: Optional[int] = kept_canopy
+    if written_canopy is not None:
+        canopy_cover, note = written_canopy_value(
+            written_canopy, canopy_values, decisions
+        )
+        if note:
+            notes.append(note)
+    elif "canopy" in later and later["canopy"].choice.isdigit():
+        canopy_cover = int(later["canopy"].choice)
 
     # The steps.
     steps: list[ZapStep] = []
+    current_layers = [
+        layer["value"]
+        for layer in (CATALOG.get(current.dataset_id) or {}).get(
+            "context_layers"
+        )
+        or []
+    ]
+    current_context = (
+        current.context_layer
+        if current.context_layer in current_layers
+        else None
+    )
     dataset_step = dataset_id is not None and (
-        new_dataset not in (None, current.dataset_id)
-        or period_changed
-        or context_layer is not None
-        or canopy_cover is not None
+        dataset_id != current.dataset_id
+        or time_named
+        or context_layer != current_context
+        or canopy_cover != current.canopy_cover
     )
     result: Optional[DatasetSelectionResult] = None
     dates = ("", "")
@@ -349,13 +537,13 @@ async def plan_zap(
                 args=area.model_dump(),
             )
         )
+    # A chart only when the request asks for one, or for numbers or data:
+    # a chart is the only way zap shows data.
+    asks_analysis = (
+        "analysis" in answers and answers["analysis"].choice == "yes"
+    )
     analysis_area = area or current.area
-    if (
-        result
-        and dataset_id is not None
-        and analysis_area
-        and (dataset_step or area)
-    ):
+    if asks_analysis and result and dataset_id is not None and analysis_area:
         analysis = ZapAnalysis(
             dataset_id=dataset_id,
             dataset_name=result.dataset_name,
@@ -373,4 +561,5 @@ async def plan_zap(
                 args=analysis.model_dump(),
             )
         )
+
     return ZapPlan(steps=steps, decisions=decisions, notes=notes)

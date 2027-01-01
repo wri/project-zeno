@@ -1,0 +1,588 @@
+"""Turn one request on a dashboard page into a plan of additions or edits,
+with no agent.
+
+Phase 4 of docs/zap-mode-plan.md (additions) and phase 5 (layout edits, in
+`edits.py`). The planner changes nothing on the server: it returns steps, and the frontend runs each
+step through a dashboard endpoint that exists. The step contract is in the
+plan document ("Dashboard step contract") and in `models.py`.
+
+Decider call 1 selects the `action`, the dataset, the scope, the
+template, the time (as on the map, see `planner.requested_time`), the cloud
+cover of imagery, and the words of a new name. There is no place: the area
+is the first area of the dashboard.
+
+For `add_chart` and `add_map`, decider call 2 selects the forest type and
+the canopy cover of the dataset.
+
+An edit (`add_section`, `move`, `resize`, `rename`, `change_period`) goes
+to `edits.plan_edit`, which asks decider call 2 for the target. Zap only
+adds and changes the layout: an action that zap does not have (remove,
+delete, publish, a note) gives no steps and a note, and so does a request
+for more than one area. The frontend runs the steps at once, with no
+confirmation, and can undo them.
+"""
+
+import math
+from datetime import date, timedelta
+from typing import Optional
+
+from src.api.repositories import dashboard_writer  # noqa: F401 - tests
+from src.api.services.widget_configs import dataset_config, widget_config
+from src.api.services.zap import options as o
+from src.api.services.zap.board import (  # noqa: F401 - re-exported
+    BoardSection,
+    BoardWidget,
+    ZapDashboard,
+    load_dashboard,
+    widget_label,
+)
+from src.api.services.zap.decider import Answer, Question, build_state, decide
+from src.api.services.zap.edits import plan_edit
+from src.api.services.zap.models import (
+    ZapAddChartArgs,
+    ZapAddImageryArgs,
+    ZapAddMapArgs,
+    ZapAddTemplateArgs,
+    ZapAnalyzeBody,
+    ZapAoi,
+    ZapArea,
+    ZapCurrent,
+    ZapDecision,
+    ZapPlan,
+    ZapStep,
+    ZapWidgetBody,
+)
+from src.api.services.zap.planner import (
+    CATALOG,
+    CONTEXT_LABELS,
+    _canopy_values,
+    _context_label,
+    _dataset_args,
+    _decision,
+    _kept_range,
+    _value_decision,
+    requested_time,
+    time_question,
+    written_canopy_value,
+)
+from src.api.services.zap.words import (
+    Range,
+    canopy_percent,
+    quoted_title,
+    time_options,
+    word_spans,
+)
+from src.shared.imagery_recipe import ImageryRecipe, encode_recipe
+from src.shared.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+# The imagery defaults. With no time in the request, the imagery is of the
+# last 30 days, as the analysis templates do ("a cloud-free week is rare in
+# the tropics"). A named time gives a window of half its length around its
+# middle day, at least IMAGERY_MIN_WINDOW days.
+IMAGERY_DEFAULT_WINDOW = 30
+IMAGERY_MIN_WINDOW = 7
+IMAGERY_MAX_WINDOW = 183
+# As show_imagery and the analysis templates: the browser puts the least
+# cloudy scenes on top, so a loose limit only adds fallback scenes.
+IMAGERY_DEFAULT_CLOUD = 50
+IMAGERY_MAX_ITEMS = 50
+SENTINEL2_START = date(2015, 6, 23)
+
+NOTE_NOT_EDITABLE = (
+    "Zap can edit only a dashboard that you own. Open one of your "
+    "dashboards, or ask the assistant."
+)
+NOTE_NO_AREA = "The dashboard has no area. Add an area to the dashboard first."
+NOTE_EDIT = (
+    "Zap only adds to a dashboard and changes its layout. To remove a "
+    "widget or a section, delete or publish the dashboard, or write a "
+    "note, use the page controls or ask the assistant."
+)
+NOTE_NONE = "Zap found nothing to add to the dashboard."
+NOTE_SCOPE = (
+    "A dashboard shows one area. Ask the assistant to compare areas or "
+    "rank the parts of an area."
+)
+NOTE_NO_DATASET = "Name the data to add, for example 'tree cover loss'."
+NOTE_NO_TEMPLATE = (
+    "No ready-made section fits the request. The sections are: "
+    + "; ".join(card.split(":")[0] for card in o.TEMPLATE_CARDS.values())
+    + "."
+)
+NOTE_OLD_IMAGERY = (
+    "Sentinel-2 imagery starts in June 2015. Zap cannot add imagery for an "
+    "earlier date."
+)
+
+
+def _state_lines(
+    dashboard: ZapDashboard, current: ZapCurrent
+) -> dict[str, str]:
+    lines = {
+        "Name": dashboard.name,
+        "Area": dashboard.area.name if dashboard.area else "not set",
+        "Sections": "; ".join(dashboard.sections) or "none",
+        "Widgets": "; ".join(dashboard.widgets) or "none",
+    }
+    if current.dataset_id in CATALOG:
+        lines["Last added data"] = CATALOG[current.dataset_id]["dataset_name"]
+    last_widgets = set(current.last_widget_ids or [])
+    last_sections = set(current.last_section_ids or [])
+    last = [
+        widget_label(dashboard, w)
+        for w in dashboard.widget_items
+        if w.id in last_widgets
+    ] + [
+        f'Section "{s.title}"'
+        for s in dashboard.section_items
+        if s.id in last_sections
+    ]
+    if last:
+        lines["Last edit"] = "; ".join(last)
+    return lines
+
+
+def _no_steps(decisions: list[ZapDecision], notes: list[str]) -> ZapPlan:
+    return ZapPlan(steps=[], decisions=decisions, notes=notes)
+
+
+def _plan(
+    step: ZapStep, decisions: list[ZapDecision], notes: list[str]
+) -> ZapPlan:
+    return ZapPlan(steps=[step], decisions=decisions, notes=notes)
+
+
+def new_title(
+    quoted: Optional[str],
+    answers: dict[str, Answer],
+    first: dict[str, Question],
+) -> tuple[Optional[str], ZapDecision]:
+    """The new name of `add_section` or `rename`, and its decision: the text
+    in quotes, else the words that the decider selects. None when the
+    request writes out no new name."""
+    if quoted:
+        return quoted, _value_decision("title", f'"{quoted}"', 1.0, "code")
+    answer = answers.get("title")
+    if answer is None:
+        return None, _value_decision(
+            "title", "No new name in the request", 1.0, "code"
+        )
+    decision = _decision("title", first["title"], answer)
+    if answer.choice == o.KEEP:
+        return None, decision
+    decision.label = f'"{answer.choice}"'
+    return answer.choice, decision
+
+
+def cloud_question() -> dict[str, Question]:
+    return {
+        "cloud": Question(
+            o.CLOUD_INSTRUCTIONS,
+            {
+                **{
+                    str(v): f"At most {v}% cloud cover" for v in o.CLOUD_VALUES
+                },
+                o.NONE: "The request names no cloud cover",
+            },
+        )
+    }
+
+
+def _imagery_window(rng: Optional[Range], today: date) -> tuple[date, int]:
+    """The target date and the window (in days, each side) of the imagery
+    for a time range of the request.
+
+    - No time, or the whole record: today, IMAGERY_DEFAULT_WINDOW.
+    - A range that runs to today ("recent", "the last 2 weeks", "since
+      May"): the latest imagery, so today, with a window of the length of
+      the range, from IMAGERY_MIN_WINDOW to IMAGERY_DEFAULT_WINDOW.
+    - A range in the past: its middle day, with a window of half its
+      length, from IMAGERY_MIN_WINDOW to IMAGERY_MAX_WINDOW.
+    """
+    if rng is None or rng == (None, None):
+        return today, IMAGERY_DEFAULT_WINDOW
+    start, end = rng
+    last = min(date.fromisoformat(end), today) if end else today
+    if start is None:
+        return last, IMAGERY_DEFAULT_WINDOW
+    first = date.fromisoformat(start)
+    if last >= today - timedelta(days=1):
+        span = (last - first).days
+        return today, max(
+            IMAGERY_MIN_WINDOW, min(span, IMAGERY_DEFAULT_WINDOW)
+        )
+    half = (last - first).days / 2
+    target = first + timedelta(days=math.floor(half))
+    window = max(IMAGERY_MIN_WINDOW, min(math.ceil(half), IMAGERY_MAX_WINDOW))
+    return target, window
+
+
+def imagery_args(
+    dashboard: ZapDashboard,
+    area: ZapArea,
+    target: date,
+    window_days: int,
+    max_cloud_cover: int,
+) -> ZapAddImageryArgs:
+    """The imagery widget. The browser searches and draws the Sentinel-2
+    scenes from the recipe token in `mosaic_id`, as for the imagery of
+    show_imagery and of the analysis templates (Sentinel2ImageryProvider).
+    The widget has no tile URL."""
+    recipe = ImageryRecipe(
+        aois=((area.source, area.src_id),),
+        target_date=target,
+        window_days=window_days,
+        max_cloud_cover=max_cloud_cover,
+        max_items=IMAGERY_MAX_ITEMS,
+    )
+    snapshot = {
+        "provider": "sentinel-2",
+        "mosaic_id": encode_recipe(recipe),
+        "target_date": str(target),
+        "window_days": window_days,
+        "max_cloud_cover": max_cloud_cover,
+        "aoi_names": [area.name],
+    }
+    return ZapAddImageryArgs(
+        dashboard_id=dashboard.id,
+        widget=ZapWidgetBody(
+            widget_type="map",
+            config=widget_config("imagery", snapshot, None),
+        ),
+    )
+
+
+async def plan_dashboard(
+    prompt: str,
+    current: ZapCurrent,
+    user_id: str,
+    today: date,
+    dashboard: Optional[ZapDashboard] = None,
+) -> ZapPlan:
+    if dashboard is None:
+        dashboard = await load_dashboard(current.dashboard_id, user_id)
+    if dashboard is None:
+        return _no_steps([], [NOTE_NOT_EDITABLE])
+    area = dashboard.area
+    if area is None or not area.subtype:
+        return _no_steps([], [NOTE_NO_AREA])
+    current = current.model_copy(
+        update={"page": "dashboard", "dashboard_id": dashboard.id}
+    )
+
+    state = build_state(
+        prompt, _state_lines(dashboard, current), str(today), "dashboard"
+    )
+    kept_dataset = (
+        CATALOG[current.dataset_id]["dataset_name"]
+        if current.dataset_id in o.DATASET_CARDS
+        else None
+    )
+    times = time_options(prompt, today)
+    first = {
+        "action": Question(o.ACTION_INSTRUCTIONS, o.ACTIONS),
+        "dataset": Question(
+            o.DATASET_INSTRUCTIONS,
+            {
+                **{str(i): card for i, card in o.DATASET_CARDS.items()},
+                o.KEEP: f"Keep the last added data ({kept_dataset})"
+                if kept_dataset
+                else "The request names no data",
+            },
+        ),
+        "scope": Question(o.SCOPE_INSTRUCTIONS, o.SCOPES),
+        "template": Question(
+            o.TEMPLATE_INSTRUCTIONS,
+            {**o.TEMPLATE_CARDS, o.NONE: "No ready-made section fits"},
+        ),
+        "period": Question(
+            o.PERIOD_INSTRUCTIONS,
+            {
+                **o.period_options(today),
+                o.KEEP: "The request names no time",
+            },
+        ),
+        **time_question(times),
+        **cloud_question(),
+    }
+    quoted = quoted_title(prompt)
+    if not quoted:
+        first["title"] = Question(
+            o.TITLE_INSTRUCTIONS,
+            {
+                **{span: span for span in word_spans(prompt)},
+                o.KEEP: "The request writes out no new name",
+            },
+        )
+    answers = await decide(state, first)
+
+    decisions: list[ZapDecision] = []
+    action_answer = answers.get("action")
+    action = action_answer.choice if action_answer else o.NONE
+    if action_answer:
+        decisions.append(_decision("action", first["action"], action_answer))
+
+    requested: Optional[Range] = None
+    if action in o.EDIT_ACTIONS:
+        title: Optional[str] = None
+        if action in ("add_section", "rename"):
+            title, title_decision = new_title(quoted, answers, first)
+            decisions.append(title_decision)
+        if action == "change_period":
+            requested, time_decision = requested_time(
+                times, first, answers, today
+            )
+            if time_decision:
+                decisions.append(time_decision)
+        return await plan_edit(
+            action,
+            dashboard,
+            area,
+            current,
+            state,
+            decide,
+            title,
+            requested,
+            decisions,
+            today,
+        )
+    if action not in o.ADD_ACTIONS:
+        return _no_steps(
+            decisions, [NOTE_EDIT if action == "edit" else NOTE_NONE]
+        )
+    scope = answers["scope"].choice if "scope" in answers else "single"
+    if scope != "single":
+        decisions.append(_decision("scope", first["scope"], answers["scope"]))
+        return _no_steps(decisions, [NOTE_SCOPE])
+
+    if action != "add_template":
+        requested, time_decision = requested_time(times, first, answers, today)
+        if time_decision:
+            decisions.append(time_decision)
+
+    notes: list[str] = []
+    if action == "add_template":
+        return _template_plan(dashboard, first, answers, decisions)
+    if action == "add_imagery":
+        return _imagery_plan(
+            dashboard,
+            area,
+            requested,
+            first,
+            answers,
+            decisions,
+            notes,
+            today,
+        )
+
+    # add_chart and add_map: the dataset, then decider call 2 for its options.
+    dataset_answer = answers.get("dataset")
+    new_dataset = (
+        int(dataset_answer.choice)
+        if dataset_answer and dataset_answer.choice.isdigit()
+        else None
+    )
+    if dataset_answer:
+        decisions.append(
+            _decision("dataset", first["dataset"], dataset_answer)
+        )
+    dataset_id = new_dataset or (
+        current.dataset_id if current.dataset_id in o.DATASET_CARDS else None
+    )
+    if dataset_id is None:
+        return _no_steps(decisions, [NOTE_NO_DATASET])
+    ds = CATALOG[dataset_id]
+
+    second: dict[str, Question] = {}
+    layers = [layer["value"] for layer in ds.get("context_layers") or []]
+    kept_context = (
+        current.context_layer
+        if current.context_layer in layers and dataset_id == current.dataset_id
+        else None
+    )
+    if layers:
+        context_options = {
+            value: CONTEXT_LABELS.get(value, value) for value in layers
+        }
+        if kept_context:
+            context_options[o.KEEP] = (
+                "The request names no forest type: keep the last one "
+                f"({_context_label(kept_context)})"
+            )
+        context_options[o.NONE] = "All tree cover, no forest type filter"
+        second["context"] = Question(
+            o.CONTEXT_KEEP_INSTRUCTIONS
+            if kept_context
+            else o.CONTEXT_INSTRUCTIONS,
+            context_options,
+        )
+    canopy_values = _canopy_values(ds)
+    written_canopy = canopy_percent(prompt) if canopy_values else None
+    if canopy_values and written_canopy is None:
+        second["canopy"] = Question(
+            o.CANOPY_INSTRUCTIONS,
+            {
+                **{
+                    str(v): f"At least {v}% canopy cover"
+                    for v in canopy_values
+                },
+                o.NONE: "No threshold named (keep the current one)",
+            },
+        )
+    later: dict[str, Answer] = {}
+    if second:
+        later = await decide(state, second)
+        later = {k: v for k, v in later.items() if k in second}
+    for name, answer in later.items():
+        decisions.append(_decision(name, second[name], answer))
+
+    context_layer: Optional[str] = None
+    if "context" in later:
+        choice = later["context"].choice
+        if choice == o.KEEP:
+            context_layer = kept_context
+        elif choice != o.NONE:
+            context_layer = choice
+
+    canopy_cover: Optional[int] = (
+        current.canopy_cover
+        if canopy_values
+        and current.canopy_cover in canopy_values
+        and dataset_id == current.dataset_id
+        else None
+    )
+    if written_canopy is not None:
+        canopy_cover, note = written_canopy_value(
+            written_canopy, canopy_values, decisions
+        )
+        if note:
+            notes.append(note)
+    elif "canopy" in later and later["canopy"].choice.isdigit():
+        canopy_cover = int(later["canopy"].choice)
+
+    start, end = (
+        requested
+        if requested is not None
+        else (
+            await _kept_range(current)
+            if dataset_id == current.dataset_id
+            else (None, None)
+        )
+    )
+    result = await _dataset_args(
+        dataset_id, start, end, context_layer, canopy_cover
+    )
+    dates = (str(result.start_date), str(result.end_date))
+    detail = [f"{dates[0][:4]}–{dates[1][:4]}"]
+    if context_layer:
+        detail.append(context_layer.replace("_", " "))
+    if canopy_cover is not None:
+        detail.append(f"≥{canopy_cover}% canopy")
+    detail.append(area.name)
+
+    if action == "add_chart":
+        step = ZapStep(
+            kind="add_chart",
+            title=f"Add chart: {result.dataset_name}",
+            detail=" · ".join(detail),
+            args=ZapAddChartArgs(
+                dashboard_id=dashboard.id,
+                dataset_name=result.dataset_name,
+                analyze=ZapAnalyzeBody(
+                    aois=[
+                        ZapAoi(
+                            source=area.source,
+                            src_id=area.src_id,
+                            subtype=area.subtype,
+                        )
+                    ],
+                    dataset_id=dataset_id,
+                    start_date=dates[0],
+                    end_date=dates[1],
+                    context_layer=context_layer,
+                    canopy_cover=canopy_cover,
+                ),
+                widget=ZapWidgetBody(
+                    widget_type="insight", config={"default_view": "chart"}
+                ),
+            ).model_dump(),
+        )
+    else:
+        snapshot = dataset_config({"dataset": result.model_dump()})
+        if snapshot is None:
+            return _no_steps(
+                decisions, [f"{result.dataset_name} has no map layer to add."]
+            )
+        step = ZapStep(
+            kind="add_map",
+            title=f"Add map: {result.dataset_name}",
+            detail=" · ".join(detail),
+            args=ZapAddMapArgs(
+                dashboard_id=dashboard.id,
+                dataset_name=result.dataset_name,
+                widget=ZapWidgetBody(
+                    widget_type="map",
+                    config=widget_config("dataset", snapshot, None),
+                ),
+            ).model_dump(),
+        )
+
+    return _plan(step, decisions, notes)
+
+
+def _template_plan(
+    dashboard: ZapDashboard,
+    first: dict[str, Question],
+    answers: dict[str, Answer],
+    decisions: list[ZapDecision],
+) -> ZapPlan:
+    answer = answers.get("template")
+    if answer:
+        decisions.append(_decision("template", first["template"], answer))
+    if answer is None or answer.choice not in o.TEMPLATE_CARDS:
+        return _no_steps(decisions, [NOTE_NO_TEMPLATE])
+    card = o.TEMPLATE_CARDS[answer.choice]
+    title, _, detail = card.partition(": ")
+    step = ZapStep(
+        kind="add_template",
+        title=f"Add section: {title}",
+        detail=detail,
+        args=ZapAddTemplateArgs(
+            dashboard_id=dashboard.id, template=answer.choice
+        ).model_dump(),
+    )
+    return _plan(step, decisions, [])
+
+
+def _imagery_plan(
+    dashboard: ZapDashboard,
+    area: ZapArea,
+    requested: Optional[Range],
+    first: dict[str, Question],
+    answers: dict[str, Answer],
+    decisions: list[ZapDecision],
+    notes: list[str],
+    today: date,
+) -> ZapPlan:
+    target, window = _imagery_window(requested, today)
+    if target + timedelta(days=window) < SENTINEL2_START:
+        return _no_steps(decisions, [NOTE_OLD_IMAGERY])
+    cloud = IMAGERY_DEFAULT_CLOUD
+    answer = answers.get("cloud")
+    if answer is not None:
+        decisions.append(_decision("cloud", first["cloud"], answer))
+        if answer.choice.isdigit():
+            cloud = int(answer.choice)
+    args = imagery_args(dashboard, area, target, window, cloud)
+    step = ZapStep(
+        kind="add_imagery",
+        title="Add imagery: Sentinel-2",
+        detail=(
+            f"around {target} · ±{window} days · ≤{cloud}% clouds"
+            f" · {area.name}"
+        ),
+        args=args.model_dump(),
+    )
+    return _plan(step, decisions, notes)
