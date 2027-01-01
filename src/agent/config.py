@@ -1,3 +1,5 @@
+from typing import Literal
+
 from dotenv import load_dotenv
 from pydantic import Field
 from pydantic_settings import BaseSettings
@@ -38,6 +40,10 @@ class _AgentSettings(BaseSettings):
     # simply ignores them.
     aoi_normalizer_enabled: bool = Field(
         default=True, alias="AOI_NORMALIZER_ENABLED"
+    )
+    # Where the geocoder finds AOIs: the AOI tables, or the analytics API.
+    aoi_catalog: Literal["postgres", "analytics"] = Field(
+        default="postgres", alias="AOI_CATALOG"
     )
 
     model_config = {

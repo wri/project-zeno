@@ -13,6 +13,10 @@ from sqlalchemy import text
 
 from src.agent.i18n import t
 from src.agent.language import DEFAULT_LANGUAGE
+from src.agent.subagents.pick_aoi.aoi_catalog import (
+    analytics_aois,
+    aois_from_analytics_api,
+)
 from src.shared.database import get_connection_from_pool
 from src.shared.geocoding_helpers import (
     AOI_SOURCE_ID_COLUMNS,
@@ -96,6 +100,8 @@ async def _query_all_countries() -> pd.DataFrame:
     global comparison does not zoom to one country, so the query does not read
     the per-country bbox in ``aois``.
     """
+    if aois_from_analytics_api():
+        return await analytics_aois().countries()
     subtype = SUBREGION_TO_SUBTYPE_MAPPING["country"]
     sql_query = """
         SELECT name,

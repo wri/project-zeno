@@ -127,7 +127,8 @@ async def test_fetch_aoi_bbox_reads_precomputed_bbox_for_every_source(
             4.0,
         ]
         assert "FROM aois" in captured["sql"]
-        assert captured["params"] == {"source": source, "src_id": "some-id"}
+        assert captured["params"]["source"] == source
+        assert "some-id" in captured["params"]["src_ids"]
         # The antimeridian CASE ran for each row before. The build now computes
         # the bbox.
         assert "ST_ClipByBox2D" not in captured["sql"]

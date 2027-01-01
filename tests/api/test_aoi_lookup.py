@@ -323,3 +323,26 @@ async def test_a_deprecated_row_is_not_named():
 @pytest.mark.asyncio
 async def test_no_pairs_give_no_names():
     assert await fetch_aoi_names([]) == {}
+
+
+# ---------------------------------------------------------------------------
+# GADM ids without the version suffix, as the analytics API gives them
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_gadm_lookups_accept_ids_without_the_version_suffix():
+    await seed_reference_aoi(
+        "gadm", "IND.2_1", "Andhra Pradesh", "state", bbox=(1, 2, 3, 4)
+    )
+
+    geometry = await get_geometry_data("gadm", "IND.2")
+    bbox = await fetch_aoi_bbox("gadm", "IND.2")
+    names = await fetch_aoi_names([("gadm", "IND.2")])
+
+    assert (geometry["name"], geometry["src_id"]) == (
+        "Andhra Pradesh",
+        "IND.2",
+    )
+    assert bbox == [1.0, 2.0, 3.0, 4.0]
+    assert names == {("gadm", "IND.2"): "Andhra Pradesh"}
