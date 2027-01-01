@@ -23,6 +23,19 @@ logger = get_logger(__name__)
 # How long to wait for a pending analytics job. Jobs can legitimately run for
 # minutes (the API's own timeouts are 300-600s) and this blocks a chat turn.
 POLL_TIMEOUT_SECONDS = 180
+
+# The analytics API fails a job for an area that holds no pixel centre with
+# this message (data-infra FeatureTooSmallError). The same area always fails
+# the same way, and the API hands back the failed job on a retry.
+PERMANENT_FAILURE_MARKERS = ("AOI is too small",)
+
+
+def _is_permanent_failure(message: str | None) -> bool:
+    if not message:
+        return False
+    return any(marker in message for marker in PERMANENT_FAILURE_MARKERS)
+
+
 # Wait between polls when the API sends no (usable) Retry-After.
 POLL_DEFAULT_INTERVAL_SECONDS = 1.0
 # How long one request (the analysis POST, the result download) may wait
@@ -631,6 +644,25 @@ class AnalyticsHandler(DataSourceHandler):
                 )
         return response
 
+    async def _failed_job_message(self, resource_link: str) -> str | None:
+        """The reason the analytics API gives for a failed job, or None when it
+        can't be read. Best effort: the pull has failed either way."""
+        try:
+            async with httpx.AsyncClient(
+                timeout=ANALYTICS_REQUEST_TIMEOUT_SECONDS
+            ) as client:
+                response = await client.get(
+                    resource_link, headers=analytics_api_headers()
+                )
+            if response.status_code >= 400:
+                return None
+            return (response.json().get("data") or {}).get("message")
+        except Exception as e:
+            logger.warning(
+                f"Could not read the failed job {resource_link}: {e}"
+            )
+            return None
+
     async def _poll_for_completion(
         self,
         resource_link: str,
@@ -890,6 +922,7 @@ class AnalyticsHandler(DataSourceHandler):
                         message=error_msg,
                         data_points_count=0,
                         analytics_api_url=None,
+                        permanent_failure=_is_permanent_failure(poll_error),
                     )
                 else:
                     (
@@ -924,14 +957,25 @@ class AnalyticsHandler(DataSourceHandler):
                     canopy_cover=payload.get("canopy_cover"),
                 )
             else:
+                link = (result.get("data") or {}).get("link")
+                # A repeated request gets the failed job back with no reason,
+                # so read the reason from the job.
+                job_message = (
+                    await self._failed_job_message(link)
+                    if result["status"] == "failed" and link
+                    else None
+                )
                 error_msg = f"Failed to pull {dataset.get('dataset_name')} data from GFW Analytics for {aoi_names} - URL: {endpoint_url}, payload: {payload}, response: {response.text}"
+                if job_message:
+                    error_msg += f", reason: {job_message}"
                 logger.error(error_msg)
                 return DataPullResult(
                     success=False,
                     data=None,
                     message=error_msg,
-                    analytics_api_url=result.get("data", {}).get("link", None),
+                    analytics_api_url=link,
                     data_points_count=0,
+                    permanent_failure=_is_permanent_failure(job_message),
                 )
 
         except Exception as e:

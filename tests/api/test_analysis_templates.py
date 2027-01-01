@@ -55,12 +55,15 @@ def _imagery_ok():
 
 
 @contextmanager
-def _sources(pull_ok=True, imagery=None, rows=ROWS, pulls=None):
+def _sources(
+    pull_ok=True, imagery=None, rows=ROWS, pulls=None, permanent=False
+):
     """``pulls`` answers each pull by its arguments, in place of ``rows``."""
     pull = DataPullResult(
         success=pull_ok,
         data=rows if pull_ok else None,
         message="" if pull_ok else "analytics API unavailable",
+        permanent_failure=permanent,
     )
     with (
         patch.object(
@@ -453,6 +456,23 @@ async def test_failed_pull_is_502_and_writes_nothing(client, auth_override):
         response = await _apply(client, dashboard["id"])
 
     assert response.status_code == 502
+    assert "analytics API unavailable" in response.json()["detail"]
+    assert await _count(DashboardSectionOrm) == 0
+    assert await _count(InsightOrm) == 0
+
+
+@pytest.mark.asyncio
+async def test_unusable_area_is_422_and_writes_nothing(client, auth_override):
+    """An area too small to analyse fails the same way on every retry, so it
+    is the caller's input to change, not a gateway fault to retry."""
+    user = await _create_user("template-422-area")
+    auth_override(user.id)
+    dashboard = await _create_dashboard(client)
+
+    with _sources(pull_ok=False, permanent=True):
+        response = await _apply(client, dashboard["id"])
+
+    assert response.status_code == 422
     assert "analytics API unavailable" in response.json()["detail"]
     assert await _count(DashboardSectionOrm) == 0
     assert await _count(InsightOrm) == 0

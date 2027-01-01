@@ -66,6 +66,7 @@ from src.api.services.analysis_templates.builder import (
     DashboardGoneError,
     NoAreaError,
     TemplateError,
+    UnusableAreaError,
     apply_template,
 )
 from src.api.services.analysis_templates.registry import (
@@ -645,7 +646,8 @@ async def add_section_from_template(
     section is a normal section: it can be edited, moved and deleted.
 
     The request is synchronous and takes tens of seconds. A failed required
-    widget (for example the analytics pull) gives 502 and writes nothing. A
+    widget (for example the analytics pull) gives 502 and writes nothing, or
+    422 when the area can't be analysed (for example it is too small). A
     failed optional widget is left out and named in ``warnings``.
     """
     template = get_template(body.template)
@@ -683,6 +685,9 @@ async def add_section_from_template(
         raise HTTPException(status_code=422, detail=str(error))
     except DashboardGoneError:
         raise HTTPException(status_code=404, detail="Dashboard not found")
+    except UnusableAreaError as error:
+        # The area can't be analysed, and a retry gets the same failure.
+        raise HTTPException(status_code=422, detail=str(error))
     except TemplateError as error:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY, detail=str(error)
